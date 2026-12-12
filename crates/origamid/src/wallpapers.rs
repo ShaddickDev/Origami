@@ -518,7 +518,7 @@ impl Wallpapers {
         Ok(file)
     }
 
-    fn download(&self, id: &str) -> Result<PathBuf> {
+    pub(crate) fn download(&self, id: &str) -> Result<PathBuf> {
         let key = self.key();
         let body = get(&format!("{API}/w/{id}"), key.as_deref(), MAX_ANSWER)?;
         let v: Value = serde_json::from_slice(&body)

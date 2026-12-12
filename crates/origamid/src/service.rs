@@ -276,6 +276,29 @@ impl WallpapersService {
         })
     }
 
+    /// Makes an Omarchy theme from "collection:<id>:<name>" or "downloaded",
+    /// putting it on with `put_on`. Done's JSON is the theme's id.
+    fn make_theme(
+        &self,
+        source: String,
+        put_on: bool,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<u32> {
+        let source = crate::made_themes::Source::parse(&source).map_err(failed)?;
+        Ok(self.later(emitter, move |_| {
+            crate::made_themes::MadeThemes::from_env()?.make(&source, put_on)
+        }))
+    }
+
+    /// The themes Origami made, as JSON.
+    fn made_themes(&self) -> fdo::Result<String> {
+        to_json(
+            &crate::made_themes::MadeThemes::from_env()
+                .map_err(failed)?
+                .list(),
+        )
+    }
+
     /// Downloaded pictures, as JSON.
     fn saved(&self) -> fdo::Result<String> {
         to_json(

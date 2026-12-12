@@ -383,8 +383,16 @@ WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWi
         search();
     });
 
+    auto *statusRow = new QHBoxLayout;
     m_status = new Ink(QString(), 12, QFont::Normal, Ink::Soft);
-    col->addWidget(m_status);
+    statusRow->addWidget(m_status, 1);
+    m_themeFromCollection = new PaperButton(QString(), false, this);
+    statusRow->addWidget(m_themeFromCollection);
+    col->addLayout(statusRow);
+    connect(m_themeFromCollection, &PaperButton::clicked, this, [this] {
+        m_client->makeTheme(QStringLiteral("collection:%1:%2").arg(m_collection).arg(m_collectionLabel), true);
+        refreshMaking();
+    });
     m_results = new TileGrid(this);
     col->addWidget(m_results);
     auto *moreRow = new QHBoxLayout;
@@ -408,7 +416,15 @@ WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWi
     auto *savedCol = new QVBoxLayout(m_savedSection);
     savedCol->setContentsMargins(0, 18, 0, 0);
     savedCol->setSpacing(10);
-    savedCol->addWidget(new Ink(tr("Downloaded"), 15, QFont::DemiBold));
+    auto *savedTop = new QHBoxLayout;
+    savedTop->addWidget(new Ink(tr("Downloaded"), 15, QFont::DemiBold), 1);
+    m_themeFromDownloaded = new PaperButton(tr("Make a theme from these"), false, m_savedSection);
+    savedTop->addWidget(m_themeFromDownloaded);
+    savedCol->addLayout(savedTop);
+    connect(m_themeFromDownloaded, &PaperButton::clicked, this, [this] {
+        m_client->makeTheme(QStringLiteral("downloaded"), true);
+        refreshMaking();
+    });
     m_savedNote = new Ink(tr("Kept in Origami's own folder. Delete forgets one; removing Origami asks whether to keep them."),
                           12, QFont::Normal, Ink::Faint);
     m_savedNote->setWordWrap(true);
@@ -455,6 +471,10 @@ WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWi
     connect(m_collectionChips, &ChipRow::picked, this, [this](const QString &id) {
         m_collectionChips->setCurrent(id);
         m_collection = id.toLongLong();
+        for (const auto &c : m_client->collections())
+            if (c.id == m_collection)
+                m_collectionLabel = c.label;
+        refreshMaking();
         m_status->setText(tr("Looking…"));
         m_client->openCollection(m_collection, 1);
     });
@@ -473,8 +493,17 @@ WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWi
         else
             emit said(error, true);
     });
+    connect(client, &OrigamiClient::themeMade, this, [this](const QString &id, bool ok, const QString &error) {
+        refreshMaking();
+        if (ok)
+            emit said(tr("Made the theme %1 and put it on").arg(id), false);
+        else
+            emit said(error, true);
+    });
+    connect(client, &OrigamiClient::savedWallpapersChanged, this, &WallpaperBrowser::refreshMaking);
     refreshSaved();
     refreshAccount();
+    refreshMaking();
     m_more->hide();
 }
 
@@ -487,9 +516,20 @@ void WallpaperBrowser::showEvent(QShowEvent *event) {
         search();
 }
 
+void WallpaperBrowser::refreshMaking() {
+    const bool busy = m_client->makingTheme();
+    m_themeFromCollection->setVisible(m_collection > 0);
+    m_themeFromCollection->setText(busy ? tr("Making the theme…") : tr("Make a theme from %1").arg(m_collectionLabel));
+    m_themeFromCollection->setEnabled(!busy);
+    m_themeFromDownloaded->setText(busy ? tr("Making the theme…") : tr("Make a theme from these"));
+    m_themeFromDownloaded->setEnabled(!busy);
+}
+
 void WallpaperBrowser::search() {
     m_searched = true;
     m_collection = 0;
+    if (m_themeFromCollection)
+        refreshMaking();
     m_collectionChips->setCurrent({});
     m_seed.clear();
     m_status->setText(tr("Looking…"));

@@ -63,6 +63,12 @@
   from their pictures or their own colours. Arrows look, Enter puts one on,
   Tab switches to your downloaded wallpapers, Escape closes. Its key is in
   Hyprland only while it runs, and it never takes a key already in use.
+- **Themes from wallpaper collections:** an open Wallhaven collection, or
+  your downloaded wallpapers, fold into an Omarchy theme of their own
+  (`wallhaven-<name>`): the pictures copied in as its backgrounds and
+  Matugen's palette as its colours, put on at once. A theme of yours by
+  that name is never touched. Removing Origami removes the themes it made
+  (going back to the theme from before) unless `--keep-themes` keeps them.
 - **Colours from the wallpaper:** Matugen makes a palette from the picture
   on screen. *Origami only* recolours Origami's app, bar and Spotlight;
   *Everything* makes an Omarchy theme from it (with the old theme's

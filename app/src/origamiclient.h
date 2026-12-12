@@ -114,6 +114,10 @@ public:
     virtual void forgetWallpaper(const QString &id) = 0;
     virtual void refreshSavedWallpapers() {}
     virtual void setWallhavenAccount(const QString &username, const QString &key) = 0;
+    // Folds pictures into an Omarchy theme: "collection:<id>:<name>" or
+    // "downloaded". themeMade says how it went.
+    virtual void makeTheme(const QString &source, bool putOn) = 0;
+    bool makingTheme() const { return m_makingTheme; }
     const QList<SavedWallpaper> &savedWallpapers() const { return m_saved; }
     const QList<WallhavenCollection> &collections() const { return m_collections; }
     QString wallhavenUser() const { return m_wallhavenUser; }
@@ -200,6 +204,7 @@ signals:
     void collectionsChanged();
     void wallhavenAccountChanged();
     void wallpaperSet(const QString &id, bool ok, const QString &error);
+    void themeMade(const QString &id, bool ok, const QString &error);
     // A shell action finished: what it did, or why it couldn't.
     void shellDone(const QString &id, bool ok, const QString &error, const QStringList &report);
     // The terminal installing or removing packages closed.
@@ -240,6 +245,7 @@ protected:
     QList<WallhavenCollection> m_collections;
     QString m_wallhavenUser, m_settingWallpaper;
     bool m_wallhavenKey = false;
+    bool m_makingTheme = false;
     QString m_busyShell;
     QString m_applying, m_applyingFrom;
     QDateTime m_boot;
@@ -275,6 +281,7 @@ public:
     void useSavedWallpaper(const QString &file) override;
     void forgetWallpaper(const QString &id) override;
     void refreshSavedWallpapers() override;
+    void makeTheme(const QString &source, bool putOn) override;
     void setWallhavenAccount(const QString &username, const QString &key) override;
     void installShell(const QString &id, const QStringList &got) override;
     void removeShell(const QString &id) override;
@@ -350,6 +357,7 @@ public:
     void useSavedWallpaper(const QString &file) override;
     void forgetWallpaper(const QString &id) override;
     void setWallhavenAccount(const QString &username, const QString &key) override;
+    void makeTheme(const QString &source, bool putOn) override;
     // When false, setTheme fails the way Omarchy might.
     bool themesWork = true;
     QStringList calls;

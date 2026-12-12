@@ -119,6 +119,8 @@ public:
     ChipRow *collections() const { return m_collectionChips; }
     PaperButton *more() const { return m_more; }
     WallpaperColors *colors() const { return m_colors; }
+    PaperButton *themeFromCollection() const { return m_themeFromCollection; }
+    PaperButton *themeFromDownloaded() const { return m_themeFromDownloaded; }
     QString status() const;
     // Searches what the field and the sort say, from the first page.
     void search();
@@ -141,7 +143,9 @@ private:
     Ink *m_status, *m_savedNote, *m_accountNote;
     TileGrid *m_results, *m_downloaded;
     WallpaperColors *m_colors;
-    PaperButton *m_more, *m_saveAccount, *m_forgetAccount;
+    PaperButton *m_more, *m_saveAccount, *m_forgetAccount, *m_themeFromCollection, *m_themeFromDownloaded;
+    QString m_collectionLabel;
+    void refreshMaking();
     QWidget *m_savedSection;
     bool m_searched = false;
     // Where the next page comes from: a search, or a collection.

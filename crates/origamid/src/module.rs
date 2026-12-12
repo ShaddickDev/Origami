@@ -606,10 +606,26 @@ impl Origami {
 
     /// Uninstalls; `keep_wallpapers` moves downloaded wallpapers to
     /// ~/Pictures/Wallpapers instead of deleting them.
-    pub fn uninstall_keeping(
+    pub fn uninstall_keeping(self, dry_run: bool, keep_wallpapers: bool) -> Result<Vec<String>> {
+        self.uninstall_with(dry_run, keep_wallpapers, false)
+    }
+
+    /// Uninstalls, keeping downloaded wallpapers and the themes Origami made
+    /// as asked.
+    pub fn uninstall_keeping_all(
+        self,
+        dry_run: bool,
+        keep_wallpapers: bool,
+        keep_themes: bool,
+    ) -> Result<Vec<String>> {
+        self.uninstall_with(dry_run, keep_wallpapers, keep_themes)
+    }
+
+    fn uninstall_with(
         mut self,
         dry_run: bool,
         keep_wallpapers: bool,
+        keep_themes: bool,
     ) -> Result<Vec<String>> {
         let walls = crate::wallpapers::Wallpapers::new(
             self.ctx.clone(),
@@ -648,6 +664,13 @@ impl Origami {
                 crate::desktop::Desktop::from_env().with_home(self.ctx.home.clone()),
             )
             .leave()?,
+        );
+        report.extend(
+            crate::made_themes::MadeThemes::new(
+                self.ctx.clone(),
+                crate::desktop::Desktop::from_env().with_home(self.ctx.home.clone()),
+            )
+            .leave(keep_themes)?,
         );
         report.extend(walls.leave(keep_wallpapers)?);
         let ids: Vec<String> = self

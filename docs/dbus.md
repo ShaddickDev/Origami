@@ -73,6 +73,8 @@ Network calls return a token at once; `Done` carries the answer.
 | `Collections()` → `u`, `Collection(t id, u page)` → `u` | method | The user's collections, and one of them (needs the account) |
 | `Set(s id)` → `u` | method | Download it (once) and make it the background |
 | `UseSaved(s file)` → `u` | method | Make a downloaded one the background |
+| `MakeTheme(s source, b put_on)` → `u` | method | Fold `collection:<id>:<name>` or `downloaded` into an Omarchy theme; Done's JSON is its id |
+| `MadeThemes()` → `s` | method | The themes Origami made: `id`, `before` |
 | `Saved()` → `s` | method | Downloaded pictures: `id`, `file`, `page`, `current` |
 | `Forget(s id)` | method | Delete a downloaded one (not the background in use) |
 | `Account()` → `s` | method | `username`, and `key` true when one is kept (never the key) |

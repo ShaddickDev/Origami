@@ -610,6 +610,8 @@ void DBusOrigamiClient::wallpaperCall(const QString &method, const QVariantList 
         if (reply.isError()) {
             if (kind.startsWith("set:"))
                 setSettingWallpaper({});
+            if (kind == "theme")
+                m_makingTheme = false;
             emit wallpaperProblem(reply.error().message());
             return;
         }
@@ -631,6 +633,14 @@ void DBusOrigamiClient::searchWallpapers(const QString &query, const QString &so
 
 void DBusOrigamiClient::openCollection(qint64 id, int page) {
     wallpaperCall("Collection", {quint64(id), uint(qMax(1, page))}, page > 1 ? "more" : "page");
+}
+
+void DBusOrigamiClient::makeTheme(const QString &source, bool putOn) {
+    if (m_makingTheme)
+        return;
+    m_makingTheme = true;
+    emit savedWallpapersChanged();
+    wallpaperCall("MakeTheme", {source, putOn}, "theme");
 }
 
 void DBusOrigamiClient::refreshCollections() { wallpaperCall("Collections", {}, "collections"); }
@@ -711,6 +721,15 @@ void DBusOrigamiClient::onWallpapersDone(uint token, bool ok, const QString &err
         return;
     }
     const QString kind = m_wallpaperTokens.take(token);
+    if (kind == "theme") {
+        m_makingTheme = false;
+        const QString id = QJsonDocument::fromJson("[" + json.toUtf8() + "]").array().first().toString();
+        emit themeMade(id, ok, error);
+        emit savedWallpapersChanged();
+        refreshThemes();
+        refreshSavedWallpapers();
+        return;
+    }
     if (kind.startsWith("set:")) {
         const QString id = kind.mid(4);
         setSettingWallpaper({});
@@ -1204,4 +1223,10 @@ void DemoOrigamiClient::setColorsMode(const QString &mode, const QStringList &go
 void DemoOrigamiClient::colorsLeftovers(std::function<void(QStringList)> done) {
     calls << "colorsLeftovers";
     done(m_demoGotMatugen ? QStringList{"matugen"} : QStringList());
+}
+
+void DemoOrigamiClient::makeTheme(const QString &source, bool putOn) {
+    calls << QStringLiteral("makeTheme %1 %2").arg(source, putOn ? "on" : "off");
+    QString name = source == "downloaded" ? QStringLiteral("downloads") : source.section(':', 2).toLower();
+    emit themeMade("wallhaven-" + name, true, {});
 }

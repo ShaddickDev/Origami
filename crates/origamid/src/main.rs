@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use origamid::colors::{Colors, Mode};
 use origamid::desktop::Desktop;
+use origamid::made_themes::{MadeThemes, Source};
 use origamid::wallpapers::{Sort, Wallpapers};
 use origamid::{compositor, host, service, Ctx, Error, Origami, Result, Session};
 
@@ -41,7 +42,9 @@ const USAGE: &str = "usage:
   origamid colors status | sync | leftovers
   origamid colors set off|origami|everything [--got matugen]   wallpaper colours
   origamid serve [--address <dbus address>]   the D-Bus service
-  origamid uninstall [--keep-wallpapers] [--dry-run]   remove Origami and everything it changed";
+  origamid theme make collection:<id>:<name> | downloaded [--put-on]   a theme from wallpapers
+  origamid theme made | forget <id>  the themes Origami made
+  origamid uninstall [--keep-wallpapers] [--keep-themes] [--dry-run]   remove Origami and everything it changed";
 
 fn json(value: &impl serde::Serialize) -> Result<()> {
     println!(
@@ -192,9 +195,28 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             }
         }
         ["uninstall"] => print(&open()?.uninstall(dry_run)?, dry_run),
-        ["uninstall", "--keep-wallpapers"] => {
-            print(&open()?.uninstall_keeping(dry_run, true)?, dry_run)
+        ["uninstall", flags @ ..]
+            if flags
+                .iter()
+                .all(|f| *f == "--keep-wallpapers" || *f == "--keep-themes") =>
+        {
+            print(
+                &open()?.uninstall_keeping_all(
+                    dry_run,
+                    flags.contains(&"--keep-wallpapers"),
+                    flags.contains(&"--keep-themes"),
+                )?,
+                dry_run,
+            )
         }
+        ["theme", "make", source, rest @ ..] if rest.is_empty() || rest == ["--put-on"] => {
+            println!(
+                "{}",
+                MadeThemes::from_env()?.make(&Source::parse(source)?, !rest.is_empty())?
+            )
+        }
+        ["theme", "made"] => json(&MadeThemes::from_env()?.list())?,
+        ["theme", "forget", id] => MadeThemes::from_env()?.forget(id)?,
         ["wallpaper", "search", rest @ ..] => {
             let mut query = Vec::new();
             let (mut sort, mut page) = (Sort::Top, 1);

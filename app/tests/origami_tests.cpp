@@ -842,6 +842,16 @@ private slots:
         emit browser.collections()->picked("7");
         QCOMPARE(client.calls.last(), QString("openCollection 7 1"));
         QCOMPARE(browser.results()->tiles().size(), 3);
+
+        // A collection, or the downloaded ones, fold into a theme.
+        QVERIFY(browser.themeFromCollection()->isVisibleTo(&browser));
+        emit browser.themeFromCollection()->clicked();
+        QCOMPARE(client.calls.last(), QString("makeTheme collection:7:Calm on"));
+        QCOMPARE(said.last().first().toString(), QString("Made the theme wallhaven-calm and put it on"));
+        emit browser.themeFromDownloaded()->clicked();
+        QCOMPARE(client.calls.last(), QString("makeTheme downloaded on"));
+        browser.search();
+        QVERIFY(!browser.themeFromCollection()->isVisibleTo(&browser));
     }
 
     void wallpaperColoursAskForMatugenFirst() {
