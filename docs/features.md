@@ -164,3 +164,11 @@ in `~/.config/owe/config.toml`: a fullscreen app always pauses the wallpaper,
 it can rest under windows, and on battery it keeps playing, holds its frame
 or shows a still picture. Turning it off puts back what was there before.
 
+Under the same section, **Find moving wallpapers (Advanced)**, off until
+turned on, searches MotionBGs (read from its pages, so it can break when the
+site changes) or Pexels Videos (with your own free key from pexels.com/api,
+kept readable by you alone). A picked video downloads once into Origami's
+wallpaper folder, with the Wallhaven pictures, and Omarchy plays it. From a
+terminal: `origamid wallpaper moving motionbgs|pexels [words]` and
+`origamid wallpaper moving-set <provider> <id>`.
+

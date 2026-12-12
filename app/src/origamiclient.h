@@ -79,6 +79,10 @@ public:
         QString id, file, page;
         bool current = false;
     };
+    // A moving wallpaper from MotionBGs or Pexels.
+    struct MovingClip {
+        QString provider, id, title, page, thumb, saved;
+    };
     struct WallhavenCollection {
         qint64 id = 0;
         QString label;
@@ -149,6 +153,13 @@ public:
     virtual void refreshCollections() = 0;
     // Downloads it once and makes it the background; wallpaperSet says how it went.
     virtual void setWallpaper(const QString &id) = 0;
+    // Moving wallpapers from "motionbgs" or "pexels": movingFound or movingProblem.
+    virtual void searchMoving(const QString &provider, const QString &query, int page) = 0;
+    // Downloads one and makes it the background; wallpaperSet says how it went,
+    // with the id "<provider>-<id>".
+    virtual void setMoving(const QString &provider, const QString &id) = 0;
+    bool hasPexelsKey() const { return m_hasPexelsKey; }
+    virtual void setPexelsKey(const QString &key) = 0;
     virtual void useSavedWallpaper(const QString &file) = 0;
     virtual void forgetWallpaper(const QString &id) = 0;
     virtual void refreshSavedWallpapers() {}
@@ -240,6 +251,9 @@ signals:
     void wallpapersFound(const OrigamiClient::WallpaperPage &page, bool more);
     void wallpaperProblem(const QString &error);
     void savedWallpapersChanged();
+    void movingFound(const QList<OrigamiClient::MovingClip> &clips, bool more);
+    void movingProblem(const QString &error);
+    void pexelsKeyChanged();
     void collectionsChanged();
     void wallhavenAccountChanged();
     void wallpaperSet(const QString &id, bool ok, const QString &error);
@@ -294,6 +308,13 @@ protected:
     bool m_makingTheme = false;
     LiquidStatus m_liquid;
     bool m_omagamiPending = false;
+    bool m_hasPexelsKey = false;
+    void setHasPexelsKey(bool has) {
+        if (has == m_hasPexelsKey)
+            return;
+        m_hasPexelsKey = has;
+        emit pexelsKeyChanged();
+    }
     void setOmagamiPending(bool pending) {
         if (pending == m_omagamiPending)
             return;
@@ -336,6 +357,9 @@ public:
     void openCollection(qint64 id, int page) override;
     void refreshCollections() override;
     void setWallpaper(const QString &id) override;
+    void searchMoving(const QString &provider, const QString &query, int page) override;
+    void setMoving(const QString &provider, const QString &id) override;
+    void setPexelsKey(const QString &key) override;
     void useSavedWallpaper(const QString &file) override;
     void forgetWallpaper(const QString &id) override;
     void refreshSavedWallpapers() override;
@@ -419,6 +443,9 @@ public:
     void openCollection(qint64 id, int page) override;
     void refreshCollections() override;
     void setWallpaper(const QString &id) override;
+    void searchMoving(const QString &provider, const QString &query, int page) override;
+    void setMoving(const QString &provider, const QString &id) override;
+    void setPexelsKey(const QString &key) override;
     void useSavedWallpaper(const QString &file) override;
     void forgetWallpaper(const QString &id) override;
     void setWallhavenAccount(const QString &username, const QString &key) override;

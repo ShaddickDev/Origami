@@ -18,6 +18,7 @@
 #include "displaymanager.h"
 #include "foldswitch.h"
 #include "home.h"
+#include "movingbrowser.h"
 #include "prismmark.h"
 #include "rail.h"
 #include "prefixkeys.h"
@@ -529,6 +530,18 @@ QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::functi
                          {"poster", tr("A still picture"), [](QPainter &p, const QRectF &r, bool c) { paintBattery(p, r, c, "poster"); }}});
     bindPicker(battery, s, "motion.battery");
     motionCol->addWidget(battery);
+    auto *find = new FoldRow(tr("Find moving wallpapers (Advanced)"),
+                             tr("Search MotionBGs, or Pexels Videos with your own free key, and pick one to play."));
+    bindFold(find->fold(), s, "motion.find");
+    motionCol->addWidget(find);
+    auto *moving = new MovingBrowser(client);
+    QObject::connect(moving, &MovingBrowser::said, moving, say);
+    motionCol->addWidget(moving);
+    moving->setVisible(s->boolValue("motion.find"));
+    QObject::connect(s, &Settings::changed, moving, [moving, s](const QString &k) {
+        if (k == "motion.find")
+            moving->setVisible(s->boolValue("motion.find"));
+    });
     col->addWidget(section(tr("Moving wallpapers"), motion, tr("On battery, a still picture lasts longest.")));
 
     return page(tr("Wallpapers"), tr("Safe-for-work pictures from Wallhaven. Pick one and it's your background."), body,

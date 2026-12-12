@@ -49,6 +49,8 @@ const QList<Settings::Spec> &Settings::specs() {
         {"motion.pauseCovered", true, 0, 0, {}},
         {"motion.battery", "poster", 0, 0, {"play", "pause", "poster"}},
         {"motion.pauseFor", "", 0, 0, {}},
+        // Advanced: finding moving wallpapers on MotionBGs and Pexels.
+        {"motion.find", false, 0, 0, {}},
         {"interface.bursts", true, 0, 0, {}},
         // Spotlight: one symbol each, typed first to search just one kind.
         {"spotlight.prefix.commands", ">", 0, 0, {}},
@@ -220,6 +222,8 @@ QString Settings::describe(const QString &key) const {
         return tr("Frost: %1").arg(v.toInt());
     if (key == "motion.pauseCovered")
         return onOff(tr("Moving wallpapers pause under windows"), tr("Moving wallpapers play under windows"));
+    if (key == "motion.find")
+        return onOff(tr("Finding moving wallpapers on"), tr("Finding moving wallpapers off"));
     if (key == "motion.battery")
         return v.toString() == "play" ? tr("On battery: keep playing") : v.toString() == "pause" ? tr("On battery: hold the frame")
                                                                                               : tr("On battery: a still picture");

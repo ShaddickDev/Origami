@@ -39,6 +39,9 @@ const USAGE: &str = "usage:
   origamid wallpaper set <id>        download a Wallhaven picture and make it the background
   origamid wallpaper saved | forget <id>
   origamid wallpaper account [set <username> (key on stdin) | clear]
+  origamid wallpaper moving motionbgs|pexels [<words>]   find moving wallpapers
+  origamid wallpaper moving-set motionbgs|pexels <id>     download one and make it the background
+  origamid wallpaper pexels-key                           keep a Pexels API key (on stdin; empty forgets it)
   origamid wallpaper collections | collection <id>
   origamid colors status | sync | leftovers
   origamid colors set off|origami|everything [--got matugen]   wallpaper colours
@@ -302,6 +305,22 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             for p in Colors::from_env()?.leftovers() {
                 println!("{p}");
             }
+        }
+        ["wallpaper", "moving", provider, words @ ..] => {
+            let p = origamid::moving::Provider::parse(provider)?;
+            json(&origamid::moving::Moving::from_env()?.search(p, &words.join(" "), 1)?)?
+        }
+        ["wallpaper", "moving-set", provider, id] => {
+            let p = origamid::moving::Provider::parse(provider)?;
+            println!(
+                "{}",
+                origamid::moving::Moving::from_env()?.set(p, id)?.display()
+            )
+        }
+        ["wallpaper", "pexels-key"] => {
+            let mut key = String::new();
+            std::io::stdin().read_line(&mut key)?;
+            origamid::moving::Moving::from_env()?.set_pexels_key(&key)?
         }
         ["wallpaper", "saved"] => json(&Wallpapers::from_env()?.saved())?,
         ["wallpaper", "forget", id] => Wallpapers::from_env()?.forget(id)?,

@@ -270,6 +270,45 @@ impl WallpapersService {
         self.later(emitter, move |w| w.set(&id))
     }
 
+    /// A page of moving wallpapers from "motionbgs" or "pexels". Done's JSON
+    /// is a list of clips.
+    fn moving_search(
+        &self,
+        provider: String,
+        query: String,
+        page: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<u32> {
+        let p = crate::moving::Provider::parse(&provider).map_err(failed)?;
+        Ok(self.later(emitter, move |_| {
+            crate::moving::Moving::from_env()?.search(p, &query, page)
+        }))
+    }
+
+    /// Downloads a moving wallpaper (once) and makes it the background.
+    fn moving_set(
+        &self,
+        provider: String,
+        id: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<u32> {
+        let p = crate::moving::Provider::parse(&provider).map_err(failed)?;
+        Ok(self.later(emitter, move |_| {
+            crate::moving::Moving::from_env()?.set(p, &id)
+        }))
+    }
+
+    fn has_pexels_key(&self) -> bool {
+        crate::moving::Moving::from_env().is_ok_and(|m| m.has_pexels_key())
+    }
+
+    /// Keeps Pexels' key for the user alone; empty forgets it.
+    fn set_pexels_key(&self, key: String) -> fdo::Result<()> {
+        crate::moving::Moving::from_env()
+            .and_then(|m| m.set_pexels_key(&key))
+            .map_err(failed)
+    }
+
     fn use_saved(&self, file: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
         self.later(emitter, move |w| {
             w.use_saved(std::path::Path::new(&file)).map(|()| file)

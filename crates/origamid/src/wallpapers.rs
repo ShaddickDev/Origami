@@ -219,6 +219,18 @@ fn get(url: &str, key: Option<&str>, max: u64) -> Result<Vec<u8>> {
 
 /// Fetches one URL from a site, named in what goes wrong.
 pub(crate) fn get_from(site: &str, url: &str, key: Option<&str>, max: u64) -> Result<Vec<u8>> {
+    get_with(
+        site,
+        url,
+        key.map(|k| format!("X-API-Key: {k}")).as_deref(),
+        max,
+    )
+}
+
+/// Fetches one URL, sending one header (a key) on standard input, never on
+/// the command line where other users could read it.
+pub(crate) fn get_with(site: &str, url: &str, header: Option<&str>, max: u64) -> Result<Vec<u8>> {
+    let key = header;
     let mut args = base_args(max);
     if key.is_some() {
         args.extend(["--header".into(), "@-".into()]);
@@ -232,8 +244,8 @@ pub(crate) fn get_from(site: &str, url: &str, key: Option<&str>, max: u64) -> Re
         .spawn()
         .map_err(|e| Error(format!("could not run curl: {e}")))?;
     if let Some(mut stdin) = child.stdin.take() {
-        if let Some(k) = key {
-            let _ = writeln!(stdin, "X-API-Key: {k}");
+        if let Some(h) = key {
+            let _ = writeln!(stdin, "{h}");
         }
     }
     let out = child.wait_with_output()?;
@@ -580,17 +592,21 @@ impl Wallpapers {
             .filter_map(|e| {
                 let file = e.path();
                 let name = file.file_name()?.to_str()?;
-                let id = name
-                    .strip_prefix("wallhaven-")?
-                    .split('.')
-                    .next()?
-                    .to_string();
-                if !valid_id(&id) || name.starts_with('.') {
+                if name.starts_with('.') {
                     return None;
                 }
+                let (source, rest) = name.split_once('-')?;
+                let id = rest.split('.').next()?.to_string();
+                let page = match source {
+                    "wallhaven" if valid_id(&id) => format!("https://wallhaven.cc/w/{id}"),
+                    "motionbgs" | "pexels" if crate::moving::valid_id(&id) => {
+                        crate::moving::page(source, &id)
+                    }
+                    _ => return None,
+                };
                 let full = fs::canonicalize(&file).unwrap_or(file.clone());
                 Some(Saved {
-                    page: format!("https://wallhaven.cc/w/{id}"),
+                    page,
                     current: current.as_ref() == Some(&full),
                     id,
                     file,

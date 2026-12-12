@@ -24,6 +24,7 @@
 #include "prismmark.h"
 #include "mainwindow.h"
 #include "motion.h"
+#include "movingbrowser.h"
 #include "origamiclient.h"
 #include "prefixkeys.h"
 #include "rail.h"
@@ -790,6 +791,32 @@ private slots:
         emit card->button("yes")->clicked();
         QCOMPARE(client.calls.last(), QString("changePackages remove cliphist"));
         QVERIFY(card->button("install")->isVisible());
+    }
+
+    void movingWallpapersAskForPexelsKeyAndPlay() {
+        DemoOrigamiClient client;
+        QWidget host;
+        auto *browser = new MovingBrowser(&client, &host);
+        host.resize(900, 700);
+        host.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host));
+        QCOMPARE(client.calls.last(), QString("searchMoving motionbgs  1"));
+        QCOMPARE(browser->results()->tiles().size(), 6);
+        auto *chips = browser->findChild<ChipRow *>();
+        emit chips->picked("pexels");
+        auto *key = browser->findChildren<QLineEdit *>().last();
+        QVERIFY(key->isVisibleTo(browser));
+        QCOMPARE(key->echoMode(), QLineEdit::Password);
+        QCOMPARE(browser->results()->tiles().size(), 0);
+        key->setText("abc123");
+        emit browser->findChild<PaperButton *>("savePexelsKey")->clicked();
+        QVERIFY(key->text().isEmpty());
+        QVERIFY(!key->isVisibleTo(browser));
+        QCOMPARE(browser->results()->tiles().size(), 6);
+        WallTile *first = browser->results()->tiles().first();
+        emit first->picked();
+        QCOMPARE(client.calls.last(), "setMoving pexels " + first->id());
+        QVERIFY(first->isCurrent());
     }
 
     void wallpapersSearchPickAndRemember() {
