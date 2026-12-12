@@ -425,3 +425,67 @@ fn the_flyout_starts_at_login_and_leaves_no_trace() {
     home.run(&["uninstall"]);
     assert_eq!(home.snapshot(), before);
 }
+
+#[test]
+fn lock_styles_live_in_a_block_of_their_own() {
+    let home = Home::new(true);
+    let toml = home.path(".config/omarchy/shell.toml");
+    fs::create_dir_all(toml.parent().unwrap()).unwrap();
+    let mine = "[font]\nbase-size = 13\n";
+    fs::write(&toml, mine).unwrap();
+    let before = home.snapshot();
+
+    home.settings(r#"{"lock.style": "paper"}"#);
+    home.run(&["module", "add", "origami.lock"]);
+    let text = fs::read_to_string(&toml).unwrap();
+    assert!(text.starts_with(mine), "{text}");
+    assert!(
+        text.contains("[lock]\nbackground = \"background\"\nbackground-alpha = 1.0\n"),
+        "{text}"
+    );
+    assert!(home.reloads().is_empty());
+
+    // Your own later edit above the block stays when the style changes.
+    fs::write(&toml, text.replace("base-size = 13", "base-size = 14")).unwrap();
+    home.settings(r#"{"lock.style": "underline"}"#);
+    home.run(&["module", "sync"]);
+    let text = fs::read_to_string(&toml).unwrap();
+    assert!(
+        text.starts_with("[font]\nbase-size = 14\n\n# >>> origami: lock"),
+        "{text}"
+    );
+    assert!(text.contains("border-width = 0 0 2 0"), "{text}");
+    assert_eq!(text.matches("[lock]").count(), 1, "{text}");
+
+    // Omarchy's own: no block at all.
+    home.settings(r#"{"lock.style": "omarchy"}"#);
+    home.run(&["module", "sync"]);
+    assert_eq!(
+        fs::read_to_string(&toml).unwrap(),
+        "[font]\nbase-size = 14\n"
+    );
+
+    home.settings(r#"{"lock.style": "glass"}"#);
+    home.run(&["module", "sync"]);
+    fs::write(
+        &toml,
+        fs::read_to_string(&toml).unwrap().replace("14", "13"),
+    )
+    .unwrap();
+    home.run(&["uninstall"]);
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_lock_style_alone_leaves_no_shell_toml_behind() {
+    let home = Home::new(true);
+    let before = home.snapshot();
+    home.run(&["module", "add", "origami.lock"]);
+    assert!(home.path(".config/omarchy/shell.toml").is_file());
+    home.run(&["uninstall"]);
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
+}

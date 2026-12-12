@@ -1,0 +1,12 @@
+id = "origami.lock"
+name = "Lock screen style"
+version = "0.1.0"
+description = "Pick how Omarchy's lock screen looks, from the Lock screen page. Unlocking stays Omarchy's own."
+hosts = ["omarchy"]
+
+# A marked [lock] block at the end of your own shell.toml, which wins over
+# the theme's. Turning the module off takes out only that block. Omarchy's
+# shell watches the file, so nothing needs reloading.
+[[block]]
+file = "~/.config/omarchy/shell.toml"
+generator = "lock"

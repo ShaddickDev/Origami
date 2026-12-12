@@ -132,3 +132,12 @@ Origami stays. Omagami's own files are only read, never changed; retire it
 with `omarchy plugin remove omagami` when you're ready. From a terminal:
 `origamid migrate omagami [--dry-run]`.
 
+## Lock screen
+
+The Lock screen page picks how Omarchy's lock screen looks: Omarchy's own,
+Glass, Paper, Outline or Underline. Each is a short `[lock]` block Origami
+adds at the end of your `~/.config/omarchy/shell.toml`, between its own
+markers, so the theme's colours still apply and unlocking (password or
+fingerprint) stays Omarchy's. Turning the style off takes out only that
+block; anything else you keep in the file stays as you left it.
+

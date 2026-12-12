@@ -144,7 +144,7 @@ void MainWindow::build() {
         {"themes", tr("Themes"), false, {}},
         {"wallpapers", tr("Wallpapers"), false, {}},
         {"shells", tr("Shells"), false, {}},
-        {"lock", tr("Lock screen"), true, tr("Pick how the lock screen and the login screen look.")},
+        {"lock", tr("Lock screen"), false, {}},
         {"shortcuts", tr("Shortcuts"), true, tr("Every key on your desktop, and the frame organiser's Super + Ctrl + Alt + arrows.")},
     };
     QList<Rail::Entry> rail;
@@ -179,6 +179,8 @@ void MainWindow::build() {
             });
         else if (e.id == "interface")
             w = Pages::interface(m_settings);
+        else if (e.id == "lock")
+            w = Pages::lock(m_settings, m_client);
         else if (e.id == "spotlight")
             w = Pages::spotlight(m_settings, m_client, [this] { spotlight()->setOpen(true); });
         else

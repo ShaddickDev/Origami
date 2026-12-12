@@ -13,6 +13,18 @@
 // Steps of the same setting closer together than this are one gesture.
 static const int kGestureMs = 900;
 
+QString Settings::lockStyleName(const QString &style) {
+    if (style == "omarchy")
+        return tr("Omarchy's own");
+    if (style == "paper")
+        return tr("Paper");
+    if (style == "outline")
+        return tr("Outline");
+    if (style == "underline")
+        return tr("Underline");
+    return tr("Glass");
+}
+
 const QList<Settings::Spec> &Settings::specs() {
     static const QList<Spec> all = {
         {"bar.style", "strip", 0, 0, {"strip", "island", "floating"}},
@@ -32,6 +44,7 @@ const QList<Settings::Spec> &Settings::specs() {
         {"glass.solidVideo", true, 0, 0, {}},
         {"glass.solid", "", 0, 0, {}},
         {"interface.motion", "full", 0, 0, {"full", "reduced", "off"}},
+        {"lock.style", "glass", 0, 0, {"omarchy", "glass", "paper", "outline", "underline"}},
         {"interface.bursts", true, 0, 0, {}},
         // Spotlight: one symbol each, typed first to search just one kind.
         {"spotlight.prefix.commands", ">", 0, 0, {}},
@@ -201,6 +214,8 @@ QString Settings::describe(const QString &key) const {
                                                                                                      : tr("Frosted"));
     if (key == "glass.blur")
         return tr("Frost: %1").arg(v.toInt());
+    if (key == "lock.style")
+        return tr("Lock screen: %1").arg(lockStyleName(v.toString()));
     if (key == "glass.opacity")
         return tr("Clarity: %1%").arg(v.toInt());
     if (key == "glass.solidGames")

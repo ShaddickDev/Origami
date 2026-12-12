@@ -73,12 +73,65 @@ pub enum Change {
         #[serde(default)]
         created: Vec<String>,
     },
+    /// A block of text between Origami's markers, in a file the user also
+    /// edits. Undoing takes out only the block.
+    Block {
+        path: PathBuf,
+        name: String,
+        text: String,
+    },
+}
+
+fn markers(name: &str) -> (String, String) {
+    (
+        format!("# >>> origami: {name} (Origami removes this block when it's turned off)\n"),
+        format!("# <<< origami: {name}\n"),
+    )
+}
+
+/// `text` without the named block, and whether it had one.
+pub fn strip_block(text: &str, name: &str) -> (String, bool) {
+    let (start, end) = markers(name);
+    let Some(a) = text.find(&start) else {
+        return (text.to_string(), false);
+    };
+    let Some(len) = text[a..].find(&end) else {
+        return (text.to_string(), false);
+    };
+    let b = a + len + end.len();
+    let mut head = text[..a].to_string();
+    // The blank line Origami put before the block goes with it.
+    if head.ends_with("\n\n") {
+        head.pop();
+    }
+    (head + &text[b..], true)
+}
+
+/// `text` with the named block put at the end, replacing an older one.
+pub fn put_block(text: &str, name: &str, block: &str) -> String {
+    let (mut out, _) = strip_block(text, name);
+    let (start, end) = markers(name);
+    if !out.is_empty() {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out.push_str(&start);
+    out.push_str(block);
+    if !block.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&end);
+    out
 }
 
 impl Change {
     pub fn path(&self) -> &Path {
         match self {
-            Change::WriteFile { path, .. } | Change::JsonSet { path, .. } => path,
+            Change::WriteFile { path, .. }
+            | Change::JsonSet { path, .. }
+            | Change::Block { path, .. } => path,
         }
     }
 
@@ -91,6 +144,7 @@ impl Change {
             (Change::JsonSet { pointer: a, .. }, Change::JsonSet { pointer: b, .. }) => {
                 a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"))
             }
+            (Change::Block { name: a, .. }, Change::Block { name: b, .. }) => a == b,
             _ => true,
         }
     }
@@ -307,6 +361,44 @@ impl Store {
         Ok(())
     }
 
+    /// Puts a named block of text at the end of a file, between Origami's
+    /// markers, creating the file if needed.
+    pub fn block_set(&mut self, module: &str, path: &Path, name: &str, text: &str) -> Result<()> {
+        if fsx::is_symlink(path) {
+            return fail(format!(
+                "{} is a link; Origami does not write through links",
+                self.ctx.show(path)
+            ));
+        }
+        let (now, mode) = match fsx::read_opt(path)? {
+            Some((bytes, mode)) => match String::from_utf8(bytes) {
+                Ok(s) => (s, mode),
+                Err(_) => return fail(format!("{} isn't text", self.ctx.show(path))),
+            },
+            None => (String::new(), 0o644),
+        };
+        self.record_original(path)?;
+        let id = self.push(
+            module,
+            Change::Block {
+                path: path.into(),
+                name: name.into(),
+                text: text.into(),
+            },
+        )?;
+        let made = (|| {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).at(parent)?;
+            }
+            fsx::write_atomic(path, put_block(&now, name, text).as_bytes(), mode)
+        })();
+        if let Err(e) = made {
+            let _ = self.undo_entry(id, &mut Vec::new());
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// One line describing what undoing `entry` will do.
     pub fn describe(&self, entry: &Entry) -> String {
         match &entry.change {
@@ -333,6 +425,9 @@ impl Store {
                 ..
             } => {
                 format!("remove {pointer} from {}", self.ctx.show(path))
+            }
+            Change::Block { path, name, .. } => {
+                format!("take Origami's {name} block out of {}", self.ctx.show(path))
             }
         }
     }
@@ -406,6 +501,22 @@ impl Store {
                     write_json(path, &doc, mode)?;
                 }
             },
+            Change::Block { path, name, .. } => match fsx::read_opt(path)? {
+                None => report.push(format!("note: {} was already gone", show(path))),
+                Some((bytes, mode)) => {
+                    let now = String::from_utf8_lossy(&bytes);
+                    let (out, had) = strip_block(&now, name);
+                    if had {
+                        fsx::write_atomic(path, out.as_bytes(), mode)?;
+                        report.push(format!("took Origami's {name} block out of {}", show(path)));
+                    } else {
+                        report.push(format!(
+                            "note: Origami's {name} block in {} was already gone",
+                            show(path)
+                        ));
+                    }
+                }
+            },
         }
         self.ledger.entries.remove(idx);
         self.save()?;
@@ -453,9 +564,10 @@ impl Store {
             }
             None => {
                 if let Some((cur, _)) = &now {
-                    let empty = serde_json::from_slice::<Value>(cur)
-                        .map(|v| jsonptr::is_empty_object(Some(&v)))
-                        .unwrap_or(false);
+                    let empty = cur.iter().all(u8::is_ascii_whitespace)
+                        || serde_json::from_slice::<Value>(cur)
+                            .map(|v| jsonptr::is_empty_object(Some(&v)))
+                            .unwrap_or(false);
                     if empty {
                         fsx::remove_file_opt(path)?;
                         report.push(format!("deleted {}", self.ctx.show(path)));

@@ -218,6 +218,43 @@ void paintGlassStyle(QPainter &p, const QRectF &area, bool chosen, const QString
     }
 }
 
+void paintLockStyle(QPainter &p, const QRectF &area, bool chosen, const QString &style) {
+    const Style &st = Style::get();
+    // The password field over the wallpaper's light, as the lock shows it.
+    st.prismLight(p, area);
+    const QRectF field(area.center().x() - area.width() * 0.3, area.center().y() - 15, area.width() * 0.6, 30);
+    const qreal r = 4;
+    const QColor edge = chosen ? st.accent() : st.ink();
+    p.setPen(Qt::NoPen);
+    if (style == "omarchy") {
+        p.setBrush(Style::alpha(st.paper(), 0.8));
+        p.drawRoundedRect(field, r, r);
+        p.setPen(QPen(edge, 2));
+    } else if (style == "glass") {
+        p.setBrush(Style::alpha(st.paperHi(), 0.35));
+        p.drawRoundedRect(field, r, r);
+        p.setPen(QPen(Style::alpha(edge, 0.5), 1));
+    } else if (style == "paper") {
+        p.setBrush(st.paper());
+        p.drawRoundedRect(field, r, r);
+        p.setPen(QPen(chosen ? edge : st.inkSoft(), 1));
+    } else if (style == "outline") {
+        p.setPen(QPen(st.accent(), 3));
+    }
+    p.setBrush(Qt::NoBrush);
+    if (style == "underline") {
+        p.setPen(QPen(chosen ? edge : Style::alpha(st.ink(), 0.8), 2));
+        p.drawLine(field.bottomLeft(), field.bottomRight());
+    } else {
+        p.drawRoundedRect(field, r, r);
+    }
+    // Four dots typed.
+    p.setPen(Qt::NoPen);
+    p.setBrush(st.ink());
+    for (int i = 0; i < 4; ++i)
+        p.drawEllipse(QPointF(field.center().x() + (i - 1.5) * 11, field.center().y()), 3, 3);
+}
+
 void paintMotion(QPainter &p, const QRectF &area, bool chosen, const QString &mode) {
     const Style &st = Style::get();
     // A dot's path from left to right: overshooting, gliding, or just there.
@@ -579,6 +616,33 @@ QWidget *Pages::glass(Settings *s, OrigamiClient *client, const std::function<vo
 
     return page(tr("Glass"), tr("How much of the wallpaper shows through, and how it bends."), body,
                 tr("Saved as you go, and on your desktop while Glass on your desktop is on."));
+}
+
+QWidget *Pages::lock(Settings *s, OrigamiClient *client) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+
+    col->addWidget(moduleRow(client, "origami.lock", tr("Origami's lock screen style"),
+                             tr("Adds a short block to your shell.toml for Omarchy's lock screen. Unlocking, with a "
+                                "password or a fingerprint, stays Omarchy's own. Turning it off takes the block out.")));
+
+    auto *style = new SpecimenPicker;
+    style->setAccessibleName(tr("Lock screen style"));
+    style->setMinimumHeight(150);
+    QList<SpecimenPicker::Option> options;
+    for (const QString &id : {QStringLiteral("omarchy"), QStringLiteral("glass"), QStringLiteral("paper"),
+                              QStringLiteral("outline"), QStringLiteral("underline")})
+        options.append({id, Settings::lockStyleName(id),
+                        [id](QPainter &p, const QRectF &r, bool c) { paintLockStyle(p, r, c, id); }});
+    style->setOptions(options);
+    bindPicker(style, s, "lock.style");
+    col->addWidget(section(tr("Password field"), style,
+                           tr("Every style takes its colours from your theme, so it changes with it.")));
+
+    return page(tr("Lock screen"), tr("How the lock screen looks while it waits for you."), body,
+                tr("Saved as you go, and on your lock screen while the style is on."));
 }
 
 QWidget *Pages::interface(Settings *s) {

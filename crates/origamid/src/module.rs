@@ -37,6 +37,8 @@ pub struct Manifest {
     pub json: Vec<JsonAction>,
     #[serde(default, rename = "hyprland")]
     pub hyprland: Vec<HyprAction>,
+    #[serde(default, rename = "block")]
+    pub blocks: Vec<BlockAction>,
     /// The value a `when` setting has before the user ever changes it.
     #[serde(default)]
     pub defaults: BTreeMap<String, bool>,
@@ -98,6 +100,39 @@ pub struct JsonAction {
     pub value: Value,
     #[serde(flatten)]
     pub only: Condition,
+}
+
+/// Text built from Origami's settings, kept as a marked block at the end of
+/// a file the user also edits, such as Omarchy's shell.toml.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockAction {
+    pub file: String,
+    pub generator: BlockGenerator,
+    #[serde(flatten)]
+    pub only: Condition,
+}
+
+/// What a block is built from. Only these, never text of a module's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BlockGenerator {
+    /// The lock screen style: see [`crate::lock`].
+    Lock,
+}
+
+impl BlockGenerator {
+    pub fn name(self) -> &'static str {
+        match self {
+            BlockGenerator::Lock => "lock",
+        }
+    }
+
+    pub fn render(self, settings: &serde_json::Map<String, Value>) -> String {
+        match self {
+            BlockGenerator::Lock => crate::lock::render(settings),
+        }
+    }
 }
 
 /// Hyprland settings built from Origami's settings, written where Omarchy
@@ -448,6 +483,7 @@ impl Origami {
             .map(|f| &f.only)
             .chain(m.json.iter().map(|j| &j.only))
             .chain(m.hyprland.iter().map(|h| &h.only))
+            .chain(m.blocks.iter().map(|b| &b.only))
             .filter_map(|c| c.when.clone());
         let mut on: BTreeSet<String> = keys
             .filter(|k| {
@@ -457,6 +493,14 @@ impl Origami {
                     .unwrap_or_else(|| m.defaults.get(k).copied().unwrap_or(false))
             })
             .collect();
+        for b in &m.blocks {
+            let text = b.generator.render(&saved);
+            on.insert(format!(
+                "block:{}:{}",
+                b.generator.name(),
+                crate::hypr::fingerprint(&text)
+            ));
+        }
         let found = crate::hypr::Found::here();
         for h in &m.hyprland {
             let text = h.generator.render(&saved, &found);
@@ -569,6 +613,24 @@ impl Origami {
             self.store
                 .write_file(&m.id, &target, text.as_bytes(), 0o644)?;
             report.push(format!("wrote {}", self.ctx.show(&target)));
+        }
+        for b in m
+            .blocks
+            .iter()
+            .filter(|b| Self::applies(session, &b.only, on))
+        {
+            let text = b.generator.render(&settings);
+            if text.is_empty() {
+                continue;
+            }
+            let file = self.ctx.expand(&b.file)?;
+            self.store
+                .block_set(&m.id, &file, b.generator.name(), &text)?;
+            report.push(format!(
+                "set the {} style in {}",
+                b.generator.name(),
+                self.ctx.show(&file)
+            ));
         }
         Ok(())
     }
