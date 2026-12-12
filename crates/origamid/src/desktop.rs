@@ -66,6 +66,12 @@ impl Desktop {
         Desktop::at(home, omarchy_path, omarchy, uptime_file)
     }
 
+    /// The same desktop, for the user whose home is `home`.
+    pub fn with_home(mut self, home: PathBuf) -> Desktop {
+        self.home = home;
+        self
+    }
+
     pub fn at(
         home: PathBuf,
         omarchy_path: PathBuf,
@@ -162,6 +168,52 @@ impl Desktop {
 
     /// Applies a theme through Omarchy. Only a theme Omarchy lists is passed
     /// on, so nothing else ever reaches the command line.
+    /// The background Omarchy shows now (its `current/background` link).
+    pub fn current_background(&self) -> Option<PathBuf> {
+        let link = self.home.join(".local/state/omarchy/current/background");
+        fs::canonicalize(link).ok()
+    }
+
+    /// Shows a picture as the background, the way Omarchy's own switcher
+    /// does (`omarchy theme bg set`). The next theme switch replaces it.
+    pub fn set_background(&self, picture: &Path) -> Result<()> {
+        let omarchy = self
+            .omarchy
+            .as_ref()
+            .ok_or_else(|| Error("backgrounds need Omarchy".into()))?;
+        let path = picture
+            .to_str()
+            .ok_or_else(|| Error("the picture's path is not text".into()))?;
+        if logged(&format!("omarchy theme bg set {path}")) {
+            return Ok(());
+        }
+        let out = run_output(omarchy, &["theme", "bg", "set", path])
+            .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(Error(format!(
+                "omarchy theme bg set failed{}",
+                if why.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {why}")
+                }
+            )))
+        }
+    }
+
+    /// Moves Omarchy on to the theme's next background.
+    pub fn next_background(&self) -> bool {
+        if logged("omarchy theme bg next") {
+            return true;
+        }
+        self.omarchy.as_ref().is_some_and(|o| {
+            run_output(o, &["theme", "bg", "next"]).is_ok_and(|out| out.status.success())
+        })
+    }
+
     pub fn set_theme(&self, id: &str) -> Result<()> {
         let omarchy = self
             .omarchy

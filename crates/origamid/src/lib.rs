@@ -18,6 +18,7 @@ pub mod ledger;
 pub mod module;
 pub mod service;
 pub mod shells;
+pub mod wallpapers;
 
 pub use ctx::Ctx;
 pub use error::{Error, Result};

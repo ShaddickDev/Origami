@@ -45,6 +45,7 @@ pub const COMPOSITOR_INTERFACE: &str = "io.github.shaddickdev.Origami.Compositor
 pub const DESKTOP_INTERFACE: &str = "io.github.shaddickdev.Origami.Desktop1";
 pub const MODULES_INTERFACE: &str = "io.github.shaddickdev.Origami.Modules1";
 pub const SHELLS_INTERFACE: &str = "io.github.shaddickdev.Origami.Shells1";
+pub const WALLPAPERS_INTERFACE: &str = "io.github.shaddickdev.Origami.Wallpapers1";
 
 pub struct CompositorService {
     backend: Arc<dyn Backend>,
@@ -187,6 +188,131 @@ impl DesktopService {
         id: String,
         ok: bool,
         error: String,
+    ) -> zbus::Result<()>;
+}
+
+#[derive(Default)]
+pub struct WallpapersService {
+    next: std::sync::atomic::AtomicU32,
+}
+
+fn to_json(value: &impl serde::Serialize) -> fdo::Result<String> {
+    serde_json::to_string(value).map_err(|e| fdo::Error::Failed(e.to_string()))
+}
+
+impl WallpapersService {
+    /// Runs network work on its own thread and returns its token at once;
+    /// `Done(token, …)` carries the answer as JSON.
+    fn later<T: serde::Serialize>(
+        &self,
+        emitter: SignalEmitter<'_>,
+        work: impl FnOnce(&crate::wallpapers::Wallpapers) -> Result<T> + Send + 'static,
+    ) -> u32 {
+        let token = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let emitter = emitter.into_owned();
+        thread::spawn(move || {
+            let done = crate::wallpapers::Wallpapers::from_env()
+                .and_then(|w| work(&w))
+                .and_then(|v| serde_json::to_string(&v).map_err(Error::from));
+            let (ok, error, json) = match done {
+                Ok(j) => (true, String::new(), j),
+                Err(e) => (false, e.0, String::new()),
+            };
+            if let Err(e) =
+                zbus::block_on(WallpapersService::done(&emitter, token, ok, error, json))
+            {
+                eprintln!("origamid: could not send Done: {e}");
+            }
+        });
+        token
+    }
+}
+
+#[interface(name = "io.github.shaddickdev.Origami.Wallpapers1")]
+impl WallpapersService {
+    /// A page of Wallhaven's safe-for-work pictures. `sort`: top, latest,
+    /// random, views or favourites; `seed` repeats a random order.
+    fn search(
+        &self,
+        query: String,
+        sort: String,
+        page: u32,
+        seed: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<u32> {
+        let sort = crate::wallpapers::Sort::parse(&sort).map_err(failed)?;
+        Ok(self.later(emitter, move |w| {
+            w.search(
+                &query,
+                sort,
+                page,
+                Some(seed.as_str()).filter(|s| !s.is_empty()),
+            )
+        }))
+    }
+
+    fn collections(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+        self.later(emitter, |w| w.collections())
+    }
+
+    fn collection(
+        &self,
+        id: u64,
+        page: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |w| w.collection(id, page))
+    }
+
+    /// Downloads a picture (once) and makes it the background.
+    fn set(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+        self.later(emitter, move |w| w.set(&id))
+    }
+
+    fn use_saved(&self, file: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+        self.later(emitter, move |w| {
+            w.use_saved(std::path::Path::new(&file)).map(|()| file)
+        })
+    }
+
+    /// Downloaded pictures, as JSON.
+    fn saved(&self) -> fdo::Result<String> {
+        to_json(
+            &crate::wallpapers::Wallpapers::from_env()
+                .map_err(failed)?
+                .saved(),
+        )
+    }
+
+    fn forget(&self, id: String) -> fdo::Result<()> {
+        crate::wallpapers::Wallpapers::from_env()
+            .and_then(|w| w.forget(&id))
+            .map_err(failed)
+    }
+
+    /// The username and whether a key is kept (never the key), as JSON.
+    fn account(&self) -> fdo::Result<String> {
+        to_json(
+            &crate::wallpapers::Wallpapers::from_env()
+                .map_err(failed)?
+                .account_info(),
+        )
+    }
+
+    /// Keeps the username and key; both empty forgets them.
+    fn set_account(&self, username: String, key: String) -> fdo::Result<()> {
+        crate::wallpapers::Wallpapers::from_env()
+            .and_then(|w| w.set_account(&username, &key))
+            .map_err(failed)
+    }
+
+    #[zbus(signal)]
+    async fn done(
+        emitter: &SignalEmitter<'_>,
+        token: u32,
+        ok: bool,
+        error: String,
+        json: String,
     ) -> zbus::Result<()>;
 }
 
@@ -353,6 +479,7 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
             .serve_at(PATH, DesktopService { desktop })
             .serve_at(PATH, ModulesService)
             .serve_at(PATH, ShellsService)
+            .serve_at(PATH, WallpapersService::default())
             .build()
             .await?;
         // Never wait in the queue for the name: a second origamid exits.

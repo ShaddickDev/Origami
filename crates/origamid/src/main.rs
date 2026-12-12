@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use origamid::desktop::Desktop;
+use origamid::wallpapers::{Sort, Wallpapers};
 use origamid::{compositor, host, service, Ctx, Error, Origami, Result, Session};
 
 const USAGE: &str = "usage:
@@ -31,8 +32,21 @@ const USAGE: &str = "usage:
   origamid shell start | stop | remove <id>
   origamid shell at-login <id> on|off
   origamid shell leftovers <id>      packages installed for it that nothing else needs
+  origamid wallpaper search [<words>] [--sort top|latest|random|views|favourites] [--page <n>]
+  origamid wallpaper set <id>        download a Wallhaven picture and make it the background
+  origamid wallpaper saved | forget <id>
+  origamid wallpaper account [set <username> (key on stdin) | clear]
+  origamid wallpaper collections | collection <id>
   origamid serve [--address <dbus address>]   the D-Bus service
-  origamid uninstall [--dry-run]     remove Origami and everything it changed";
+  origamid uninstall [--keep-wallpapers] [--dry-run]   remove Origami and everything it changed";
+
+fn json(value: &impl serde::Serialize) -> Result<()> {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value).map_err(|e| Error(e.to_string()))?
+    );
+    Ok(())
+}
 
 fn print(lines: &[String], dry_run: bool) {
     if dry_run {
@@ -175,6 +189,51 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             }
         }
         ["uninstall"] => print(&open()?.uninstall(dry_run)?, dry_run),
+        ["uninstall", "--keep-wallpapers"] => {
+            print(&open()?.uninstall_keeping(dry_run, true)?, dry_run)
+        }
+        ["wallpaper", "search", rest @ ..] => {
+            let mut query = Vec::new();
+            let (mut sort, mut page) = (Sort::Top, 1);
+            let mut it = rest.iter();
+            while let Some(a) = it.next() {
+                match *a {
+                    "--sort" => {
+                        sort = Sort::parse(
+                            it.next()
+                                .ok_or_else(|| Error("--sort needs a value".into()))?,
+                        )?
+                    }
+                    "--page" => {
+                        page = it
+                            .next()
+                            .and_then(|p| p.parse().ok())
+                            .ok_or_else(|| Error("--page needs a number".into()))?
+                    }
+                    word => query.push(word),
+                }
+            }
+            json(&Wallpapers::from_env()?.search(&query.join(" "), sort, page, None)?)?
+        }
+        ["wallpaper", "set", id] => println!("{}", Wallpapers::from_env()?.set(id)?.display()),
+        ["wallpaper", "saved"] => json(&Wallpapers::from_env()?.saved())?,
+        ["wallpaper", "forget", id] => Wallpapers::from_env()?.forget(id)?,
+        ["wallpaper", "collections"] => json(&Wallpapers::from_env()?.collections()?)?,
+        ["wallpaper", "collection", id] => json(
+            &Wallpapers::from_env()?.collection(
+                id.parse()
+                    .map_err(|_| Error("a collection is a number".into()))?,
+                1,
+            )?,
+        )?,
+        ["wallpaper", "account"] => json(&Wallpapers::from_env()?.account_info())?,
+        ["wallpaper", "account", "set", username] => {
+            // The key comes on standard input, so it isn't in the shell's history.
+            let mut key = String::new();
+            std::io::stdin().read_line(&mut key)?;
+            Wallpapers::from_env()?.set_account(username, &key)?
+        }
+        ["wallpaper", "account", "clear"] => Wallpapers::from_env()?.set_account("", "")?,
         _ => return Ok(false),
     }
     Ok(true)

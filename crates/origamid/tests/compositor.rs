@@ -15,6 +15,7 @@ use origamid::compositor::hyprland::Hyprland;
 use origamid::compositor::{Backend, Topic};
 use origamid::service::{
     BUS_NAME, COMPOSITOR_INTERFACE, DESKTOP_INTERFACE, MODULES_INTERFACE, PATH, SHELLS_INTERFACE,
+    WALLPAPERS_INTERFACE,
 };
 use serde_json::Value;
 
@@ -424,6 +425,7 @@ fn dbus_desktop_themes_and_uptime() {
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shells"),
             )
             .env("ORIGAMI_FAKE_PACKAGES", "quickshell")
+            .env("ORIGAMI_CURL", "/bin/false")
             .env(
                 "ORIGAMI_MODULES",
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules"),
@@ -510,6 +512,26 @@ fn dbus_desktop_themes_and_uptime() {
             let (id, ok, error, _): (String, bool, String, Vec<String>) =
                 msg.body().deserialize().unwrap();
             tx.send(format!("{id} {ok} {error}")).unwrap();
+
+            // Wallpapers: the account without its key, and a search that
+            // can't reach Wallhaven says so.
+            let walls = zbus::Proxy::new(&conn, BUS_NAME, PATH, WALLPAPERS_INTERFACE)
+                .await
+                .unwrap();
+            let account: String = walls.call("Account", &()).await.unwrap();
+            tx.send(account).unwrap();
+            let mut done = walls.receive_signal("Done").await.unwrap();
+            let token: u32 = walls
+                .call("Search", &("sea", "top", 1u32, ""))
+                .await
+                .unwrap();
+            let msg = next(&mut done).await;
+            let (t, ok, error, _): (u32, bool, String, String) = msg.body().deserialize().unwrap();
+            tx.send(format!("{} {ok} {error}", t == token)).unwrap();
+            let bad = walls
+                .call::<_, _, u32>("Search", &("", "nsfw", 1u32, ""))
+                .await;
+            tx.send(format!("bad={}", bad.is_err())).unwrap();
         })
     });
 
@@ -530,6 +552,9 @@ fn dbus_desktop_themes_and_uptime() {
         refused.starts_with("tide-island false Tide Island needs these packages first: qt6-base"),
         "{refused}"
     );
+    assert_eq!(wait(), r#"{"username":"","key":false}"#);
+    assert_eq!(wait(), "true false Wallhaven couldn't be reached");
+    assert_eq!(wait(), "bad=true");
     client.join().unwrap();
     assert_eq!(
         std::fs::read_to_string(home.path().join("set")).unwrap(),

@@ -598,7 +598,21 @@ impl Origami {
 
     /// Removes every module, undoes anything left in the change log, then
     /// deletes Origami's own folders. Afterwards nothing of Origami remains.
-    pub fn uninstall(mut self, dry_run: bool) -> Result<Vec<String>> {
+    pub fn uninstall(self, dry_run: bool) -> Result<Vec<String>> {
+        self.uninstall_keeping(dry_run, false)
+    }
+
+    /// Uninstalls; `keep_wallpapers` moves downloaded wallpapers to
+    /// ~/Pictures/Wallpapers instead of deleting them.
+    pub fn uninstall_keeping(
+        mut self,
+        dry_run: bool,
+        keep_wallpapers: bool,
+    ) -> Result<Vec<String>> {
+        let walls = crate::wallpapers::Wallpapers::new(
+            self.ctx.clone(),
+            crate::desktop::Desktop::from_env().with_home(self.ctx.home.clone()),
+        );
         let own = [
             self.ctx.state.clone(),
             self.ctx.data.clone(),
@@ -607,6 +621,14 @@ impl Origami {
         ];
         if dry_run {
             let mut lines = self.store.undo_all(true)?;
+            let n = walls.saved().len();
+            if n > 0 && keep_wallpapers {
+                lines.push(format!(
+                    "keep {n} downloaded wallpaper(s) in ~/Pictures/Wallpapers"
+                ));
+            } else if walls.saved().iter().any(|s| s.current) {
+                lines.push("put back the background from before Origami".into());
+            }
             for d in own.iter().filter(|d| d.exists()) {
                 lines.push(format!("delete {}", self.ctx.show(d)));
             }
@@ -618,6 +640,7 @@ impl Origami {
         self.begin()?;
         // Shells first: they keep things outside Origami's folders too.
         let mut report = self.shells_remove_all()?;
+        report.extend(walls.leave(keep_wallpapers)?);
         let ids: Vec<String> = self
             .reg
             .modules
