@@ -188,6 +188,18 @@ wallpaper folder, with the Wallhaven pictures, and Omarchy plays it. From a
 terminal: `origamid wallpaper moving motionbgs|pexels [words]` and
 `origamid wallpaper moving-set <provider> <id>`.
 
+## More places for pictures
+
+Wallhaven stays the default. **More places for pictures (Advanced)**, on the
+Wallpapers page and off until turned on, also searches Openverse (openly
+licensed pictures gathered from Wikimedia Commons, Flickr and other
+collections; no key, mature results left out, and each credited with who
+made it and its licence) or Pexels Photos (with the same free key as Pexels
+Videos). A picked picture downloads once into Origami's wallpaper folder and
+keeps a link to its page under Downloaded. From a terminal:
+`origamid wallpaper moving openverse|pexelsphoto [words]` and
+`origamid wallpaper moving-set <provider> <id>`.
+
 ## Around the theme
 
 - **Font and icons** (Themes page): Omarchy's monospace font and app icon

@@ -1,11 +1,17 @@
-//! Moving wallpapers: short videos Omarchy plays as the background (with
-//! owe). Two places to find them, both off until turned on under Advanced:
+//! Places beyond Wallhaven to find a background, all off until turned on
+//! under Advanced.
 //!
+//! Moving wallpapers, short videos Omarchy plays as the background (with owe):
 //! - MotionBGs, read from its pages (no key, but it can break when the site
 //!   changes), and
 //! - Pexels Videos, through its API with the user's own free key.
 //!
-//! Picked videos are downloaded into the same folder as Wallhaven's pictures,
+//! Still pictures:
+//! - Openverse, openly licensed pictures gathered from Wikimedia Commons,
+//!   Flickr and other collections (no key; mature results left out), and
+//! - Pexels Photos, with the same key as Pexels Videos.
+//!
+//! What's picked is downloaded into the same folder as Wallhaven's pictures,
 //! so picking, forgetting and uninstalling treat them alike.
 
 use std::fs;
@@ -23,11 +29,17 @@ use crate::wallpapers::{base_args, curl, get_with, picture_kind, Wallpapers};
 const MAX_PAGE: u64 = 4 * 1024 * 1024;
 const MAX_THUMB: u64 = 2 * 1024 * 1024;
 const MAX_VIDEO: u64 = 300 * 1024 * 1024;
+const MAX_PICTURE: u64 = 60 * 1024 * 1024;
+
+/// Tells a file's kind from its first bytes.
+type Sniff = fn(&[u8]) -> Option<&'static str>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
     MotionBgs,
     Pexels,
+    PexelsPhoto,
+    Openverse,
 }
 
 impl Provider {
@@ -35,8 +47,10 @@ impl Provider {
         match s {
             "motionbgs" => Ok(Provider::MotionBgs),
             "pexels" => Ok(Provider::Pexels),
+            "pexelsphoto" => Ok(Provider::PexelsPhoto),
+            "openverse" => Ok(Provider::Openverse),
             _ => fail(format!(
-                "{s:?}: moving wallpapers come from motionbgs or pexels"
+                "{s:?}: wallpapers come from motionbgs, pexels, pexelsphoto or openverse"
             )),
         }
     }
@@ -45,15 +59,43 @@ impl Provider {
         match self {
             Provider::MotionBgs => "motionbgs",
             Provider::Pexels => "pexels",
+            Provider::PexelsPhoto => "pexelsphoto",
+            Provider::Openverse => "openverse",
         }
     }
 
     fn site(self) -> &'static str {
         match self {
             Provider::MotionBgs => "MotionBGs",
-            Provider::Pexels => "Pexels",
+            Provider::Pexels | Provider::PexelsPhoto => "Pexels",
+            Provider::Openverse => "Openverse",
         }
     }
+
+    /// Whether what it finds is a picture rather than a video.
+    pub fn still(self) -> bool {
+        matches!(self, Provider::PexelsPhoto | Provider::Openverse)
+    }
+
+    /// An id this provider could have given.
+    pub fn valid_id(self, id: &str) -> bool {
+        match self {
+            Provider::Openverse => valid_uuid(id),
+            _ => valid_id(id),
+        }
+    }
+}
+
+/// Openverse's ids: lowercase UUIDs.
+pub fn valid_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| {
+            if [8, 13, 18, 23].contains(&i) {
+                b == b'-'
+            } else {
+                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
+            }
+        })
 }
 
 /// A video's id on its site: digits.
@@ -65,6 +107,8 @@ pub fn valid_id(id: &str) -> bool {
 pub fn page(source: &str, id: &str) -> String {
     match source {
         "pexels" => format!("https://www.pexels.com/video/{id}/"),
+        "pexelsphoto" => format!("https://www.pexels.com/photo/{id}/"),
+        "openverse" => format!("https://openverse.org/image/{id}"),
         _ => format!("https://motionbgs.com/dl/hd/{id}/"),
     }
 }
@@ -231,6 +275,127 @@ pub fn parse_pexels(v: &Value) -> Vec<Clip> {
     out
 }
 
+fn clean(s: &str, n: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(n).collect()
+}
+
+/// Pexels Photos' results: the picture at up to 4K, its photographer, and
+/// only pictures kept on Pexels.
+pub fn parse_pexels_photos(v: &Value) -> Vec<Clip> {
+    let mut out = Vec::new();
+    for photo in v
+        .get("photos")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = photo
+            .get("id")
+            .and_then(Value::as_u64)
+            .map(|i| i.to_string())
+        else {
+            continue;
+        };
+        let src = |k: &str| {
+            photo
+                .get("src")
+                .and_then(|s| s.get(k))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let (original, thumb) = (src("original"), src("medium"));
+        let pexels = |u: &str| u.starts_with("https://images.pexels.com/");
+        if !pexels(&original) || !pexels(&thumb) {
+            continue;
+        }
+        let who = photo
+            .get("photographer")
+            .and_then(Value::as_str)
+            .unwrap_or("Pexels");
+        out.push(Clip {
+            provider: "pexelsphoto".into(),
+            title: format!("by {}", clean(who, 60)),
+            page: page("pexelsphoto", &id),
+            id,
+            thumb: None,
+            saved: None,
+            thumb_url: thumb,
+            // Pexels resizes on request: no bigger than a 4K display needs.
+            video_url: format!(
+                "{}?auto=compress&cs=tinysrgb&w=3840",
+                original.split('?').next().unwrap_or("")
+            ),
+        });
+    }
+    out
+}
+
+/// A small copy of a Wikimedia Commons picture, made by Wikimedia (Openverse's
+/// own thumbnails fail for Commons).
+fn commons_thumb(url: &str) -> Option<String> {
+    const COMMONS: &str = "https://upload.wikimedia.org/wikipedia/commons/";
+    let rest = url.strip_prefix(COMMONS)?;
+    let mut parts = rest.splitn(3, '/');
+    let (a, b, name) = (parts.next()?, parts.next()?, parts.next()?);
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|c| c.is_ascii_hexdigit());
+    if !hex(a, 1) || !hex(b, 2) || name.is_empty() || name.contains(['/', '?', '#']) {
+        return None;
+    }
+    Some(format!("{COMMONS}thumb/{a}/{b}/{name}/500px-{name}"))
+}
+
+/// Openverse's results: safe, landscape, over https, with title, creator and
+/// licence for the credit.
+pub fn parse_openverse(v: &Value) -> Vec<Clip> {
+    let mut out = Vec::new();
+    for r in v
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let text = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("");
+        let id = text("id");
+        let (url, thumb) = (text("url"), text("thumbnail"));
+        if !valid_uuid(id)
+            || r.get("mature").and_then(Value::as_bool).unwrap_or(false)
+            || !url.starts_with("https://")
+            || !thumb.starts_with("https://api.openverse.org/")
+        {
+            continue;
+        }
+        let mut title = clean(text("title"), 60);
+        if title.is_empty() {
+            title = "Untitled".into();
+        }
+        let creator = clean(text("creator"), 40);
+        let creator = creator
+            .strip_prefix("by ")
+            .unwrap_or(&creator)
+            .trim()
+            .to_string();
+        let licence = clean(text("license"), 12).to_uppercase();
+        let credit = match (creator.is_empty(), licence.is_empty()) {
+            (false, false) => format!("{title}, by {creator} (CC {licence})"),
+            (false, true) => format!("{title}, by {creator}"),
+            (true, false) => format!("{title} (CC {licence})"),
+            (true, true) => title,
+        };
+        out.push(Clip {
+            provider: "openverse".into(),
+            title: credit,
+            page: page("openverse", id),
+            id: id.into(),
+            thumb: None,
+            saved: None,
+            thumb_url: commons_thumb(url).unwrap_or_else(|| thumb.into()),
+            video_url: url.into(),
+        });
+    }
+    out
+}
+
 /// An MP4 or WebM, by its first bytes.
 pub fn video_kind(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() > 12 && &bytes[4..8] == b"ftyp" {
@@ -341,6 +506,37 @@ impl Moving {
                     .map_err(|_| Error("Pexels sent something unexpected".into()))?;
                 parse_pexels(&v)
             }
+            Provider::PexelsPhoto => {
+                let key = self.pexels_key().ok_or_else(|| {
+                    Error("Pexels needs your free API key, from pexels.com/api".into())
+                })?;
+                let url = if q.is_empty() {
+                    format!("https://api.pexels.com/v1/curated?per_page=24&page={page}")
+                } else {
+                    format!("https://api.pexels.com/v1/search?query={q}&per_page=24&page={page}&orientation=landscape&size=large")
+                };
+                let body = get_with(
+                    "Pexels",
+                    &url,
+                    Some(&format!("Authorization: {key}")),
+                    MAX_PAGE,
+                )?;
+                let v: Value = serde_json::from_slice(&body)
+                    .map_err(|_| Error("Pexels sent something unexpected".into()))?;
+                parse_pexels_photos(&v)
+            }
+            Provider::Openverse => {
+                let mut url = format!(
+                    "https://api.openverse.org/v1/images/?page_size=20&page={page}&aspect_ratio=wide&size=large&mature=false"
+                );
+                if !q.is_empty() {
+                    url.push_str(&format!("&q={q}"));
+                }
+                let body = get_with("Openverse", &url, None, MAX_PAGE)?;
+                let v: Value = serde_json::from_slice(&body)
+                    .map_err(|_| Error("Openverse sent something unexpected".into()))?;
+                parse_openverse(&v)
+            }
         };
         self.fetch_thumbs(&mut clips);
         let saved = self.walls.saved();
@@ -364,10 +560,21 @@ impl Moving {
             return;
         }
         let path = |c: &Clip| dir.join(format!("{}-{}.jpg", c.provider, c.id));
-        let missing: Vec<&Clip> = clips.iter().filter(|c| !path(c).is_file()).collect();
-        if let (false, Ok(curl)) = (missing.is_empty(), curl()) {
+        // Six at a time first; then one at a time for any a site turned away
+        // for asking too fast (Wikimedia does).
+        for parallel in [6, 1] {
+            let missing: Vec<&Clip> = clips.iter().filter(|c| !path(c).is_file()).collect();
+            let (false, Ok(curl)) = (missing.is_empty(), curl()) else {
+                break;
+            };
             let mut args = base_args(MAX_THUMB);
-            args.extend(["--parallel".into(), "--parallel-max".into(), "6".into()]);
+            if parallel > 1 {
+                args.extend([
+                    "--parallel".into(),
+                    "--parallel-max".into(),
+                    parallel.to_string(),
+                ]);
+            }
             for c in &missing {
                 args.extend([
                     c.thumb_url.clone(),
@@ -402,10 +609,10 @@ impl Moving {
         }
     }
 
-    /// Downloads a video (once) and makes it the background.
+    /// Downloads a video or picture (once) and makes it the background.
     pub fn set(&self, provider: Provider, id: &str) -> Result<PathBuf> {
-        if !valid_id(id) {
-            return fail(format!("{id:?} isn't a video on {}", provider.site()));
+        if !provider.valid_id(id) {
+            return fail(format!("{id:?} isn't on {}", provider.site()));
         }
         let prefix = format!("{}-{id}.", provider.name());
         if let Some(s) = self.walls.saved().into_iter().find(|s| {
@@ -436,9 +643,53 @@ impl Moving {
                     .map(|c| c.video_url)
                     .ok_or_else(|| Error(format!("{id} isn't a video on Pexels")))?
             }
+            Provider::PexelsPhoto => {
+                let key = self.pexels_key().ok_or_else(|| {
+                    Error("Pexels needs your free API key, from pexels.com/api".into())
+                })?;
+                let body = get_with(
+                    "Pexels",
+                    &format!("https://api.pexels.com/v1/photos/{id}"),
+                    Some(&format!("Authorization: {key}")),
+                    MAX_PAGE,
+                )?;
+                let v: Value = serde_json::from_slice(&body)
+                    .map_err(|_| Error("Pexels sent something unexpected".into()))?;
+                parse_pexels_photos(&serde_json::json!({ "photos": [v] }))
+                    .into_iter()
+                    .find(|c| c.id == id)
+                    .map(|c| c.video_url)
+                    .ok_or_else(|| Error(format!("{id} isn't a picture on Pexels")))?
+            }
+            Provider::Openverse => {
+                let body = get_with(
+                    "Openverse",
+                    &format!("https://api.openverse.org/v1/images/{id}/"),
+                    None,
+                    MAX_PAGE,
+                )?;
+                let v: Value = serde_json::from_slice(&body)
+                    .map_err(|_| Error("Openverse sent something unexpected".into()))?;
+                parse_openverse(&serde_json::json!({ "results": [v] }))
+                    .into_iter()
+                    .find(|c| c.id == id)
+                    .map(|c| c.video_url)
+                    .ok_or_else(|| Error(format!("{id} isn't a picture on Openverse")))?
+            }
         };
-        let bytes = get_with(provider.site(), &url, None, MAX_VIDEO)?;
-        let kind = video_kind(&bytes).ok_or_else(|| Error("the download wasn't a video".into()))?;
+        let (max, kind): (u64, Sniff) = if provider.still() {
+            (MAX_PICTURE, picture_kind)
+        } else {
+            (MAX_VIDEO, video_kind)
+        };
+        let bytes = get_with(provider.site(), &url, None, max)?;
+        let kind = kind(&bytes).ok_or_else(|| {
+            Error(if provider.still() {
+                "the download wasn't a picture".into()
+            } else {
+                "the download wasn't a video".into()
+            })
+        })?;
         let dir = self.walls.folder();
         fs::create_dir_all(&dir).at(&dir)?;
         let file = dir.join(format!("{}-{id}.{kind}", provider.name()));
@@ -484,6 +735,54 @@ mod tests {
         assert_eq!(clips.len(), 1);
         assert_eq!(clips[0].video_url, "https://videos.pexels.com/hd.mp4");
         assert_eq!(clips[0].title, "by Ana");
+    }
+
+    #[test]
+    fn pexels_photos_stay_on_pexels_at_up_to_4k() {
+        let v = json!({"photos": [
+            {"id": 77, "photographer": "Bo", "src": {
+                "original": "https://images.pexels.com/photos/77/a.jpeg",
+                "medium": "https://images.pexels.com/photos/77/a.jpeg?h=350"}},
+            {"id": 78, "src": {"original": "https://evil.example/78.jpg", "medium": "https://images.pexels.com/x"}}
+        ]});
+        let found = parse_pexels_photos(&v);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "by Bo");
+        assert_eq!(
+            found[0].video_url,
+            "https://images.pexels.com/photos/77/a.jpeg?auto=compress&cs=tinysrgb&w=3840"
+        );
+        assert_eq!(found[0].page, "https://www.pexels.com/photo/77/");
+    }
+
+    #[test]
+    fn openverse_keeps_safe_https_pictures_with_their_credit() {
+        let id = "7bcef141-5db4-4d4b-874d-0250c616894c";
+        let v = json!({"results": [
+            {"id": id, "title": "Brook", "creator": "Jo", "license": "by-sa", "mature": false,
+             "url": "https://upload.wikimedia.org/a.jpg",
+             "thumbnail": format!("https://api.openverse.org/v1/images/{id}/thumb/")},
+            {"id": "00000000-0000-0000-0000-000000000000", "mature": true,
+             "url": "https://x/a.jpg", "thumbnail": "https://api.openverse.org/t"},
+            {"id": "11111111-1111-1111-1111-111111111111",
+             "url": "http://plain/a.jpg", "thumbnail": "https://api.openverse.org/t"},
+            {"id": "../../etc", "url": "https://x/a.jpg", "thumbnail": "https://api.openverse.org/t"}
+        ]});
+        let found = parse_openverse(&v);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "Brook, by Jo (CC BY-SA)");
+        assert_eq!(
+            commons_thumb("https://upload.wikimedia.org/wikipedia/commons/a/ac/Brook.jpg").as_deref(),
+            Some("https://upload.wikimedia.org/wikipedia/commons/thumb/a/ac/Brook.jpg/500px-Brook.jpg")
+        );
+        assert_eq!(
+            commons_thumb("https://upload.wikimedia.org/wikipedia/commons/a/ac/x/../y.jpg"),
+            None
+        );
+        assert_eq!(commons_thumb("https://live.staticflickr.com/1/2.jpg"), None);
+        assert_eq!(found[0].page, format!("https://openverse.org/image/{id}"));
+        assert!(Provider::Openverse.valid_id(id) && !Provider::Openverse.valid_id("123"));
+        assert!(!Provider::PexelsPhoto.valid_id(id) && Provider::PexelsPhoto.valid_id("123"));
     }
 
     #[test]

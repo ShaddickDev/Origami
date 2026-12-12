@@ -599,7 +599,10 @@ impl Wallpapers {
                 let id = rest.split('.').next()?.to_string();
                 let page = match source {
                     "wallhaven" if valid_id(&id) => format!("https://wallhaven.cc/w/{id}"),
-                    "motionbgs" | "pexels" if crate::moving::valid_id(&id) => {
+                    "motionbgs" | "pexels" | "pexelsphoto" if crate::moving::valid_id(&id) => {
+                        crate::moving::page(source, &id)
+                    }
+                    "openverse" if crate::moving::valid_uuid(&id) => {
                         crate::moving::page(source, &id)
                     }
                     _ => return None,

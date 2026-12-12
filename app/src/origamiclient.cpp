@@ -1605,7 +1605,7 @@ void DemoOrigamiClient::migrateOmagami() {
 
 void DemoOrigamiClient::searchMoving(const QString &provider, const QString &query, int page) {
     calls << QStringLiteral("searchMoving %1 %2 %3").arg(provider, query).arg(page);
-    if (provider == "pexels" && !hasPexelsKey()) {
+    if (provider.startsWith("pexels") && !hasPexelsKey()) {
         emit movingProblem(QStringLiteral("Pexels needs your free API key, from pexels.com/api"));
         return;
     }

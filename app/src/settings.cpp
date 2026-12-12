@@ -59,6 +59,8 @@ const QList<Settings::Spec> &Settings::specs() {
         {"wallpapers.slideshow", 0, 0, 1440, {}},
         // Advanced: finding moving wallpapers on MotionBGs and Pexels.
         {"motion.find", false, 0, 0, {}},
+        // Advanced: finding pictures on Openverse and Pexels Photos.
+        {"wallpapers.more", false, 0, 0, {}},
         {"interface.bursts", true, 0, 0, {}},
         // Spotlight: one symbol each, typed first to search just one kind.
         {"spotlight.prefix.commands", ">", 0, 0, {}},
@@ -243,6 +245,8 @@ QString Settings::describe(const QString &key) const {
         return v.toInt() == 0 ? tr("Slideshow off") : tr("A new background every %n minutes", "", v.toInt());
     if (key == "motion.find")
         return onOff(tr("Finding moving wallpapers on"), tr("Finding moving wallpapers off"));
+    if (key == "wallpapers.more")
+        return onOff(tr("More places for pictures on"), tr("More places for pictures off"));
     if (key == "motion.battery")
         return v.toString() == "play" ? tr("On battery: keep playing") : v.toString() == "pause" ? tr("On battery: hold the frame")
                                                                                               : tr("On battery: a still picture");

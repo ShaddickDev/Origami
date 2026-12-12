@@ -9,17 +9,22 @@
 #include "prismmark.h"
 #include "wallpaperpage.h"
 
-MovingBrowser::MovingBrowser(OrigamiClient *client, QWidget *parent) : QWidget(parent), m_client(client) {
+MovingBrowser::MovingBrowser(OrigamiClient *client, Kind kind, QWidget *parent)
+    : QWidget(parent), m_client(client), m_kind(kind),
+      m_provider(kind == Still ? QStringLiteral("openverse") : QStringLiteral("motionbgs")) {
     auto *col = new QVBoxLayout(this);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(12);
 
     auto *row = new QHBoxLayout;
     row->setSpacing(12);
-    m_field = paperField(tr("Search moving wallpapers"), this);
+    m_field = paperField(kind == Still ? tr("Search pictures") : tr("Search moving wallpapers"), this);
     row->addWidget(m_field, 1);
     m_providers = new ChipRow(this);
-    m_providers->setChips({{"motionbgs", tr("MotionBGs")}, {"pexels", tr("Pexels")}});
+    if (kind == Still)
+        m_providers->setChips({{"openverse", tr("Openverse")}, {"pexelsphoto", tr("Pexels")}});
+    else
+        m_providers->setChips({{"motionbgs", tr("MotionBGs")}, {"pexels", tr("Pexels")}});
     m_providers->setCurrent(m_provider);
     m_providers->setAccessibleName(tr("Where from"));
     row->addWidget(m_providers);
@@ -52,7 +57,7 @@ MovingBrowser::MovingBrowser(OrigamiClient *client, QWidget *parent) : QWidget(p
     });
     connect(m_client, &OrigamiClient::pexelsKeyChanged, this, [this] {
         refreshKey();
-        if (m_provider == "pexels" && m_client->hasPexelsKey())
+        if (needsPexels() && m_client->hasPexelsKey() && isVisible())
             search();
     });
 
@@ -78,12 +83,13 @@ MovingBrowser::MovingBrowser(OrigamiClient *client, QWidget *parent) : QWidget(p
     connect(m_client, &OrigamiClient::wallpaperSet, this, [this](const QString &id, bool ok, const QString &error) {
         if (!id.startsWith(m_provider + "-"))
             return;
-        if (WallTile *t = m_results->tile(id.section('-', 1)))
+        // Openverse's ids have dashes of their own.
+        if (WallTile *t = m_results->tile(id.mid(m_provider.size() + 1)))
             t->setBusy(false);
         if (ok) {
             for (WallTile *t : m_results->tiles())
                 t->setCurrent(m_provider + "-" + t->id() == id);
-            emit said(tr("It's your background now, moving."), false);
+            emit said(m_kind == Still ? tr("It's your background now.") : tr("It's your background now, moving."), false);
         } else {
             emit said(error, true);
         }
@@ -98,7 +104,7 @@ void MovingBrowser::showEvent(QShowEvent *event) {
 }
 
 void MovingBrowser::refreshKey() {
-    m_keyRow->setVisible(m_provider == "pexels" && !m_client->hasPexelsKey());
+    m_keyRow->setVisible(needsPexels() && !m_client->hasPexelsKey());
 }
 
 void MovingBrowser::search(int page) {
@@ -124,10 +130,17 @@ void MovingBrowser::found(const QList<OrigamiClient::MovingClip> &clips, bool mo
         m_results->add(t);
     }
     const int shown = int(m_results->tiles().size());
-    m_status->setText(shown == 0 ? tr("Nothing found. Try other words.")
-                      : m_provider == "pexels"
-                          ? tr("From Pexels Videos, free to use. Pick one: it downloads once, then plays.")
-                          : tr("From MotionBGs, read from its pages, so this can stop working if the site changes. "
-                               "Pick one: it downloads once, then plays."));
+    QString where;
+    if (m_provider == "pexels")
+        where = tr("From Pexels Videos, free to use. Pick one: it downloads once, then plays.");
+    else if (m_provider == "motionbgs")
+        where = tr("From MotionBGs, read from its pages, so this can stop working if the site changes. "
+                   "Pick one: it downloads once, then plays.");
+    else if (m_provider == "pexelsphoto")
+        where = tr("From Pexels Photos, free to use. Pick one and it's your background.");
+    else
+        where = tr("From Openverse: openly licensed pictures from Wikimedia Commons, Flickr and other collections. "
+                   "Each says who made it and its licence.");
+    m_status->setText(shown == 0 ? tr("Nothing found. Try other words.") : where);
     m_more->setVisible(!clips.isEmpty());
 }

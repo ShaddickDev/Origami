@@ -10,13 +10,15 @@ class PaperButton;
 class QLineEdit;
 class TileGrid;
 
-// Moving wallpapers to find and pick: MotionBGs (read from its pages) or
-// Pexels Videos (with the user's own free key). Omarchy plays the one picked.
+// Backgrounds to find and pick beyond Wallhaven. Moving: MotionBGs (read from
+// its pages) or Pexels Videos (with the user's own free key), which Omarchy
+// plays. Still: Openverse's openly licensed pictures, or Pexels Photos.
 class MovingBrowser : public QWidget {
     Q_OBJECT
 
 public:
-    explicit MovingBrowser(OrigamiClient *client, QWidget *parent = nullptr);
+    enum Kind { Moving, Still };
+    explicit MovingBrowser(OrigamiClient *client, Kind kind = Moving, QWidget *parent = nullptr);
     TileGrid *results() const { return m_results; }
     QString provider() const { return m_provider; }
 
@@ -30,9 +32,11 @@ private:
     void search(int page = 1);
     void found(const QList<OrigamiClient::MovingClip> &clips, bool more);
     void refreshKey();
+    bool needsPexels() const { return m_provider.startsWith(QLatin1String("pexels")); }
 
     OrigamiClient *m_client;
-    QString m_provider = QStringLiteral("motionbgs");
+    Kind m_kind;
+    QString m_provider;
     int m_page = 1;
     bool m_searched = false;
     ChipRow *m_providers;

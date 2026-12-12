@@ -1,5 +1,6 @@
 #include <memory>
 #include <QDir>
+#include <QVBoxLayout>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -795,6 +796,30 @@ private slots:
         QVERIFY(card->button("install")->isVisible());
     }
 
+    void stillPicturesComeFromOpenverseOrPexels() {
+        DemoOrigamiClient client;
+        QWidget host;
+        auto *col = new QVBoxLayout(&host);
+        auto *still = new MovingBrowser(&client, MovingBrowser::Still);
+        col->addWidget(still);
+        host.resize(900, 700);
+        host.show();
+        QCOMPARE(still->provider(), QString("openverse"));
+        QVERIFY(client.calls.contains("searchMoving openverse  1"));
+        // An Openverse id has dashes; its tile still knows it's the background.
+        const QString id = "7bcef141-5db4-4d4b-874d-0250c616894c";
+        QList<OrigamiClient::MovingClip> clips{{"openverse", id, "Brook, by Jo (CC BY-SA)", "https://openverse.org/image/" + id, {}, {}}};
+        emit client.movingFound(clips, false);
+        WallTile *tile = still->results()->tile(id);
+        QVERIFY(tile);
+        emit tile->picked();
+        QCOMPARE(client.calls.last(), "setMoving openverse " + id);
+        QVERIFY(tile->isCurrent());
+        // Pexels Photos asks for the key first, as Pexels Videos does.
+        emit still->findChild<ChipRow *>()->picked("pexelsphoto");
+        QCOMPARE(client.calls.last(), QString("searchMoving pexelsphoto  1"));
+    }
+
     void loginScreenOnlyWhereThereIsOneToTheme() {
         QTemporaryDir dir;
         Settings settings(dir.filePath("settings.json"));
@@ -845,7 +870,7 @@ private slots:
     void movingWallpapersAskForPexelsKeyAndPlay() {
         DemoOrigamiClient client;
         QWidget host;
-        auto *browser = new MovingBrowser(&client, &host);
+        auto *browser = new MovingBrowser(&client, MovingBrowser::Moving, &host);
         host.resize(900, 700);
         host.show();
         QVERIFY(QTest::qWaitForWindowExposed(&host));

@@ -516,6 +516,26 @@ QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::functi
     auto *browser = new WallpaperBrowser(client);
     QObject::connect(browser, &WallpaperBrowser::said, browser, say);
     col->addWidget(browser, 1);
+
+    // Beyond Wallhaven (Advanced): Openverse, or Pexels Photos with a key.
+    auto *more = new QWidget;
+    auto *moreCol = new QVBoxLayout(more);
+    moreCol->setContentsMargins(0, 0, 0, 0);
+    moreCol->setSpacing(10);
+    auto *findMore = new FoldRow(tr("More places for pictures (Advanced)"),
+                                 tr("Search Openverse's openly licensed pictures, or Pexels Photos with your own free key."));
+    bindFold(findMore->fold(), s, "wallpapers.more");
+    moreCol->addWidget(findMore);
+    auto *stills = new MovingBrowser(client, MovingBrowser::Still);
+    stills->setObjectName("stillBrowser");
+    QObject::connect(stills, &MovingBrowser::said, stills, say);
+    moreCol->addWidget(stills);
+    stills->setVisible(s->boolValue("wallpapers.more"));
+    QObject::connect(s, &Settings::changed, stills, [stills, s](const QString &k) {
+        if (k == "wallpapers.more")
+            stills->setVisible(s->boolValue("wallpapers.more"));
+    });
+    col->addWidget(section(tr("More places"), more, tr("Each picture keeps a link to where it came from, under Downloaded.")));
     col->addWidget(section(tr("Slideshow"), new Slideshow(s), tr("Moves on through the theme's own backgrounds.")));
 
     // Moving wallpapers: Omarchy plays them; Origami says when to rest.
