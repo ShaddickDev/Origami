@@ -288,9 +288,9 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     const QString name = userName();
     QString hello;
     if (name.isEmpty())
-        hello = hour < 5 ? tr("Up late?") : hour < 12 ? tr("Good morning!") : hour < 18 ? tr("Good afternoon!") : tr("Good evening!");
+        hello = hour < 5 ? tr("Up late?") : hour < 7 ? tr("Up early?") : hour < 12 ? tr("Good morning!") : hour < 18 ? tr("Good afternoon!") : tr("Good evening!");
     else
-        hello = (hour < 5 ? tr("Up late, %1?") : hour < 12 ? tr("Good morning, %1!") : hour < 18 ? tr("Good afternoon, %1!") : tr("Good evening, %1!"))
+        hello = (hour < 5 ? tr("Up late, %1?") : hour < 7 ? tr("Up early, %1?") : hour < 12 ? tr("Good morning, %1!") : hour < 18 ? tr("Good afternoon, %1!") : tr("Good evening, %1!"))
                     .arg(name);
     return page(hello, tr("Here's your desktop at a glance."), body);
 }
