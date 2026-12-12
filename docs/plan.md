@@ -135,6 +135,16 @@ theme.
    Mango backends, packages for Arch, Fedora and Nix), and migration from the
    old Omagami. The old Omagami is retired after that.
 
+## Progress
+
+- **Wave 1 (done):** the change log with exact restore, the module system
+  (install, enable, disable, remove, dry runs, safe removal order, rollback of
+  failed installs), `origamid uninstall`, and the no-trace test, run on every
+  push by CI.
+- **Next:** the Hyprland backend in `origamid` (workspaces, windows, monitors
+  over D-Bus), then the app redesign and the native bar as the first real
+  module.
+
 ## Open decisions
 
 - Where the Omagami plugin lives: `plugin/omagami` here, or a small separate

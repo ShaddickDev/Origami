@@ -33,7 +33,9 @@ pub fn detect() -> Compositor {
     if env::var_os("NIRI_SOCKET").is_some() {
         return Compositor::Niri;
     }
-    let desktop = env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
+    let desktop = env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_lowercase();
     if desktop.split(':').any(|d| d == "mango" || d == "mangowc") {
         return Compositor::Mango;
     }

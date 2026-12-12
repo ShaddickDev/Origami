@@ -3,7 +3,8 @@
 A modular desktop app and shell for Linux. It is Omarchy first, where it ships
 as the **Omagami** plugin, and runs standalone on Hyprland, niri and Mango.
 
-> Early days: this repo is the foundation (phase 1 of [the plan](docs/plan.md)).
+> Early days: phase 1 of [the plan](docs/plan.md). The change log, the module
+> system and the no-trace test are in; see [modules/README.md](modules/README.md).
 
 ## Layout
 

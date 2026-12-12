@@ -1,0 +1,13 @@
+id = "origami.other"
+name = "Other"
+version = "0.1.0"
+description = "Test module: shares shell.json with hello and overwrites hello's file."
+
+[[json]]
+file = "~/.config/omarchy/shell.json"
+pointer = "/bar/position"
+value = "bottom"
+
+[[file]]
+source = "files/hello.conf"
+target = "~/.config/origami-hello/hello.conf"

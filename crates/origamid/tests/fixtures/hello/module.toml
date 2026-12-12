@@ -1,0 +1,33 @@
+id = "origami.hello"
+name = "Hello"
+version = "0.1.0"
+description = "Test module: touches every kind of thing a module can change."
+hosts = ["any"]
+
+# A new file in a folder that doesn't exist yet.
+[[file]]
+source = "files/hello.conf"
+target = "~/.config/origami-hello/hello.conf"
+
+# Replaces a file the user already has (it is 0600; this writes 0644).
+[[file]]
+source = "files/existing.conf"
+target = "~/.config/omarchy/existing.conf"
+
+# A new key, creating a parent object.
+[[json]]
+file = "~/.config/omarchy/shell.json"
+pointer = "/bar/origami/enabled"
+value = true
+
+# Changes an existing list item.
+[[json]]
+file = "~/.config/omarchy/shell.json"
+pointer = "/dock/pinned/0"
+value = "origami"
+
+# A JSON file that doesn't exist yet.
+[[json]]
+file = "~/.config/origami-hello/state.json"
+pointer = "/window/size"
+value = { width = 960, height = 620 }

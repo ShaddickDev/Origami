@@ -2,36 +2,74 @@
 
 Every Origami feature is a module: the bar, themes, wallpapers, glass, the
 frame organiser, the shell manager and the rest. A module can be turned on, off,
-or removed entirely.
+or removed entirely, and removing it puts back everything it changed.
 
-## The contract (draft)
+## module.toml
 
-Each module has a `module.toml`:
+A module is a folder with a `module.toml`. It declares what the module changes;
+it never changes files itself.
 
 ```toml
-id = "origami.wallpapers"
-name = "Wallpapers"
+id = "origami.example"        # lowercase words joined by dots
+name = "Example"
 version = "0.1.0"
-# Where it runs: "any", or a list such as ["omarchy"], ["hyprland", "niri", "mango"].
-hosts = ["any"]
-# Advanced modules and sources stay off until enabled under Advanced settings.
-advanced = false
+description = "What it does, in one line."
+hosts = ["any"]               # "any", "omarchy", "hyprland", "niri", "mango"
+advanced = false              # advanced modules stay off until enabled in Advanced settings
+
+# Put a file from the module folder somewhere in the home folder.
+[[file]]
+source = "files/example.conf"
+target = "~/.config/example/example.conf"
+mode = 0o644                  # optional, 0o644 by default
+
+# Set one setting in a JSON file, such as Omarchy's shell.json.
+[[json]]
+file = "~/.config/omarchy/shell.json"
+pointer = "/bar/position"     # a JSON pointer
+value = "bottom"
 ```
 
-When a module changes anything outside Origami's own folders (a config file, a
-package, a keybinding, another bar's visibility), it goes through `origamid`,
-which records it in that module's change log:
+Targets must be inside the home folder, outside Origami's own folders, and
+never through a link. System files (login and boot themes) come in a later
+wave, with admin rights. Packages, keybindings and commands are later waves too.
 
-- **Files** are backed up before they are first touched. New files are listed.
-- **Packages** are recorded with who asked for them. A package is removed only
-  when no installed module or shell still needs it.
-- **Settings** keep their previous value.
+## The change log
 
-`origami module remove <id>` replays the log backwards. When it finishes, the
-system is as it was before the module was installed.
+Every change goes through `origamid`'s change log (`crates/origamid/src/ledger.rs`):
 
-## Default shortcuts
+- The first time a path is touched, its original bytes and permissions are
+  saved, or the fact that it did not exist and which folders were missing.
+- Each change is recorded before it is made, so a crash can't leave an
+  unrecorded change.
+- JSON settings are undone key by key, so your own later changes to other keys
+  are kept. Once nothing of Origami's is left in a file, its original bytes are
+  written back, so even the formatting is exact.
+- If turning a module on fails halfway, what it already changed is undone.
+- A module can't be removed while a module installed after it changed the same
+  setting; Origami says which one to remove first, and changes nothing.
 
-A module that brings shortcuts declares them here. They are checked against the
-compositor's bindings, and on Omarchy against Omarchy's, before they are bound.
-A module never takes a key that is already in use.
+## Commands
+
+```sh
+origamid module install <folder>
+origamid module list
+origamid module enable <id>
+origamid module disable <id> [--dry-run]
+origamid module remove <id> [--dry-run]
+origamid log                       # every recorded change and how it will be undone
+origamid uninstall [--dry-run]     # remove Origami and everything it changed
+```
+
+## The no-trace test
+
+`crates/origamid/tests/no_trace.rs` builds a fake Omarchy home, installs test
+modules (`crates/origamid/tests/fixtures`), uses them, uninstalls Origami, and
+compares every file, folder and permission with the snapshot taken before. Any
+difference fails the build. Run it with `cargo test`.
+
+## Default shortcuts (coming)
+
+A module that brings shortcuts will declare them here. They are checked against
+the compositor's bindings, and on Omarchy against Omarchy's and other plugins',
+before they are bound. A module never takes a key that is already in use.

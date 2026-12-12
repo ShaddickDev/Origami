@@ -1,24 +1,97 @@
-//! origamid: Origami's background service.
-//!
-//! Phase 1 only detects the session (`origamid --detect`). The compositor
-//! backends, system services, D-Bus interface and the module change log come
-//! next; see docs/plan.md.
+//! The origamid command line.
 
-mod compositor;
-mod host;
+use std::path::Path;
+use std::process::ExitCode;
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("--detect") => {
-            let host = host::detect();
+use origamid::{compositor, host, Ctx, Origami, Result, Session};
+
+const USAGE: &str = "usage:
+  origamid --detect | --version
+  origamid module list
+  origamid module install <folder>
+  origamid module enable <id>
+  origamid module disable <id> [--dry-run]
+  origamid module remove <id> [--dry-run]
+  origamid log
+  origamid uninstall [--dry-run]     remove Origami and everything it changed";
+
+fn print(lines: &[String], dry_run: bool) {
+    if dry_run {
+        println!("Would:");
+    }
+    if lines.is_empty() {
+        println!("  nothing to change");
+    }
+    for line in lines {
+        println!("  {line}");
+    }
+}
+
+fn run(args: &[&str], dry_run: bool) -> Result<bool> {
+    let open = || -> Result<Origami> { Origami::open(Ctx::from_env()?, Session::detect()) };
+    match args {
+        ["--detect"] => {
             println!("compositor={}", compositor::detect());
-            println!("omarchy={}", host.omarchy);
+            println!("omarchy={}", host::detect().omarchy);
         }
-        Some("--version") => println!("origamid {}", env!("CARGO_PKG_VERSION")),
-        _ => {
-            eprintln!("usage: origamid --detect | --version");
-            std::process::exit(2);
+        ["--version"] => println!("origamid {}", env!("CARGO_PKG_VERSION")),
+        ["module", "list"] => {
+            let o = open()?;
+            if o.modules().is_empty() {
+                println!("No modules installed.");
+            }
+            for m in o.modules() {
+                println!(
+                    "{:<28} {:<10} {:<4} {}",
+                    m.id,
+                    m.version,
+                    if m.enabled { "on" } else { "off" },
+                    m.name
+                );
+            }
+        }
+        ["module", "install", dir] => print(&open()?.install(Path::new(dir))?, false),
+        ["module", "enable", id] => print(&open()?.enable(id)?, false),
+        ["module", "disable", id] => print(&open()?.disable(id, dry_run)?, dry_run),
+        ["module", "remove", id] => print(&open()?.remove(id, dry_run)?, dry_run),
+        ["log"] => {
+            let o = open()?;
+            let entries = &o.store().ledger.entries;
+            if entries.is_empty() {
+                println!("The change log is empty.");
+            }
+            for e in entries {
+                println!(
+                    "{:>4}  {:<24} undo: {}",
+                    e.id,
+                    e.module,
+                    o.store().describe(e)
+                );
+            }
+        }
+        ["uninstall"] => print(&open()?.uninstall(dry_run)?, dry_run),
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn main() -> ExitCode {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let dry_run = raw.iter().any(|a| a == "--dry-run");
+    let args: Vec<&str> = raw
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "--dry-run")
+        .collect();
+    match run(&args, dry_run) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+        Err(e) => {
+            eprintln!("origamid: {e}");
+            ExitCode::FAILURE
         }
     }
 }

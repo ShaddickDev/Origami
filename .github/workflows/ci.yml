@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install toolchains
+        run: pacman -Syu --noconfirm --needed base-devel git cmake rust qt6-base qt6-declarative qt6-svg
+      - uses: actions/checkout@v4
+      - name: origamid (includes the no-trace tests)
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - name: App
+        run: |
+          cmake -S . -B build
+          cmake --build build -j"$(nproc)"

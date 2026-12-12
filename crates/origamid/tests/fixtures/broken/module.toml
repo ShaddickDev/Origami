@@ -1,0 +1,13 @@
+id = "origami.broken"
+name = "Broken"
+version = "0.1.0"
+description = "Test module: its second change fails, so the first must be undone."
+
+[[file]]
+source = "files/note.txt"
+target = "~/.config/origami-broken/note.txt"
+
+[[json]]
+file = "~/.config/omarchy/broken.json"
+pointer = "/x"
+value = 1
