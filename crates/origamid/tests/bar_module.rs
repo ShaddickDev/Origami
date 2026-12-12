@@ -347,7 +347,9 @@ fn the_flyout_starts_at_login_and_leaves_no_trace() {
     let home = Home::new(true);
     let before = home.snapshot();
     home.run(&["module", "add", "origami.flyout"]);
-    assert!(home.path(".config/autostart/origami-flyout.desktop").is_file());
+    assert!(home
+        .path(".config/autostart/origami-flyout.desktop")
+        .is_file());
     assert_eq!(home.reloads(), ["start origami-flyout"]);
     assert!(!home.path(".config/hypr").exists());
     home.run(&["module", "remove", "origami.flyout"]);
