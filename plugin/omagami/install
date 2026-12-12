@@ -21,7 +21,7 @@ trap '[[ -n $work ]] && rm -rf "$work"' EXIT
 prebuilt() {
   [[ $(uname -m) == x86_64 ]] || return 1
   command -v curl >/dev/null && command -v zstd >/dev/null || return 1
-  work=$(mktemp -d)
+  work=$(mktemp -d "$state/work.XXXXXX") || return 1
   echo "Fetching Origami's latest release"
   curl -fsSL --retry 2 -o "$work/origami.tar.zst" "$releases/origami-x86_64.tar.zst" || return 1
   curl -fsSL --retry 2 -o "$work/origami.sha256" "$releases/origami-x86_64.tar.zst.sha256" || return 1
@@ -32,23 +32,29 @@ prebuilt() {
     echo "The download's checksum doesn't match; building instead."
     return 1
   fi
-  mkdir "$work/root"
-  tar -C "$work/root" -I zstd -xf "$work/origami.tar.zst"
-  # Only plain files and folders under usr/, nothing that climbs out.
+  mkdir "$work/root" || return 1
+  if ! tar -C "$work/root" -I zstd -xf "$work/origami.tar.zst"; then
+    echo "The download couldn't be unpacked; building instead."
+    return 1
+  fi
+  # Only plain files and folders under usr/, nothing that climbs out, and real binaries.
   if (cd "$work/root" && find . -mindepth 1 ! -path './usr' ! -path './usr/*' | grep -q .) ||
-     find "$work/root" -type l | grep -q .; then
+     find "$work/root" -type l | grep -q . ||
+     [[ ! -s $work/root/usr/bin/origami || ! -s $work/root/usr/bin/origamid ]]; then
     echo "The download holds something unexpected; building instead."
     return 1
   fi
   # Built for /usr: D-Bus starts origamid from where it lands here.
   local service="$work/root/usr/share/dbus-1/services/io.github.shaddickdev.Origami.service"
-  [[ -f $service ]] && sed -i "s|^Exec=/usr/bin/|Exec=$prefix/bin/|" "$service"
+  if [[ -f $service ]]; then
+    sed -i "s|^Exec=/usr/bin/|Exec=$prefix/bin/|" "$service" || return 1
+  fi
   : >"$state/files"
-  (cd "$work/root/usr" && find . -type f) | while read -r f; do
+  while IFS= read -r f; do
     f=${f#./}
-    install -Dm "$(stat -c %a "$work/root/usr/$f")" "$work/root/usr/$f" "$prefix/$f"
+    install -Dm "$(stat -c %a "$work/root/usr/$f")" "$work/root/usr/$f" "$prefix/$f" || return 1
     printf '%s\n' "$prefix/$f" >>"$state/files"
-  done
+  done < <(cd "$work/root/usr" && find . -type f)
   echo "Installed the prebuilt Origami."
 }
 
