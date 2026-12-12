@@ -132,10 +132,23 @@ screen and login themes. See [the plan](plan.md).
 ## Compositors
 
 origamid reads monitors, workspaces and windows, and focuses and moves them,
-on **Hyprland** (its two IPC sockets) and **niri** (its JSON socket,
-`$NIRI_SOCKET`, with niri's event stream for changes). Mango is next: its
-`mmsg` IPC needs its JSON documented first. Frames, Glass and the bar's
-shortcut keys are Hyprland's for now.
+on **Hyprland** (its two IPC sockets), **niri** (its JSON socket,
+`$NIRI_SOCKET`, with niri's event stream for changes) and **Mango** (the
+socket `mmsg` uses, `$MANGO_INSTANCE_SIGNATURE`, with its `watch` streams).
+Mango's tags are workspaces there, one set per monitor, with ids like
+`DP-1:3`.
+
+Frames and Glass reach niri and Mango too. Origami writes its part to a
+file beside the compositor's config (`~/.config/niri/origami-frames.kdl`,
+`~/.config/mango/origami-glass.conf`) and adds one marked line at the end of
+the config that includes it (`include`, from niri 25.11; Mango's
+`source_optional=`), only when that config is already there. niri reloads
+by itself and Mango is asked to. Turning a module off takes the line and the
+file away. niri gets blur from 26.04 on, and opacity before that; on Mango,
+blur and opacity are Mango's own. Liquid glass is Hyprland's (Origami
+Liquid), and is a frost elsewhere. "Games" and "Video" staying solid need
+Hyprland's tags; listed apps stay solid everywhere. The bar's shortcut keys
+are Hyprland's for now.
 
 ## Coming from Omagami
 

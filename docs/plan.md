@@ -221,7 +221,7 @@ Choices still open are issues labelled `decision`: #19, #21, #22 and #26.
   rotate | layout`; only listed displays and their own modes get through.
   Omarchy saves each change for that monitor, never in the user's
   `monitors.lua`. Every change waits 12 s to be kept, then goes back.
-  Hyprland on Omarchy for now; niri and Mango later.
+  Hyprland on Omarchy and on its own, niri and Mango.
 - **Spotlight (done):** `origami-spotlight`, waiting in the background on
   Super + Period (added to Hyprland while it runs, never written to a file,
   and left alone if Omarchy ever takes the key), and the same search inside

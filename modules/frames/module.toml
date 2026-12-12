@@ -2,11 +2,37 @@ id = "origami.frames"
 name = "Frames"
 version = "0.1.0"
 description = "Gaps, borders and corners from the Frames page, on your desktop."
-hosts = ["omarchy", "hyprland"]
-# Hyprland reads the new file, or the old settings again once it's gone.
-reload = ["hyprland"]
+hosts = ["omarchy", "hyprland", "niri", "mango"]
+# Hyprland reads the new file, or the old settings again once it's gone;
+# Mango is asked to; niri watches its config by itself.
+reload = ["hyprland", "mango"]
 
 # Omarchy loads every file in its toggles folder after your own config, so
 # nothing of yours is ever edited; turning the module off deletes the file.
+# On plain Hyprland, origamid feeds the same file to Hyprland at run time.
 [[hyprland]]
 generator = "frames"
+hosts = ["omarchy", "hyprland"]
+
+# niri: Origami's own file beside the config, and one marked line at the end
+# of config.kdl that includes it (only when config.kdl is already there).
+[[generated]]
+file = "~/.config/niri/origami-frames.kdl"
+generator = "niri-frames"
+hosts = ["niri"]
+
+[[block]]
+file = "~/.config/niri/config.kdl"
+generator = "niri-frames"
+hosts = ["niri"]
+
+# Mango: the same, with source_optional= at the end of config.conf.
+[[generated]]
+file = "~/.config/mango/origami-frames.conf"
+generator = "mango-frames"
+hosts = ["mango"]
+
+[[block]]
+file = "~/.config/mango/config.conf"
+generator = "mango-frames"
+hosts = ["mango"]

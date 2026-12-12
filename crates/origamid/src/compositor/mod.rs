@@ -6,6 +6,7 @@
 //! addresses, niri's numbers).
 
 pub mod hyprland;
+pub mod mango;
 pub mod niri;
 
 use std::env;
@@ -42,6 +43,9 @@ pub fn detect() -> Compositor {
     }
     if env::var_os("NIRI_SOCKET").is_some() {
         return Compositor::Niri;
+    }
+    if env::var_os("MANGO_INSTANCE_SIGNATURE").is_some() {
+        return Compositor::Mango;
     }
     let desktop = env::var("XDG_CURRENT_DESKTOP")
         .unwrap_or_default()
@@ -147,7 +151,7 @@ pub fn backend() -> Result<Box<dyn Backend>> {
     match detect() {
         Compositor::Hyprland => Ok(Box::new(hyprland::Hyprland::from_env()?)),
         Compositor::Niri => Ok(Box::new(niri::Niri::from_env()?)),
-        Compositor::Mango => fail("Mango support is coming in a later wave"),
+        Compositor::Mango => Ok(Box::new(mango::Mango::from_env()?)),
         Compositor::Unknown => fail("no supported compositor found (Hyprland, niri or Mango)"),
     }
 }

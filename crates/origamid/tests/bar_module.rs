@@ -32,6 +32,11 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> String {
+        self.run_on(None, args)
+    }
+
+    /// As `run`, in a session of the given compositor ("niri" or "mango").
+    fn run_on(&self, compositor: Option<&str>, args: &[&str]) -> String {
         let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
         let out = Command::new(env!("CARGO_BIN_EXE_origamid"))
             .args(args)
@@ -51,6 +56,22 @@ impl Home {
             .env_remove("XDG_STATE_HOME")
             .env_remove("XDG_DATA_HOME")
             .env_remove("XDG_CACHE_HOME")
+            .envs(match compositor {
+                Some("niri") => vec![("NIRI_SOCKET", "/nonexistent/niri.sock")],
+                Some("mango") => vec![("MANGO_INSTANCE_SIGNATURE", "/nonexistent/mango.sock")],
+                _ => vec![],
+            })
+            .env("ORIGAMI_NIRI_VERSION", "niri 26.04")
+            .env_remove(if compositor.is_some() {
+                "HYPRLAND_INSTANCE_SIGNATURE"
+            } else {
+                "ORIGAMI_UNSET"
+            })
+            .env_remove(if compositor == Some("mango") {
+                "NIRI_SOCKET"
+            } else {
+                "ORIGAMI_UNSET"
+            })
             .output()
             .unwrap();
         assert!(
@@ -653,4 +674,88 @@ fn app_colours_reach_gtk_and_qt_and_leave_no_trace() {
     let mut after = home.snapshot();
     after.retain(|p, _| !p.starts_with(".config/origami"));
     assert_eq!(after, before);
+}
+
+#[test]
+fn frames_and_glass_reach_niri_and_mango_and_leave_no_trace() {
+    for (compositor, config, mine, frames, glass) in [
+        (
+            "niri",
+            ".config/niri/config.kdl",
+            "layout {\n    gaps 16\n}\n",
+            ".config/niri/origami-frames.kdl",
+            ".config/niri/origami-glass.kdl",
+        ),
+        (
+            "mango",
+            ".config/mango/config.conf",
+            "border_px=4\n",
+            ".config/mango/origami-frames.conf",
+            ".config/mango/origami-glass.conf",
+        ),
+    ] {
+        let home = Home::new(false);
+        let config = home.path(config);
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, mine).unwrap();
+        let before = home.snapshot();
+        home.settings(r#"{"frames.gapsIn": 7, "glass.opacity": 80}"#);
+        home.run_on(Some(compositor), &["module", "add", "origami.frames"]);
+        home.run_on(Some(compositor), &["module", "add", "origami.glass"]);
+        let text = fs::read_to_string(&config).unwrap();
+        assert!(text.starts_with(mine), "{compositor}: {text}");
+        let (inc_frames, inc_glass) = if compositor == "niri" {
+            (
+                "include \"origami-frames.kdl\"",
+                "include \"origami-glass.kdl\"",
+            )
+        } else {
+            (
+                "source_optional=~/.config/mango/origami-frames.conf",
+                "source_optional=~/.config/mango/origami-glass.conf",
+            )
+        };
+        assert!(
+            text.contains(inc_frames) && text.contains(inc_glass),
+            "{compositor}: {text}"
+        );
+        let f = fs::read_to_string(home.path(frames)).unwrap();
+        assert!(f.contains("7"), "{f}");
+        let g = fs::read_to_string(home.path(glass)).unwrap();
+        assert!(g.contains("0.80"), "{g}");
+        // Hyprland's files aren't written on another compositor.
+        assert!(!home.path(".local/state/origami-hyprland").exists());
+        let reloads = home.reloads();
+        if compositor == "mango" {
+            assert!(
+                reloads.iter().all(|r| r == "mmsg dispatch reload_config"),
+                "{reloads:?}"
+            );
+            assert!(!reloads.is_empty());
+        } else {
+            assert!(reloads.is_empty(), "{reloads:?}");
+        }
+        // Glass off: its line and file go, Frames' stay.
+        home.settings(r#"{"frames.gapsIn": 7, "glass.enabled": false}"#);
+        home.run_on(Some(compositor), &["module", "sync"]);
+        let text = fs::read_to_string(&config).unwrap();
+        assert!(
+            text.contains(inc_frames) && !text.contains(inc_glass),
+            "{text}"
+        );
+        assert!(!home.path(glass).exists());
+        home.run_on(Some(compositor), &["uninstall"]);
+        let mut after = home.snapshot();
+        after.retain(|p, _| !p.starts_with(".config/origami"));
+        assert_eq!(after, before, "{compositor}");
+    }
+}
+
+#[test]
+fn no_config_of_their_own_means_no_line_in_it() {
+    let home = Home::new(false);
+    home.run_on(Some("niri"), &["module", "add", "origami.frames"]);
+    assert!(!home.path(".config/niri/config.kdl").exists());
+    home.run_on(Some("niri"), &["uninstall"]);
+    assert!(!home.path(".config/niri").exists());
 }

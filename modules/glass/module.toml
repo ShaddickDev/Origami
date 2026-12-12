@@ -2,8 +2,8 @@ id = "origami.glass"
 name = "Glass"
 version = "0.1.0"
 description = "Frosted or clear glass from the Glass page: see-through frames, and blur behind Origami's bar and Spotlight."
-hosts = ["omarchy", "hyprland"]
-reload = ["hyprland"]
+hosts = ["omarchy", "hyprland", "niri", "mango"]
+reload = ["hyprland", "mango"]
 
 [defaults]
 "glass.enabled" = true
@@ -12,3 +12,30 @@ reload = ["hyprland"]
 [[hyprland]]
 generator = "glass"
 when = "glass.enabled"
+hosts = ["omarchy", "hyprland"]
+
+# niri (blur from niri 26.04) and Mango: a file of Origami's, included from
+# the end of the compositor's own config, as Frames does.
+[[generated]]
+file = "~/.config/niri/origami-glass.kdl"
+generator = "niri-glass"
+when = "glass.enabled"
+hosts = ["niri"]
+
+[[block]]
+file = "~/.config/niri/config.kdl"
+generator = "niri-glass"
+when = "glass.enabled"
+hosts = ["niri"]
+
+[[generated]]
+file = "~/.config/mango/origami-glass.conf"
+generator = "mango-glass"
+when = "glass.enabled"
+hosts = ["mango"]
+
+[[block]]
+file = "~/.config/mango/config.conf"
+generator = "mango-glass"
+when = "glass.enabled"
+hosts = ["mango"]

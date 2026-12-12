@@ -71,6 +71,9 @@ pub enum Reload {
     /// GNOME's light or dark preference, which GTK apps follow, matches
     /// Origami's app colours while they're on, and the theme's when off.
     GnomeScheme,
+    /// Mango reads its config again (`mmsg dispatch reload_config`), when
+    /// it's running. niri needs nothing: it watches its config itself.
+    Mango,
 }
 
 /// When a part of a module applies: only on some hosts, and only while a
@@ -142,6 +145,11 @@ pub enum FileGenerator {
     Owe,
     /// A KDE colour scheme for Qt apps: see [`crate::apps`].
     QtColors,
+    /// Frames and Glass for niri and Mango: see [`crate::elsewhere`].
+    NiriFrames,
+    NiriGlass,
+    MangoFrames,
+    MangoGlass,
 }
 
 impl FileGenerator {
@@ -149,6 +157,10 @@ impl FileGenerator {
         match self {
             FileGenerator::Owe => "owe",
             FileGenerator::QtColors => "qt-colors",
+            FileGenerator::NiriFrames => "niri-frames",
+            FileGenerator::NiriGlass => "niri-glass",
+            FileGenerator::MangoFrames => "mango-frames",
+            FileGenerator::MangoGlass => "mango-glass",
         }
     }
 
@@ -156,6 +168,10 @@ impl FileGenerator {
         match self {
             FileGenerator::Owe => crate::motion::owe_config(settings),
             FileGenerator::QtColors => crate::apps::qt(settings, home),
+            FileGenerator::NiriFrames => crate::elsewhere::niri_frames(settings),
+            FileGenerator::NiriGlass => crate::elsewhere::niri_glass(settings),
+            FileGenerator::MangoFrames => crate::elsewhere::mango_frames(settings),
+            FileGenerator::MangoGlass => crate::elsewhere::mango_glass(settings),
         }
     }
 }
@@ -170,6 +186,11 @@ pub enum BlockGenerator {
     Gtk3,
     /// GTK 4's and libadwaita's colours, in its gtk.css.
     Gtk4,
+    /// The line in niri's or Mango's config that brings in Origami's file.
+    NiriFrames,
+    NiriGlass,
+    MangoFrames,
+    MangoGlass,
 }
 
 impl BlockGenerator {
@@ -178,6 +199,10 @@ impl BlockGenerator {
             BlockGenerator::Lock => "lock",
             BlockGenerator::Gtk3 => "gtk3",
             BlockGenerator::Gtk4 => "gtk4",
+            BlockGenerator::NiriFrames => "frames",
+            BlockGenerator::NiriGlass => "glass",
+            BlockGenerator::MangoFrames => "frames",
+            BlockGenerator::MangoGlass => "glass",
         }
     }
 
@@ -186,6 +211,16 @@ impl BlockGenerator {
             BlockGenerator::Lock => crate::lock::render(settings),
             BlockGenerator::Gtk3 => crate::apps::gtk3(settings, home),
             BlockGenerator::Gtk4 => crate::apps::gtk4(settings, home),
+            BlockGenerator::NiriFrames => {
+                crate::elsewhere::niri_include(home, "origami-frames.kdl")
+            }
+            BlockGenerator::NiriGlass => crate::elsewhere::niri_include(home, "origami-glass.kdl"),
+            BlockGenerator::MangoFrames => {
+                crate::elsewhere::mango_source(home, "origami-frames.conf")
+            }
+            BlockGenerator::MangoGlass => {
+                crate::elsewhere::mango_source(home, "origami-glass.conf")
+            }
         }
     }
 }
@@ -311,8 +346,12 @@ fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
                 }
             }
             Reload::Hyprland => {
-                let running = compositor::detect() == Compositor::Hyprland
-                    || std::env::var_os("ORIGAMI_RELOAD_LOG").is_some();
+                // Under a test's reload log with no compositor at all (CI),
+                // it counts as running, so the reload shows in the log.
+                let found = compositor::detect();
+                let running = found == Compositor::Hyprland
+                    || (found == Compositor::Unknown
+                        && std::env::var_os("ORIGAMI_RELOAD_LOG").is_some());
                 if running && crate::desktop::run_quiet("hyprctl", &["reload"]) {
                     report.push("reloaded Hyprland".into());
                 }
@@ -336,6 +375,12 @@ fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
                             report.push("unloaded Origami Liquid".into());
                         }
                     }
+                }
+            }
+            Reload::Mango => {
+                let running = compositor::detect() == Compositor::Mango;
+                if running && crate::desktop::run_quiet("mmsg", &["dispatch", "reload_config"]) {
+                    report.push("reloaded Mango".into());
                 }
             }
             Reload::GnomeScheme => {

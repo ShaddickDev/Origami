@@ -11,6 +11,7 @@ pub mod colors;
 pub mod compositor;
 pub mod ctx;
 pub mod desktop;
+pub mod elsewhere;
 pub mod error;
 pub mod extras;
 pub mod fsx;
