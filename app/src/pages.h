@@ -20,7 +20,7 @@ public:
     static QWidget *bar(Settings *settings, OrigamiClient *client);
     // `say` puts a message in the toast (true when it's a problem).
     static QWidget *frames(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
-    static QWidget *glass(Settings *settings, OrigamiClient *client);
+    static QWidget *glass(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *interface(Settings *settings);
     // `tryIt` opens Spotlight over the app.
     static QWidget *spotlight(Settings *settings, OrigamiClient *client, const std::function<void()> &tryIt);

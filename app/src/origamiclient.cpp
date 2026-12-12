@@ -27,6 +27,7 @@ static const QString kModules = QStringLiteral("io.github.shaddickdev.Origami.Mo
 static const QString kShells = QStringLiteral("io.github.shaddickdev.Origami.Shells1");
 static const QString kWallpapers = QStringLiteral("io.github.shaddickdev.Origami.Wallpapers1");
 static const QString kColors = QStringLiteral("io.github.shaddickdev.Origami.Colors1");
+static const QString kLiquid = QStringLiteral("io.github.shaddickdev.Origami.Liquid1");
 
 OrigamiClient::State OrigamiClient::parse(const QByteArray &json, bool *ok) {
     State s;
@@ -337,6 +338,7 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     bus.connect(kService, kPath, kShells, "ShellChanged", this, SLOT(onShellChanged(QString, bool, QString, QStringList)));
     bus.connect(kService, kPath, kWallpapers, "Done", this, SLOT(onWallpapersDone(uint, bool, QString, QString)));
     bus.connect(kService, kPath, kColors, "ColorsChanged", this, SLOT(onColorsChanged(bool, QString)));
+    bus.connect(kService, kPath, kLiquid, "LiquidChanged", this, SLOT(onLiquidChanged(bool, QString)));
     bus.connect(kService, kPath, kModules, "ModulesChanged", this, SLOT(refreshModulesSlot()));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
@@ -381,6 +383,7 @@ void DBusOrigamiClient::connected() {
     refreshSavedWallpapers();
     refreshWallhavenAccount();
     refreshColors();
+    refreshLiquid();
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Uptime");
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
@@ -548,6 +551,44 @@ void DBusOrigamiClient::onShellChanged(const QString &id, bool ok, const QString
         setBusyShell({});
     emit shellDone(id, ok, error, report);
     refreshShells();
+}
+
+void DBusOrigamiClient::refreshLiquid() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kLiquid, "Status");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError())
+            return;
+        const QJsonObject o = QJsonDocument::fromJson(reply.value().toUtf8()).object();
+        LiquidStatus s;
+        s.state = o.value("state").toString();
+        s.builtFor = o.value("built_for").toString();
+        s.running = o.value("running").toString();
+        s.installed = o.value("installed").toString();
+        s.canRebuild = o.value("can_rebuild").toBool();
+        s.rebuilding = o.value("rebuilding").toBool();
+        for (const QJsonValue &m : o.value("missing").toArray())
+            s.missing << m.toString();
+        setLiquid(s);
+    });
+}
+
+void DBusOrigamiClient::rebuildLiquid() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kLiquid, "Rebuild");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (w->isError())
+            emit liquidRebuilt(false, w->error().message());
+        refreshLiquid();
+    });
+}
+
+void DBusOrigamiClient::onLiquidChanged(bool ok, const QString &error) {
+    emit liquidRebuilt(ok, error);
+    refreshLiquid();
 }
 
 void DBusOrigamiClient::refreshColors() {
@@ -889,6 +930,8 @@ bool DBusOrigamiClient::start() {
 }
 
 DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
+    // ORIGAMI_DEMO_LIQUID picks Liquid's state, to look at each.
+    setDemoLiquid(qEnvironmentVariable("ORIGAMI_DEMO_LIQUID", QStringLiteral("ready")));
     State s;
     s.compositor = "hyprland";
     s.monitors = {{"DP-1", QRect(0, 0, 2560, 1440), true, "2"}, {"HDMI-A-1", QRect(2560, 180, 1920, 1080), false, "6"}};
@@ -1356,4 +1399,31 @@ void DemoOrigamiClient::removeCatalogTheme(const QString &slug) {
         if (t.slug == slug)
             t.installed = false;
     emit catalogThemeDone(slug, false, true, {});
+}
+
+void DemoOrigamiClient::setDemoLiquid(const QString &state, bool canRebuild) {
+    LiquidStatus s;
+    s.state = state;
+    s.running = s.installed = QStringLiteral("0.57.2");
+    s.builtFor = state == "stale" ? QStringLiteral("0.56.1") : state == "unknown" ? QString() : s.running;
+    if (state == "restart")
+        s.installed = QStringLiteral("0.58.0");
+    s.canRebuild = canRebuild;
+    if (!canRebuild)
+        s.missing << QStringLiteral("Hyprland's headers (pkg-config hyprland)");
+    setLiquid(s);
+}
+
+void DemoOrigamiClient::rebuildLiquid() {
+    calls << QStringLiteral("rebuildLiquid");
+    LiquidStatus s = liquid();
+    s.rebuilding = true;
+    setLiquid(s);
+    if (liquidRebuildsAtOnce) {
+        s.rebuilding = false;
+        s.state = QStringLiteral("ready");
+        s.builtFor = s.installed;
+        setLiquid(s);
+        emit liquidRebuilt(true, {});
+    }
 }

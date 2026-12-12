@@ -98,6 +98,13 @@ public:
         qint64 total = 0;
         QList<CatalogTheme> themes;
     };
+    // Origami Liquid against the running Hyprland, as origamid's Liquid1 says.
+    struct LiquidStatus {
+        // ready, missing, stale, restart or unknown; empty before the answer.
+        QString state, builtFor, running, installed;
+        bool canRebuild = false, rebuilding = false;
+        QStringList missing;
+    };
     // A custom shell Origami offers, as origamid's Shells1 List() has it.
     struct Shell {
         QString id, name, description, repo, commit, licence;
@@ -120,6 +127,11 @@ public:
     static CatalogPage parseCatalogPage(const QByteArray &json);
     // omarchytheme.com's themes: a page of a search, answered as catalogFound
     // or catalogProblem.
+    const LiquidStatus &liquid() const { return m_liquid; }
+    virtual void refreshLiquid() {}
+    // Builds Liquid again for the installed Hyprland; liquidChanged follows,
+    // and liquidRebuilt says how it went.
+    virtual void rebuildLiquid() = 0;
     virtual void searchCatalog(const QString &query, const QString &hue, int page, bool refresh) = 0;
     // Installs one with Omarchy (which puts it on), or removes one Origami
     // installed; catalogThemeDone says how it went. A theme with warnings
@@ -228,6 +240,8 @@ signals:
     void wallhavenAccountChanged();
     void wallpaperSet(const QString &id, bool ok, const QString &error);
     void themeMade(const QString &id, bool ok, const QString &error);
+    void liquidChanged();
+    void liquidRebuilt(bool ok, const QString &error);
     void catalogFound(const OrigamiClient::CatalogPage &page, bool more);
     void catalogProblem(const QString &error);
     void catalogThemeDone(const QString &slug, bool installed, bool ok, const QString &error);
@@ -272,6 +286,11 @@ protected:
     QString m_wallhavenUser, m_settingWallpaper;
     bool m_wallhavenKey = false;
     bool m_makingTheme = false;
+    LiquidStatus m_liquid;
+    void setLiquid(const LiquidStatus &s) {
+        m_liquid = s;
+        emit liquidChanged();
+    }
     QString m_busyShell;
     QString m_applying, m_applyingFrom;
     QDateTime m_boot;
@@ -307,6 +326,8 @@ public:
     void useSavedWallpaper(const QString &file) override;
     void forgetWallpaper(const QString &id) override;
     void refreshSavedWallpapers() override;
+    void refreshLiquid() override;
+    void rebuildLiquid() override;
     void searchCatalog(const QString &query, const QString &hue, int page, bool refresh) override;
     void installCatalogTheme(const QString &slug, bool accepted) override;
     void removeCatalogTheme(const QString &slug) override;
@@ -326,6 +347,7 @@ private slots:
     void onThemeApplied(const QString &id, bool ok, const QString &error);
     void onDisplaysApplied(bool ok, const QString &error);
     void onShellChanged(const QString &id, bool ok, const QString &error, const QStringList &report);
+    void onLiquidChanged(bool ok, const QString &error);
     void onColorsChanged(bool ok, const QString &error);
     void onWallpapersDone(uint token, bool ok, const QString &error, const QString &json);
     void refreshModulesSlot();
@@ -391,6 +413,11 @@ public:
     void installCatalogTheme(const QString &slug, bool accepted) override;
     void removeCatalogTheme(const QString &slug) override;
     QList<CatalogTheme> demoCatalog;
+    void rebuildLiquid() override;
+    // Liquid's state in the demo: ready, missing, stale, restart or unknown.
+    void setDemoLiquid(const QString &state, bool canRebuild = true);
+    // Whether the demo's rebuild finishes at once (tests) or stays busy.
+    bool liquidRebuildsAtOnce = true;
     // When false, setTheme fails the way Omarchy might.
     bool themesWork = true;
     QStringList calls;

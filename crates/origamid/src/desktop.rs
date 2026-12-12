@@ -686,22 +686,10 @@ pub const FLYOUT: Helper = Helper {
 /// path of plain characters is offered, since it is written into Hyprland's
 /// config.
 pub fn liquid_plugin() -> Option<PathBuf> {
-    const NAME: &str = "origami-liquid.so";
-    let found = if let Some(p) = env::var_os("ORIGAMI_LIQUID") {
-        Some(PathBuf::from(p))
-    } else {
-        let here = env::current_exe().ok()?;
-        let dir = here.parent()?;
-        [
-            format!("../lib/origami/{NAME}"),
-            format!("../../liquid/{NAME}"),
-            format!("../../../liquid/{NAME}"),
-        ]
-        .iter()
-        .map(|rel| dir.join(rel))
-        .chain([PathBuf::from("/usr/lib/origami").join(NAME)])
-        .find(|p| p.is_file())
-    }?;
+    let found = crate::liquid::Liquid::from_env()
+        .ok()
+        .and_then(|l| l.plugin())
+        .or_else(|| crate::liquid::shipped().into_iter().next())?;
     let path = found.canonicalize().ok()?;
     let plain = path
         .to_str()?

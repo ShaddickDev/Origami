@@ -579,11 +579,60 @@ impl ModulesService {
 /// The connection is built in `zbus::block_on`; once that returns, zbus's
 /// helper thread answers method calls, and this thread watches the
 /// compositor and sends `Changed`.
+/// Origami Liquid against the running Hyprland, for the Glass page.
+pub struct LiquidService {
+    busy: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[interface(name = "io.github.shaddickdev.Origami.Liquid1")]
+impl LiquidService {
+    /// state ("ready", "missing", "stale", "restart" or "unknown"), the
+    /// plugin, the Hyprland it was built for, running and installed, and
+    /// whether it can be rebuilt here, as JSON.
+    fn status(&self) -> fdo::Result<String> {
+        let mut v =
+            serde_json::to_value(crate::liquid::Liquid::from_env().map_err(failed)?.status())
+                .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        v["rebuilding"] = self.busy.load(std::sync::atomic::Ordering::SeqCst).into();
+        Ok(v.to_string())
+    }
+
+    /// Rebuilds Liquid for the installed Hyprland in the background, and
+    /// puts glass back on with it; LiquidChanged says how it went.
+    fn rebuild(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> fdo::Result<()> {
+        use std::sync::atomic::Ordering;
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return Err(fdo::Error::Failed("Liquid is already being rebuilt".into()));
+        }
+        let emitter = emitter.into_owned();
+        let busy = self.busy.clone();
+        thread::spawn(move || {
+            let done = crate::liquid::rebuild_and_reapply();
+            busy.store(false, Ordering::SeqCst);
+            let (ok, error) = match done {
+                Ok(_) => (true, String::new()),
+                Err(e) => (false, e.0),
+            };
+            let _ = zbus::block_on(LiquidService::liquid_changed(&emitter, ok, error));
+        });
+        Ok(())
+    }
+
+    #[zbus(signal)]
+    async fn liquid_changed(
+        emitter: &SignalEmitter<'_>,
+        ok: bool,
+        error: String,
+    ) -> zbus::Result<()>;
+}
+
 pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>) -> Result<()> {
     let dbus = |e: zbus::Error| Error(format!("D-Bus: {e}"));
     let service = CompositorService {
         backend: backend.clone(),
     };
+    let liquid_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let liquid_served = liquid_busy.clone();
     let builder = match address {
         Some(a) => connection::Builder::address(a),
         None => connection::Builder::session(),
@@ -596,6 +645,12 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
             .serve_at(PATH, ShellsService)
             .serve_at(PATH, WallpapersService::default())
             .serve_at(PATH, ColorsService)
+            .serve_at(
+                PATH,
+                LiquidService {
+                    busy: liquid_served,
+                },
+            )
             .build()
             .await?;
         // Never wait in the queue for the name: a second origamid exits.
@@ -620,6 +675,26 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
             crate::colors::follow(&ctx.home, &crate::colors::Colors::from_env, &|| {
                 let _ = zbus::block_on(ColorsService::colors_changed(&colors, true, String::new()));
             })
+        });
+    }
+    // Hyprland updated since Liquid was built, and glass wants it: rebuild.
+    {
+        let liquid = emitter.clone();
+        let busy = liquid_busy.clone();
+        thread::spawn(move || {
+            busy.store(true, std::sync::atomic::Ordering::SeqCst);
+            let healed = crate::liquid::heal();
+            busy.store(false, std::sync::atomic::Ordering::SeqCst);
+            if let Some(done) = healed {
+                let (ok, error) = match done {
+                    Ok(_) => (true, String::new()),
+                    Err(e) => (false, e.0),
+                };
+                if !ok {
+                    eprintln!("origamid: rebuilding Origami Liquid: {error}");
+                }
+                let _ = zbus::block_on(LiquidService::liquid_changed(&liquid, ok, error));
+            }
         });
     }
     let result = watch(backend.as_ref(), &emitter);

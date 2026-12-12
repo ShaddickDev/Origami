@@ -23,6 +23,12 @@
   colour split at the rim, fresnel glow and highlights, on frames and on
   each shape of Origami's bar and Spotlight. Hyprland loads it only while
   Liquid is picked, and drops it when you pick another or turn glass off.
+  A plugin must match the Hyprland it loads into: the Glass page says
+  whether Liquid is ready, paused for another Hyprland (glass shows as a
+  bright frost then), or waiting for a log-out after a Hyprland update.
+  When Hyprland updates, origamid rebuilds Liquid from its source into its
+  own folder at the next login, and glass picks the new copy up; where it
+  can't (no headers, no make), the page names what's missing.
   Origami never edits your Hyprland files: it adds one file of its own to
   Omarchy's toggles folder, and turning the switch off deletes it.
 - **Displays, on the Frames page:** a card that drops down from one line

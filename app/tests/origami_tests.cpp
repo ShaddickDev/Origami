@@ -19,6 +19,7 @@
 #include "flyoutview.h"
 #include "foldswitch.h"
 #include "home.h"
+#include "liquidcard.h"
 #include "prismmark.h"
 #include "mainwindow.h"
 #include "motion.h"
@@ -887,6 +888,38 @@ private slots:
         QCOMPARE(client.calls.last(), QString("changePackages remove matugen"));
         QVERIFY(card.swatches().isEmpty());
         QVERIFY(said.isEmpty());
+    }
+
+    void liquidSaysWhereItStandsAndRebuilds() {
+        DemoOrigamiClient client;
+        LiquidCard card(&client);
+        QSignalSpy said(&card, &LiquidCard::said);
+        card.show();
+        QVERIFY(card.text().contains("ready"));
+        QVERIFY(!card.rebuild()->isVisibleTo(&card));
+
+        // Built for another Hyprland: paused, and a rebuild offered.
+        client.setDemoLiquid("stale");
+        QVERIFY(card.text().contains("0.56.1") && card.text().contains("bright frost"));
+        QVERIFY(card.rebuild()->isVisibleTo(&card));
+        client.liquidRebuildsAtOnce = false;
+        emit card.rebuild()->clicked();
+        QCOMPARE(client.calls.last(), QString("rebuildLiquid"));
+        QVERIFY(card.text().contains("Rebuilding"));
+        QVERIFY(!card.rebuild()->isVisibleTo(&card));
+        client.liquidRebuildsAtOnce = true;
+        client.setDemoLiquid("stale");
+        emit card.rebuild()->clicked();
+        QVERIFY(card.text().contains("ready"));
+        QCOMPARE(said.last().first().toString(), QString("Origami Liquid is rebuilt for this Hyprland"));
+
+        // Where it can't be built, it says what's missing instead.
+        client.setDemoLiquid("missing", false);
+        QVERIFY(card.text().contains("headers"));
+        QVERIFY(!card.rebuild()->isVisibleTo(&card));
+        // Hyprland updated but not restarted: log out first.
+        client.setDemoLiquid("restart");
+        QVERIFY(card.text().contains("Log out"));
     }
 
     void catalogThemesShowWhatTheyDoBeforeInstalling() {

@@ -23,6 +23,7 @@
 #include "prefixkeys.h"
 #include "settings.h"
 #include "shellcard.h"
+#include "liquidcard.h"
 #include "themecatalog.h"
 #include "wallpaperpage.h"
 #include "specimen.h"
@@ -479,7 +480,7 @@ QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<v
                 tr("Saved as you go, and on your desktop while Frames on your desktop is on."));
 }
 
-QWidget *Pages::glass(Settings *s, OrigamiClient *client) {
+QWidget *Pages::glass(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
@@ -501,6 +502,9 @@ QWidget *Pages::glass(Settings *s, OrigamiClient *client) {
                        {"clear", tr("Clear"), [](QPainter &p, const QRectF &r, bool c) { paintGlassStyle(p, r, c, "clear"); }}});
     bindPicker(style, s, "glass.style");
     col->addWidget(section(tr("Kind of glass"), style, tr("Liquid glass bends the light at its edges; it costs a little more GPU.")));
+    auto *liquid = new LiquidCard(client);
+    QObject::connect(liquid, &LiquidCard::said, liquid, say);
+    col->addWidget(liquid);
 
     auto *tune = new QWidget;
     auto *row = new QHBoxLayout(tune);

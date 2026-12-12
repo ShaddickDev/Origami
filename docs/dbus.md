@@ -94,6 +94,14 @@ Network calls return a token at once; `Done` carries the answer.
 | `Leftovers()` → `as` | method | Matugen, when Origami installed it, it's off and nothing needs it |
 | `ColorsChanged(b ok, s error)` | signal | A mode change finished, or the palette followed a new wallpaper |
 
+## io.github.shaddickdev.Origami.Liquid1
+
+| Member | Kind | What |
+|---|---|---|
+| `Status()` → `s` | method | `state` (ready, missing, stale, restart, unknown), `plugin`, `built_for`, `running`, `installed`, `can_rebuild`, `missing`, `rebuilding` |
+| `Rebuild()` | method | Build Liquid for the installed Hyprland in the background, then write glass again with it. Returns at once |
+| `LiquidChanged(b ok, s error)` | signal | A rebuild finished (also the one origamid starts by itself after a Hyprland update) |
+
 ## io.github.shaddickdev.Origami.Shells1
 
 | Member | Kind | What |

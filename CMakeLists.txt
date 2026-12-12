@@ -34,7 +34,13 @@ if(HYPRLAND_FOUND)
     COMMENT "Origami Liquid for Hyprland ${HYPRLAND_VERSION}"
     USES_TERMINAL)
   add_test(NAME origami_liquid_tests COMMAND make -C ${liquid} --no-print-directory test)
-  install(FILES ${liquid}/origami-liquid.so DESTINATION lib/origami)
+  install(FILES ${liquid}/origami-liquid.so ${liquid}/origami-liquid.so.hyprland DESTINATION lib/origami)
+  # Its source, so origamid can rebuild it when Hyprland updates.
+  install(FILES ${liquid}/Makefile ${liquid}/LICENSE DESTINATION share/origami/liquid-src)
+  install(DIRECTORY ${liquid}/protocols DESTINATION share/origami/liquid-src)
+  install(DIRECTORY ${liquid}/src/ DESTINATION share/origami/liquid-src/src
+          FILES_MATCHING PATTERN "*.cpp" PATTERN "*.hpp" PATTERN "*.S" PATTERN "*.c" PATTERN "*.h"
+          PATTERN "*-protocol.c" EXCLUDE PATTERN "*-server-protocol.h" EXCLUDE)
   install(FILES ${liquid}/LICENSE DESTINATION share/licenses/origami RENAME LICENSE.origami-liquid)
 else()
   message(STATUS "Hyprland's headers aren't installed: Origami Liquid is skipped, and liquid glass falls back to a bright frost.")

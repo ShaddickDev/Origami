@@ -86,6 +86,8 @@ $(ITEM_HELPER_BLOB_OBJ): src/ItemHelperBlob.S $(HELPER_SO)
 $(TARGET): $(OBJ) $(ITEM_HELPER_BLOB_OBJ)
 	@echo "Linking $(TARGET)..."
 	@$(CXX) $(LDFLAGS) $(OBJ) $(ITEM_HELPER_BLOB_OBJ) -o $@ $(LIBS)
+	@# The Hyprland it was built for, so origamid sees a mismatch without loading it.
+	@pkg-config --modversion hyprland > $@.hyprland
 	@echo "Done!"
 
 # ── tests (no Hyprland needed) ───────────────────────────────────────────────
@@ -105,7 +107,7 @@ test: $(TEST_DIR)/memfd-load-test $(TEST_DIR)/libmemfd-test-a.so $(TEST_DIR)/lib
 	$(TEST_DIR)/memfd-load-test $(TEST_DIR)/libmemfd-test-a.so $(TEST_DIR)/libmemfd-test-b.so
 
 clean:
-	rm -f $(OBJ) $(TARGET) $(ITEM_HELPER_BLOB_OBJ) $(HELPER_OBJ) $(HELPER_SO) $(PROTOCOL_HEADER) $(PROTOCOL_CODE)
+	rm -f $(OBJ) $(TARGET) $(TARGET).hyprland $(ITEM_HELPER_BLOB_OBJ) $(HELPER_OBJ) $(HELPER_SO) $(PROTOCOL_HEADER) $(PROTOCOL_CODE)
 	rm -rf $(TEST_DIR)
 
 .PHONY: all clean test

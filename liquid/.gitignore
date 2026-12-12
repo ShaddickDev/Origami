@@ -1,5 +1,6 @@
-# Compiled plugin
+# Compiled plugin, and the Hyprland it was built for
 *.so
+*.so.hyprland
 
 # Generated files
 # src/shaders.hpp

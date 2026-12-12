@@ -45,6 +45,7 @@ const USAGE: &str = "usage:
   origamid serve [--address <dbus address>]   the D-Bus service
   origamid theme make collection:<id>:<name> | downloaded [--put-on]   a theme from wallpapers
   origamid theme made | forget <id>  the themes Origami made
+  origamid liquid status | rebuild   Origami Liquid against the running Hyprland
   origamid theme catalog [words] [--hue blue] [--page N] [--refresh]   omarchytheme.com's themes
   origamid theme install <slug> [--accept-warnings] | uninstall <slug>   with Omarchy
   origamid theme convert base16 <scheme.yaml>   a base16 scheme into an Omarchy theme
@@ -246,6 +247,8 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             "{}",
             ThemeSources::from_env()?.convert_base16(std::path::Path::new(file))?
         ),
+        ["liquid", "status"] => json(&origamid::liquid::Liquid::from_env()?.status())?,
+        ["liquid", "rebuild"] => print(&origamid::liquid::rebuild_and_reapply()?, false),
         ["theme", "made"] => json(&MadeThemes::from_env()?.list())?,
         ["theme", "forget", id] => MadeThemes::from_env()?.forget(id)?,
         ["wallpaper", "search", rest @ ..] => {

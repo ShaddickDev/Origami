@@ -471,6 +471,17 @@ impl Origami {
     /// settings changed has its changes undone and applied again. Modules
     /// whose settings didn't change are left alone.
     pub fn sync(&mut self, only: Option<&str>) -> Result<Vec<String>> {
+        self.sync_with(only, false)
+    }
+
+    /// Undoes an installed module's changes and applies them again, as its
+    /// settings say now: for when what its files are built from changed
+    /// (Origami Liquid rebuilt), not its settings.
+    pub fn reapply(&mut self, id: &str) -> Result<Vec<String>> {
+        self.sync_with(Some(id), true)
+    }
+
+    fn sync_with(&mut self, only: Option<&str>, force: bool) -> Result<Vec<String>> {
         self.begin()?;
         let ids: Vec<String> = self
             .reg
@@ -489,7 +500,7 @@ impl Origami {
             let on = self.settings_on(&m);
             let i = self.find(&id)?;
             let was: BTreeSet<String> = self.reg.modules[i].on.iter().cloned().collect();
-            if on == was {
+            if on == was && !force {
                 continue;
             }
             report.extend(self.store.undo_module(&id, false)?);
