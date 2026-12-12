@@ -1,0 +1,32 @@
+#!/bin/bash
+# Started, detached, whenever the Omagami service goes away: a disable, a
+# shell restart, or the plugin's removal. Only a removal (the plugin's folder
+# gone within a few seconds) takes Origami away: everything it changed in
+# this account first, then exactly the files the plugin installed.
+set -uo pipefail
+
+state="${XDG_STATE_HOME:-$HOME/.local/state}/origami-omagami"
+[[ -f $state/plugin && -f $state/files ]] || exit 0
+plugin="$(cat "$state/plugin")"
+
+for _ in $(seq 1 ${ORIGAMI_LEAVE_WAIT:-20}); do
+  [[ -e $plugin ]] || break
+  sleep 0.5
+done
+# Still there: only disabled, or the shell restarted. Keep everything.
+[[ -e $plugin ]] && exit 0
+
+"$HOME/.local/bin/origamid" uninstall >/dev/null 2>&1 || true
+while IFS= read -r file; do
+  # Only what the install wrote, and only inside ~/.local.
+  case "$file" in
+    "$HOME/.local/"*) rm -f -- "$file" ;;
+  esac
+done <"$state/files"
+# Folders the install made, innermost first, only while empty.
+sed -n "s|^\($HOME/.local/.*\)/[^/]*$|\1|p" "$state/files" | sort -ru | while IFS= read -r dir; do
+  while [[ $dir == "$HOME/.local/"* ]] && rmdir -- "$dir" 2>/dev/null; do
+    dir="${dir%/*}"
+  done
+done
+rm -rf -- "$state"

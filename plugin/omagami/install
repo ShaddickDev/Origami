@@ -1,0 +1,26 @@
+#!/bin/bash
+# Builds Origami from this plugin's own copy of the repo and installs it into
+# ~/.local, recording every file, so removing the plugin can take exactly
+# those away again. Run by the Omagami service in a terminal.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/origami-omagami"
+prefix="$HOME/.local"
+mkdir -p "$state"
+
+echo "Building Origami from $root"
+echo "into $prefix. This takes a few minutes the first time."
+echo
+cmake -S "$root" -B "$state/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" >/dev/null
+cmake --build "$state/build" -j"$(nproc)"
+cmake --install "$state/build" >/dev/null
+
+cp "$state/build/install_manifest.txt" "$state/files"
+install -m 0755 "$root/plugin/omagami/leave" "$state/leave"
+printf '%s\n' "$root" >"$state/plugin"
+rm -rf "$state/build"
+
+echo
+echo "Origami is installed. Open it from the app launcher."
+read -rsn1 -t 30 -p "Press any key to close." || true
