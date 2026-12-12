@@ -9,6 +9,8 @@
 #include <QtMath>
 #include <QTime>
 #include <QVBoxLayout>
+#include <pwd.h>
+#include <unistd.h>
 
 #include "barplacer.h"
 #include "chrome.h"
@@ -216,6 +218,23 @@ void paintMotion(QPainter &p, const QRectF &area, bool chosen, const QString &mo
 
 } // namespace
 
+// The name to greet: the first word of the account's full name, or else
+// the login name with a capital. The demo greets a made-up name, so
+// screenshots never show the user's.
+static QString userName() {
+    if (qEnvironmentVariableIsSet("ORIGAMI_DEMO"))
+        return QStringLiteral("Sam");
+    QString name;
+    const passwd *pw = getpwuid(getuid());
+    if (pw && pw->pw_gecos)
+        name = QString::fromLocal8Bit(pw->pw_gecos).section(',', 0, 0).section(' ', 0, 0).trimmed();
+    if (name.isEmpty() && pw && pw->pw_name)
+        name = QString::fromLocal8Bit(pw->pw_name);
+    if (!name.isEmpty())
+        name[0] = name[0].toUpper();
+    return name;
+}
+
 QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<void(const QString &)> &go) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
@@ -266,7 +285,13 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
                            13, QFont::Normal, Ink::Faint));
 
     const int hour = QTime::currentTime().hour();
-    const QString hello = hour < 5 ? tr("Up late") : hour < 12 ? tr("Good morning") : hour < 18 ? tr("Good afternoon") : tr("Good evening");
+    const QString name = userName();
+    QString hello;
+    if (name.isEmpty())
+        hello = hour < 5 ? tr("Up late") : hour < 12 ? tr("Good morning") : hour < 18 ? tr("Good afternoon") : tr("Good evening");
+    else
+        hello = (hour < 5 ? tr("Up late, %1") : hour < 12 ? tr("Good morning, %1") : hour < 18 ? tr("Good afternoon, %1") : tr("Good evening, %1"))
+                    .arg(name);
     return page(hello, tr("Here's your desktop at a glance."), body);
 }
 
