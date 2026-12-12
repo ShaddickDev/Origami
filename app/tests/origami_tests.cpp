@@ -420,6 +420,22 @@ private slots:
         QCOMPARE(theme.radius(), 0);
     }
 
+    void wallpaperColoursWinWhileTheyExist() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\nbackground = \"#000000\"\n"));
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        const QString own = dir.path() + "/origami/wallpaper-colors.toml";
+        theme.setOverlay(own);
+        QVERIFY(QDir(dir.path()).mkpath("origami"));
+        QVERIFY(write(own, "mode = \"light\"\naccent = \"#904a46\"\nbackground = \"#fff8f7\"\n"));
+        QTRY_COMPARE(theme.accent(), QColor("#904a46"));
+        QVERIFY(theme.light());
+        QVERIFY(QFile::remove(own));
+        QTRY_COMPARE(theme.accent(), QColor("#112233"));
+    }
+
     void themeReadsThePalette() {
         QTemporaryDir dir;
         QVERIFY(QDir(dir.path()).mkpath("theme"));
@@ -825,6 +841,40 @@ private slots:
         emit browser.collections()->picked("7");
         QCOMPARE(client.calls.last(), QString("openCollection 7 1"));
         QCOMPARE(browser.results()->tiles().size(), 3);
+    }
+
+    void wallpaperColoursAskForMatugenFirst() {
+        DemoOrigamiClient client;
+        client.setDemoMatugen(false);
+        WallpaperColors card(&client);
+        QSignalSpy said(&card, &WallpaperColors::said);
+        QVERIFY(card.swatches().isEmpty());
+
+        // No Matugen: asked first, and Not now changes nothing.
+        emit card.modes()->picked("origami");
+        QVERIFY(card.asking().contains("Matugen"));
+        emit card.no()->clicked();
+        QVERIFY(client.calls.filter("changePackages").isEmpty());
+        QCOMPARE(client.colorsMode(), QString("off"));
+
+        // Yes: installed, then on, remembering it was installed for this.
+        emit card.modes()->picked("origami");
+        emit card.yes()->clicked();
+        QVERIFY(client.calls.contains("changePackages install matugen"));
+        QCOMPARE(client.calls.last(), QString("setColorsMode origami matugen"));
+        QCOMPARE(client.colorsMode(), QString("origami"));
+        QCOMPARE(card.modes()->current(), QString("origami"));
+        QVERIFY(card.swatches().contains("#ffb3ae"));
+
+        // Everything, then off: Matugen is offered for removal.
+        emit card.modes()->picked("everything");
+        QCOMPARE(client.calls.last(), QString("setColorsMode everything "));
+        emit card.modes()->picked("off");
+        QVERIFY(card.asking().contains("Remove it too?"));
+        emit card.yes()->clicked();
+        QCOMPARE(client.calls.last(), QString("changePackages remove matugen"));
+        QVERIFY(card.swatches().isEmpty());
+        QVERIFY(said.isEmpty());
     }
 
     void displayChangesAskToBeKept() {

@@ -14,6 +14,151 @@
 
 static constexpr int kGap = 14;
 
+WallpaperColors::WallpaperColors(OrigamiClient *client, QWidget *parent) : Card(parent), m_client(client) {
+    auto *col = new QVBoxLayout(this);
+    col->setContentsMargins(24, 18, 24, 20);
+    col->setSpacing(8);
+    auto *top = new QHBoxLayout;
+    top->addWidget(new Ink(tr("Colours from the wallpaper"), 15, QFont::DemiBold));
+    top->addStretch(1);
+    m_modes = new ChipRow(this);
+    m_modes->setChips({{"off", tr("Off")}, {"origami", tr("Origami only")}, {"everything", tr("Everything")}});
+    m_modes->setAccessibleName(tr("Colours from the wallpaper"));
+    top->addWidget(m_modes);
+    col->addLayout(top);
+    m_about = new Ink(QString(), 12, QFont::Normal, Ink::Soft);
+    m_about->setWordWrap(true);
+    col->addWidget(m_about);
+    // Room for the palette's dots, drawn in paintEvent.
+    m_swatchRow = new QWidget(this);
+    m_swatchRow->setFixedHeight(22);
+    col->addWidget(m_swatchRow);
+
+    m_ask = new QWidget(this);
+    auto *askCol = new QVBoxLayout(m_ask);
+    askCol->setContentsMargins(0, 6, 0, 0);
+    m_question = new Ink(QString(), 13, QFont::DemiBold);
+    m_question->setWordWrap(true);
+    askCol->addWidget(m_question);
+    auto *row = new QHBoxLayout;
+    row->addStretch(1);
+    m_no = new PaperButton(tr("Not now"), false, m_ask);
+    m_yes = new PaperButton(QString(), true, m_ask);
+    row->addWidget(m_no);
+    row->addWidget(m_yes);
+    askCol->addLayout(row);
+    m_ask->hide();
+    col->addWidget(m_ask);
+    connect(m_no, &PaperButton::clicked, this, [this] {
+        m_ask->hide();
+        m_onYes = {};
+        refresh();
+    });
+    connect(m_yes, &PaperButton::clicked, this, [this] {
+        m_ask->hide();
+        if (auto f = std::exchange(m_onYes, {}))
+            f();
+        refresh();
+    });
+
+    connect(m_modes, &ChipRow::picked, this, &WallpaperColors::pick);
+    connect(client, &OrigamiClient::colorsChanged, this, &WallpaperColors::refresh);
+    connect(client, &OrigamiClient::packagesDone, this, [this](bool ok) {
+        if (!m_waiting)
+            return;
+        m_waiting = false;
+        if (ok && m_client->hasMatugen())
+            m_client->setColorsMode(m_wanted, {"matugen"});
+        else
+            emit said(tr("Matugen wasn't installed, so wallpaper colours stay as they were."), true);
+        refresh();
+    });
+    connect(client, &OrigamiClient::colorsDone, this, [this](bool ok, const QString &error) {
+        if (!ok) {
+            emit said(error, true);
+            return;
+        }
+        if (m_client->colorsMode() != "off")
+            return;
+        // Off: Matugen may go too, if Origami installed it and nothing needs it.
+        m_client->colorsLeftovers([this](const QStringList &left) {
+            if (!left.isEmpty())
+                ask(tr("Matugen was installed for wallpaper colours and nothing else needs it. Remove it too? pacman "
+                       "asks for your password in a terminal."),
+                    tr("Remove Matugen"), [this, left] { m_client->changePackages(left, false); });
+        });
+    });
+    refresh();
+}
+
+QString WallpaperColors::asking() const { return m_ask->isHidden() ? QString() : m_question->text(); }
+
+void WallpaperColors::ask(const QString &question, const QString &yes, std::function<void()> onYes) {
+    m_question->setText(question);
+    m_yes->setText(yes);
+    m_onYes = std::move(onYes);
+    m_ask->show();
+    refresh();
+}
+
+void WallpaperColors::pick(const QString &mode) {
+    if (mode == m_client->colorsMode() || m_client->colorsBusy())
+        return;
+    if (mode != "off" && !m_client->hasMatugen()) {
+        m_wanted = mode;
+        ask(tr("Wallpaper colours need Matugen, which makes a palette from a picture. Install it? pacman asks for "
+               "your password in a terminal."),
+            tr("Install Matugen"), [this] {
+                m_waiting = true;
+                m_client->changePackages({"matugen"}, true);
+            });
+        return;
+    }
+    m_client->setColorsMode(mode, {});
+}
+
+void WallpaperColors::refresh() {
+    const QString mode = m_client->colorsMode();
+    m_modes->setCurrent(mode);
+    m_modes->setEnabled(!m_client->colorsBusy() && !m_waiting && m_ask->isHidden());
+    if (m_client->colorsBusy())
+        m_about->setText(tr("Making the palette…"));
+    else if (m_waiting)
+        m_about->setText(tr("Installing Matugen in the terminal…"));
+    else if (mode == "origami")
+        m_about->setText(tr("Origami's app, bar and Spotlight take their colours from the wallpaper, and follow it "
+                            "when it changes. The rest of the desktop keeps the theme's."));
+    else if (mode == "everything")
+        m_about->setText(tr("The whole desktop wears a theme made from the wallpaper, and follows it when it "
+                            "changes. Picking another theme turns this off; so does Off, back to the theme you had."));
+    else
+        m_about->setText(tr("Colours come from the theme. Matugen can make a palette from the wallpaper instead."));
+    m_swatches.clear();
+    const auto palette = m_client->colorsPalette();
+    for (const char *key : {"background", "foreground", "accent", "selection", "red", "yellow", "green", "cyan",
+                               "blue", "magenta"})
+        if (palette.contains(key))
+            m_swatches << palette.value(key);
+    m_swatchRow->setVisible(!m_swatches.isEmpty());
+    update();
+}
+
+void WallpaperColors::paintEvent(QPaintEvent *event) {
+    Card::paintEvent(event);
+    if (m_swatches.isEmpty() || !m_swatchRow->isVisible())
+        return;
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QRect r = m_swatchRow->geometry();
+    const bool rtl = layoutDirection() == Qt::RightToLeft;
+    for (int i = 0; i < m_swatches.size(); ++i) {
+        const qreal x = rtl ? r.right() - 9 - i * 24 : r.left() + 9 + i * 24;
+        p.setPen(QPen(Style::get().line(), 1));
+        p.setBrush(QColor(m_swatches[i]));
+        p.drawEllipse(QPointF(x, r.center().y()), 9, 9);
+    }
+}
+
 WallTile::WallTile(const QString &id, const QString &thumb, QWidget *parent) : Tactile(parent), m_id(id) {
     setFocusPolicy(Qt::StrongFocus);
     setCursor(Qt::PointingHandCursor);
@@ -216,6 +361,11 @@ WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWi
     auto *col = new QVBoxLayout(this);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
+
+    auto *colors = new WallpaperColors(client, this);
+    connect(colors, &WallpaperColors::said, this, &WallpaperBrowser::said);
+    col->addWidget(colors);
+    m_colors = colors;
 
     auto *row = new QHBoxLayout;
     row->setSpacing(12);

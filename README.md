@@ -99,6 +99,8 @@ No setup is needed after installing: turn things on from inside the app.
   and catches the light, on frames, the bar and Spotlight.
 - **Wallpapers:** Wallhaven's safe-for-work pictures, searched and set in one
   click, and your own collections with a key.
+- **Colours from the wallpaper:** Matugen palettes for Origami alone or the
+  whole desktop, following the wallpaper.
 - **Shells:** install custom shells from GitHub (Tide Island first), pinned
   to a commit, and remove them without a trace.
 - **Follows Omarchy:** theme, language and rounding, live.

@@ -40,6 +40,9 @@ public:
         bool light = false;
     };
     static Palette readThemeColors(const QString &path);
+    // A palette that wins over the theme's while it exists: Origami's own
+    // wallpaper colours. Set for the real desktop; tests set their own.
+    void setOverlay(const QString &path);
 
 signals:
     void changed();
@@ -49,7 +52,7 @@ private:
     void reload();
     void refreshRounding();
 
-    QString m_directory;
+    QString m_directory, m_overlay;
     QHash<QString, QColor> m_colors;
     bool m_light = false;
     QFileSystemWatcher m_watcher;

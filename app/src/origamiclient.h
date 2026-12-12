@@ -120,6 +120,15 @@ public:
     bool wallhavenKey() const { return m_wallhavenKey; }
     // The picture being downloaded and set, or empty.
     QString settingWallpaper() const { return m_settingWallpaper; }
+    // Wallpaper colours: "off", "origami" or "everything".
+    QString colorsMode() const { return m_colorsMode; }
+    bool hasMatugen() const { return m_matugen; }
+    QMap<QString, QString> colorsPalette() const { return m_colorsPalette; }
+    bool colorsBusy() const { return m_colorsBusy; }
+    virtual void refreshColors() {}
+    // `got`: packages just installed for it (matugen).
+    virtual void setColorsMode(const QString &mode, const QStringList &got) = 0;
+    virtual void colorsLeftovers(std::function<void(QStringList)> done) = 0;
     // origamid's Shells1 List() JSON.
     static QList<Shell> parseShells(const QByteArray &json, bool *ok = nullptr);
     const QList<Shell> &shells() const { return m_shells; }
@@ -182,6 +191,9 @@ signals:
     void themesChanged();
     void displaysChanged();
     void shellsChanged();
+    void colorsChanged();
+    // A mode change finished.
+    void colorsDone(bool ok, const QString &error);
     void wallpapersFound(const OrigamiClient::WallpaperPage &page, bool more);
     void wallpaperProblem(const QString &error);
     void savedWallpapersChanged();
@@ -207,6 +219,8 @@ protected:
     void setThemes(const Themes &themes);
     void setDisplays(const QList<Display> &displays);
     void setShells(const QList<Shell> &shells);
+    void setColorsState(const QString &mode, bool matugen, const QMap<QString, QString> &palette);
+    void setColorsBusy(bool busy);
     void setSavedWallpapers(const QList<SavedWallpaper> &saved);
     void setCollections(const QList<WallhavenCollection> &c);
     void setWallhavenAccountState(const QString &user, bool key);
@@ -219,6 +233,9 @@ protected:
     Themes m_themes;
     QList<Display> m_displays;
     QList<Shell> m_shells;
+    QString m_colorsMode = QStringLiteral("off");
+    bool m_matugen = false, m_colorsBusy = false;
+    QMap<QString, QString> m_colorsPalette;
     QList<SavedWallpaper> m_saved;
     QList<WallhavenCollection> m_collections;
     QString m_wallhavenUser, m_settingWallpaper;
@@ -248,6 +265,9 @@ public:
     void arrangeDisplays(const QString &layout) override;
     void refreshDisplays() override;
     void refreshShells() override;
+    void refreshColors() override;
+    void setColorsMode(const QString &mode, const QStringList &got) override;
+    void colorsLeftovers(std::function<void(QStringList)> done) override;
     void searchWallpapers(const QString &query, const QString &sort, int page, const QString &seed) override;
     void openCollection(qint64 id, int page) override;
     void refreshCollections() override;
@@ -270,6 +290,7 @@ private slots:
     void onThemeApplied(const QString &id, bool ok, const QString &error);
     void onDisplaysApplied(bool ok, const QString &error);
     void onShellChanged(const QString &id, bool ok, const QString &error, const QStringList &report);
+    void onColorsChanged(bool ok, const QString &error);
     void onWallpapersDone(uint token, bool ok, const QString &error, const QString &json);
     void refreshModulesSlot();
 
@@ -313,6 +334,15 @@ public:
     void setShellAtLogin(const QString &id, bool on) override;
     void shellLeftovers(const QString &id, std::function<void(QStringList)> done) override;
     void changePackages(const QStringList &packages, bool install) override;
+    void setColorsMode(const QString &mode, const QStringList &got) override;
+    void colorsLeftovers(std::function<void(QStringList)> done) override;
+    // Whether the demo has Matugen, for tests.
+    void setDemoMatugen(bool have) { setColorsState(colorsMode(), have, colorsPalette()); }
+
+private:
+    bool m_demoGotMatugen = false;
+
+public:
     void searchWallpapers(const QString &query, const QString &sort, int page, const QString &seed) override;
     void openCollection(qint64 id, int page) override;
     void refreshCollections() override;

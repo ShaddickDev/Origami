@@ -1,5 +1,8 @@
 #include "displaymanager.h"
 
+#include <QFontMetricsF>
+#include <cmath>
+
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -463,11 +466,25 @@ void ChipRow::setCurrent(const QString &id) {
     update();
 }
 
-QSize ChipRow::sizeHint() const { return {int(m_chips.size() * 78), 38}; }
+// Each chip as wide as its label in bold (so picking one never clips it),
+// and at least 70 pixels.
+static qreal chipWidth(const QString &label) {
+    return qMax<qreal>(70, QFontMetricsF(Style::get().font(13, QFont::Bold)).horizontalAdvance(label) + 26);
+}
+
+QSize ChipRow::sizeHint() const {
+    qreal w = 0;
+    for (const Chip &c : m_chips)
+        w += chipWidth(c.label) + 8;
+    return {int(std::ceil(w)), 38};
+}
 
 QRectF ChipRow::chipRect(int index) const {
-    const qreal w = 70, gap = 8;
-    qreal x = index * (w + gap);
+    const qreal gap = 8;
+    qreal x = 0;
+    for (int i = 0; i < index; ++i)
+        x += chipWidth(m_chips[i].label) + gap;
+    const qreal w = chipWidth(m_chips[index].label);
     if (isRightToLeft())
         x = width() - x - w;
     return QRectF(x + 1, 3, w, 32);

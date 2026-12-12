@@ -46,6 +46,11 @@ double luminance(const QColor &c) {
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
     : QObject(parent),
       m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+    if (directory.isEmpty()) {
+        const QString state = qEnvironmentVariable("XDG_STATE_HOME");
+        m_overlay = (QDir::isAbsolutePath(state) ? state : QDir::homePath() + "/.local/state")
+                    + "/origami/wallpaper-colors.toml";
+    }
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -199,16 +204,33 @@ void Theme::reload() {
         ancestor = QFileInfo(ancestor).absolutePath();
     QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory,
                            m_directory + "/theme", m_directory + "/theme/colors.toml"};
+    if (!m_overlay.isEmpty()) {
+        // Its folder too, so the palette appearing or going is seen.
+        QString dir = QFileInfo(m_overlay).absolutePath();
+        while (!QFileInfo::exists(dir) && dir != "/")
+            dir = QFileInfo(dir).absolutePath();
+        candidates << dir << m_overlay;
+    }
     candidates.removeDuplicates();
     for (const auto &path : candidates)
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
 
-    const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
+    Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
+    if (!m_overlay.isEmpty()) {
+        const Palette own = readThemeColors(m_overlay);
+        if (own.colors.contains("background") && own.colors.contains("accent"))
+            palette = own;
+    }
     const bool light = palette.colors.isEmpty() ? false : palette.light;
     if (palette.colors != m_colors || light != m_light) {
         m_colors = palette.colors;
         m_light = light;
         emit changed();
     }
+}
+
+void Theme::setOverlay(const QString &path) {
+    m_overlay = path;
+    reload();
 }

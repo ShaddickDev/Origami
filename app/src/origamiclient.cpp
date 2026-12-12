@@ -26,6 +26,7 @@ static const QString kDesktop = QStringLiteral("io.github.shaddickdev.Origami.De
 static const QString kModules = QStringLiteral("io.github.shaddickdev.Origami.Modules1");
 static const QString kShells = QStringLiteral("io.github.shaddickdev.Origami.Shells1");
 static const QString kWallpapers = QStringLiteral("io.github.shaddickdev.Origami.Wallpapers1");
+static const QString kColors = QStringLiteral("io.github.shaddickdev.Origami.Colors1");
 
 OrigamiClient::State OrigamiClient::parse(const QByteArray &json, bool *ok) {
     State s;
@@ -243,6 +244,18 @@ QList<OrigamiClient::WallhavenCollection> OrigamiClient::parseCollections(const 
     return out;
 }
 
+void OrigamiClient::setColorsState(const QString &mode, bool matugen, const QMap<QString, QString> &palette) {
+    m_colorsMode = mode;
+    m_matugen = matugen;
+    m_colorsPalette = palette;
+    emit colorsChanged();
+}
+
+void OrigamiClient::setColorsBusy(bool busy) {
+    m_colorsBusy = busy;
+    emit colorsChanged();
+}
+
 void OrigamiClient::setSavedWallpapers(const QList<SavedWallpaper> &saved) {
     m_saved = saved;
     emit savedWallpapersChanged();
@@ -323,6 +336,7 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     bus.connect(kService, kPath, kDesktop, "DisplaysApplied", this, SLOT(onDisplaysApplied(bool, QString)));
     bus.connect(kService, kPath, kShells, "ShellChanged", this, SLOT(onShellChanged(QString, bool, QString, QStringList)));
     bus.connect(kService, kPath, kWallpapers, "Done", this, SLOT(onWallpapersDone(uint, bool, QString, QString)));
+    bus.connect(kService, kPath, kColors, "ColorsChanged", this, SLOT(onColorsChanged(bool, QString)));
     bus.connect(kService, kPath, kModules, "ModulesChanged", this, SLOT(refreshModulesSlot()));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
@@ -366,6 +380,7 @@ void DBusOrigamiClient::connected() {
     refreshShells();
     refreshSavedWallpapers();
     refreshWallhavenAccount();
+    refreshColors();
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Uptime");
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
@@ -533,6 +548,56 @@ void DBusOrigamiClient::onShellChanged(const QString &id, bool ok, const QString
         setBusyShell({});
     emit shellDone(id, ok, error, report);
     refreshShells();
+}
+
+void DBusOrigamiClient::refreshColors() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kColors, "Status");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError())
+            return;
+        const QJsonObject o = QJsonDocument::fromJson(reply.value().toUtf8()).object();
+        QMap<QString, QString> palette;
+        const QJsonObject p = o.value("palette").toObject();
+        for (auto it = p.begin(); it != p.end(); ++it)
+            palette.insert(it.key(), it.value().toString());
+        setColorsState(o.value("mode").toString("off"), o.value("matugen").toBool(), palette);
+    });
+}
+
+void DBusOrigamiClient::setColorsMode(const QString &mode, const QStringList &got) {
+    if (colorsBusy())
+        return;
+    setColorsBusy(true);
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kColors, "SetMode");
+    msg.setArguments({mode, got});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (w->isError())
+            onColorsChanged(false, w->error().message());
+    });
+}
+
+void DBusOrigamiClient::colorsLeftovers(std::function<void(QStringList)> done) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kColors, "Leftovers");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 15000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [done](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QStringList> reply = *w;
+        done(reply.isError() ? QStringList() : reply.value());
+    });
+}
+
+void DBusOrigamiClient::onColorsChanged(bool ok, const QString &error) {
+    // The watcher's changes come with nothing busy; a mode change ends one.
+    const bool mine = colorsBusy();
+    setColorsBusy(false);
+    if (mine)
+        emit colorsDone(ok, error);
+    refreshColors();
 }
 
 void DBusOrigamiClient::wallpaperCall(const QString &method, const QVariantList &args, const QString &kind) {
@@ -844,6 +909,7 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
     drift.needs = {"quickshell", "qt6-websockets", "cliphist"};
     drift.missing = {"qt6-websockets", "cliphist"};
     setShells({drift});
+    setColorsState("off", true, {});
     setStatus(Status::Ready);
 }
 
@@ -990,6 +1056,10 @@ void DemoOrigamiClient::shellLeftovers(const QString &id, std::function<void(QSt
 
 void DemoOrigamiClient::changePackages(const QStringList &packages, bool install) {
     calls << QStringLiteral("changePackages %1 %2").arg(install ? "install" : "remove", packages.join(','));
+    if (packages.contains("matugen")) {
+        m_demoGotMatugen = install;
+        setColorsState(colorsMode(), install, colorsPalette());
+    }
     if (install) {
         QList<Shell> list = shells();
         for (Shell &s : list)
@@ -1113,4 +1183,24 @@ void DemoOrigamiClient::setWallhavenAccount(const QString &username, const QStri
         setCollections({});
     else
         refreshCollections();
+}
+
+void DemoOrigamiClient::setColorsMode(const QString &mode, const QStringList &got) {
+    calls << QStringLiteral("setColorsMode %1 %2").arg(mode, got.join(','));
+    if (mode != "off" && !hasMatugen()) {
+        emit colorsDone(false, "wallpaper colours need Matugen, which isn't installed");
+        return;
+    }
+    QMap<QString, QString> palette;
+    if (mode != "off")
+        palette = {{"accent", "#ffb3ae"}, {"background", "#1a1111"}, {"foreground", "#f1dedd"},
+                   {"selection", "#733330"}, {"red", "#ffb4ab"}, {"green", "#8fcf8a"},
+                   {"blue", "#8ab4f0"}, {"yellow", "#e6c27a"}, {"magenta", "#d59ad8"}, {"cyan", "#7fcfd0"}};
+    setColorsState(mode, hasMatugen(), palette);
+    emit colorsDone(true, {});
+}
+
+void DemoOrigamiClient::colorsLeftovers(std::function<void(QStringList)> done) {
+    calls << "colorsLeftovers";
+    done(m_demoGotMatugen ? QStringList{"matugen"} : QStringList());
 }

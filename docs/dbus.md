@@ -79,6 +79,15 @@ Network calls return a token at once; `Done` carries the answer.
 | `SetAccount(s username, s key)` | method | Keep both; both empty forgets them |
 | `Done(u token, b ok, s error, s json)` | signal | A token's answer |
 
+## io.github.shaddickdev.Origami.Colors1
+
+| Member | Kind | What |
+|---|---|---|
+| `Status()` → `s` | method | `mode` (off, origami, everything), `matugen` (installed), `source` (the picture), `palette` (Omarchy keys) |
+| `SetMode(s mode, as got)` | method | Turn it off or on; `got` names packages just installed for it. Returns at once |
+| `Leftovers()` → `as` | method | Matugen, when Origami installed it, it's off and nothing needs it |
+| `ColorsChanged(b ok, s error)` | signal | A mode change finished, or the palette followed a new wallpaper |
+
 ## io.github.shaddickdev.Origami.Shells1
 
 | Member | Kind | What |

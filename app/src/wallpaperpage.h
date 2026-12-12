@@ -2,6 +2,9 @@
 
 #include <QPixmap>
 #include <QWidget>
+#include <functional>
+
+#include "chrome.h"
 
 #include "origamiclient.h"
 #include "tactile.h"
@@ -43,6 +46,41 @@ private:
     bool m_current = false, m_saved = false, m_busy = false;
 };
 
+// Colours from the wallpaper: off, Origami only, or everything, with the
+// palette in use. Installing Matugen, or removing it again, is asked first.
+class WallpaperColors : public Card {
+    Q_OBJECT
+
+public:
+    explicit WallpaperColors(OrigamiClient *client, QWidget *parent = nullptr);
+    ChipRow *modes() const { return m_modes; }
+    QString asking() const;
+    PaperButton *yes() const { return m_yes; }
+    PaperButton *no() const { return m_no; }
+    QStringList swatches() const { return m_swatches; }
+
+signals:
+    void said(const QString &message, bool problem);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    void refresh();
+    void pick(const QString &mode);
+    void ask(const QString &question, const QString &yes, std::function<void()> onYes);
+
+    OrigamiClient *m_client;
+    ChipRow *m_modes;
+    Ink *m_about, *m_question;
+    QWidget *m_ask, *m_swatchRow;
+    PaperButton *m_yes, *m_no;
+    std::function<void()> m_onYes;
+    QStringList m_swatches;
+    QString m_wanted;
+    bool m_waiting = false;
+};
+
 // Tiles in rows as wide as there's room for.
 class TileGrid : public QWidget {
     Q_OBJECT
@@ -80,6 +118,7 @@ public:
     ChipRow *sorts() const { return m_sorts; }
     ChipRow *collections() const { return m_collectionChips; }
     PaperButton *more() const { return m_more; }
+    WallpaperColors *colors() const { return m_colors; }
     QString status() const;
     // Searches what the field and the sort say, from the first page.
     void search();
@@ -101,6 +140,7 @@ private:
     ChipRow *m_sorts, *m_collectionChips;
     Ink *m_status, *m_savedNote, *m_accountNote;
     TileGrid *m_results, *m_downloaded;
+    WallpaperColors *m_colors;
     PaperButton *m_more, *m_saveAccount, *m_forgetAccount;
     QWidget *m_savedSection;
     bool m_searched = false;

@@ -58,6 +58,14 @@
   never shown again or put on a command line. Removing Origami puts back the
   background you had before, or with `--keep-wallpapers` moves the downloads
   to ~/Pictures/Wallpapers.
+- **Colours from the wallpaper:** Matugen makes a palette from the picture
+  on screen. *Origami only* recolours Origami's app, bar and Spotlight;
+  *Everything* makes an Omarchy theme from it (with the old theme's
+  backgrounds) and switches to it, keeping the picture. Either follows the
+  wallpaper as it changes, however it was changed. Picking another theme
+  turns Everything off, and Off goes back to the theme you had. Matugen is
+  installed when first needed (asked first), and offered for removal again
+  when it's off and nothing else needs it.
 - **Shells:** custom shells from GitHub, each pinned to one exact commit and
   built into Origami's own folder. It says what a shell needs and asks
   before installing packages (pacman, in a terminal). Start and stop it,
