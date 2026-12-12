@@ -128,7 +128,7 @@ with `/io/github/shaddickdev/Origami/Spotlight`, interface
 
 | Member | Kind | |
 |---|---|---|
-| `Toggle()` | method | Opens Spotlight, or closes it (what Super + Period calls) |
+| `Toggle()` | method | Opens Spotlight, or closes it (what a tap of Super and Super + Period call) |
 | `Show(s query)` | method | Opens it with `query` typed |
 | `Hide()` | method | Closes it |
 | `KeyStatus() → s` | method | `bound`, `taken:<what has it>`, `none` (no Hyprland), or empty while it's still looking |

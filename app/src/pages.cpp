@@ -591,9 +591,10 @@ QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::functio
     col->setSpacing(14);
 
     // The module: Spotlight waiting in the background, on its key.
-    col->addWidget(moduleRow(client, "origami.spotlight", tr("Spotlight on Super + Period"),
-                             tr("Search from anywhere. The key is added while Spotlight runs and never written into Hyprland's "
-                                "files; if Omarchy ever takes Super + Period, Spotlight leaves it alone.")));
+    col->addWidget(moduleRow(client, "origami.spotlight", tr("Spotlight on Super, or Super + Period"),
+                             tr("Search from anywhere: tap the left Super key on its own, or press Super + Period. The keys are "
+                                "added while Spotlight runs and never written into Hyprland's files; a key something else "
+                                "already uses is left alone.")));
 
     auto *tryRow = new QWidget;
     auto *tr_ = new QHBoxLayout(tryRow);

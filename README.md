@@ -44,7 +44,7 @@ No setup is needed after installing: turn things on from inside the app.
 
 | Key | Does |
 |---|---|
-| `Super` + `.` | Spotlight (once it's on, on the Spotlight page) |
+| `Super` (tap it on its own) or `Super` + `.` | Spotlight (once it's on, on the Spotlight page) |
 | `Super` + `P` | Flyout picker for themes and wallpapers (once it's on, on the Themes page) |
 | `Super` + `Ctrl` + `Alt` + arrows | Snap the focused frame to halves, quarters or the whole display (frame organiser) |
 | `Super` + `Z` | Snap layouts, then fill the rest with your other frames; `G` there puts the last snap group back together (frame organiser) |

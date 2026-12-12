@@ -109,5 +109,13 @@ int main(int argc, char *argv[]) {
         }
     });
     key.start();
+    // A tap of the left Super key on its own opens it too, as a Start key
+    // does, unless something else uses Super_L. Super + any other key is
+    // untouched: Hyprland skips a release binding once another key was
+    // pressed during the hold.
+    Hotkey tap(QStringLiteral("SUPER + Super_L"), 64, QStringLiteral("Super_L"),
+               QStringLiteral("busctl --user call %1 %2 io.github.shaddickdev.Origami.Spotlight1 Toggle").arg(kName, kPath),
+               QStringLiteral("Origami Spotlight (tap Super)"), true);
+    tap.start();
     return app.exec();
 }

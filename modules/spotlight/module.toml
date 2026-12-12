@@ -1,7 +1,7 @@
 id = "origami.spotlight"
 name = "Spotlight"
 version = "0.1.0"
-description = "Search apps, windows, themes, files, sums and Omarchy's commands from Super + Period."
+description = "Search apps, windows, themes, files, sums and Omarchy's commands from a tap of Super, or Super + Period."
 hosts = ["any"]
 # Spotlight starts or quits. It adds its key to Hyprland only while it runs,
 # so no Hyprland file is ever changed.

@@ -59,8 +59,10 @@
   and the clock. It can be a strip, an island or a floating bar, on any edge,
   and can tuck itself away until you reach for it. On Omarchy, Omarchy's bar
   steps aside while it's on and comes back when it's off.
-- **Spotlight:** on Super + Period, or Ctrl + K inside the app. Type to find
-  apps, open frames, themes and Origami's pages; a sum is answered as you
+- **Spotlight:** a tap of the left Super key on its own, Super + Period, or
+  Ctrl + K inside the app. Super with any other key works as before, and
+  if something already uses the Super tap, Spotlight leaves it alone. Type
+  to find apps, open frames, themes and Origami's pages; a sum is answered as you
   type, on a card of its own. Results come in sections (suggestions before
   you type, from what you pick often), in a panel that keeps one size. The
   bar along the bottom says what Enter does; Ctrl + K lists everything else

@@ -7,8 +7,9 @@
 #include <QStandardPaths>
 
 Hotkey::Hotkey(const QString &keys, int modmask, const QString &key, const QString &command, const QString &description,
-               QObject *parent)
-    : QObject(parent), m_keys(keys), m_key(key), m_command(command), m_description(description), m_modmask(modmask) {
+               bool release, QObject *parent)
+    : QObject(parent), m_keys(keys), m_key(key), m_command(command), m_description(description), m_modmask(modmask),
+      m_release(release) {
     m_retry.setSingleShot(true);
     m_retry.setInterval(3000);
     connect(&m_retry, &QTimer::timeout, this, &Hotkey::listen);
@@ -67,16 +68,22 @@ void Hotkey::bind() {
             m_bound = code == 0;
             setState(m_bound ? State::Bound : State::NoHyprland);
         });
-        add->start("hyprctl", {"eval", bindLua(m_keys, m_command, m_description)});
+        add->start("hyprctl", {"eval", bindLua(m_keys, m_command, m_description, m_release)});
     });
     look->start("hyprctl", {"binds", "-j"});
 }
 
 bool Hotkey::isFree(const QByteArray &bindsJson, int modmask, const QString &key, const QString &description,
                     QString *owner) {
+    // A modifier key on its own (Super_L) is taken by any binding of it,
+    // whatever modifiers that binding names.
+    static const QStringList modifiers{"Super_L", "Super_R", "Alt_L", "Alt_R", "Control_L", "Control_R", "Shift_L",
+                                       "Shift_R", "Meta_L", "Meta_R", "Hyper_L", "Hyper_R"};
+    const bool lone = modifiers.contains(key, Qt::CaseInsensitive);
     for (const QJsonValue &v : QJsonDocument::fromJson(bindsJson).array()) {
         const QJsonObject b = v.toObject();
-        if (b.value("modmask").toInt() != modmask || b.value("key").toString().compare(key, Qt::CaseInsensitive) != 0
+        if ((!lone && b.value("modmask").toInt() != modmask)
+            || b.value("key").toString().compare(key, Qt::CaseInsensitive) != 0
             || !b.value("submap").toString().isEmpty())
             continue;
         // Our own binding from before a restart doesn't count.
@@ -89,11 +96,11 @@ bool Hotkey::isFree(const QByteArray &bindsJson, int modmask, const QString &key
     return true;
 }
 
-QString Hotkey::bindLua(const QString &keys, const QString &command, const QString &description) {
+QString Hotkey::bindLua(const QString &keys, const QString &command, const QString &description, bool release) {
     // Only our own fixed strings go in, but quote them properly anyway.
     const auto lua = [](QString s) { return '"' + s.replace('\\', "\\\\").replace('"', "\\\"") + '"'; };
-    return QStringLiteral("hl.unbind(%1); hl.bind(%1, hl.dsp.exec_cmd(%2), { description = %3 })")
-        .arg(lua(keys), lua(command), lua(description));
+    return QStringLiteral("hl.unbind(%1); hl.bind(%1, hl.dsp.exec_cmd(%2), { description = %3%4 })")
+        .arg(lua(keys), lua(command), lua(description), release ? QStringLiteral(", release = true") : QString());
 }
 
 QString Hotkey::unbindLua(const QString &keys) {

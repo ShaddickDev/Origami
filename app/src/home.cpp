@@ -591,7 +591,7 @@ QString QuickTiles::state(const QString &id) const {
         return style == "island" ? tr("On · island") : style == "floating" ? tr("On · floating") : tr("On · strip");
     }
     if (id == "spotlight")
-        return onOff("origami.spotlight") ? tr("On · Super + Period") : tr("Ctrl + K in Origami");
+        return onOff("origami.spotlight") ? tr("On · tap Super") : tr("Ctrl + K in Origami");
     if (id == "frames")
         return tr("Gaps %1 · %2 px").arg(m_settings->intValue("frames.gapsIn")).arg(m_settings->intValue("frames.gapsOut"));
     if (id == "glass") {

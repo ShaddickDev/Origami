@@ -90,7 +90,7 @@ wave, with admin rights. Packages, keybindings and commands are later waves too.
 | `origami.frames` (`frames/`) | The Frames page's gaps, borders and corners: on Omarchy and Hyprland, and on niri and Mango through a file of Origami's included from the end of their config. Off puts their own back. |
 | `origami.glass` (`glass/`) | The Glass page on Omarchy: frosted blur, or real liquid glass through Origami Liquid (`liquid/`, loaded with `hl.plugin.load` only while Liquid is picked, and unloaded when it isn't), see-through frames at the page's clarity, and glass behind Origami's bar and Spotlight. Liquid without Origami Liquid built is a bright frost. Only while *See-through* is on; skips blur when the session draws on the CPU, as Omarchy's own glass does. |
 | `origami.apps` (`apps/`) | App colours for GTK and Qt apps: a marked block in each `gtk.css` (CSS comments mark it), a colour scheme qtengine is pointed at, GNOME's light or dark preference, and a theme-set hook that puts them back after a theme change. Nothing at all while apps follow the theme. |
-| `origami.spotlight` (`spotlight/`) | Spotlight (`origami-spotlight`), started at login and when turned on. Its key, Super + Period, is added to Hyprland at run time and never written to a file; it's skipped if anything else has the key. |
+| `origami.spotlight` (`spotlight/`) | Spotlight (`origami-spotlight`), started at login and when turned on. Its keys, a tap of Super and Super + Period, are added to Hyprland at run time and never written to a file; it's skipped if anything else has the key. |
 
 ## The change log
 

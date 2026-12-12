@@ -1140,7 +1140,7 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
     t.list[0].current = true;
     setThemes(t);
     setModules({{"origami.bar", "Origami bar", "Origami's own bar.", true, false, false},
-                {"origami.spotlight", "Spotlight", "Search from Super + Period.", true, false, false},
+                {"origami.spotlight", "Spotlight", "Search from a tap of Super, or Super + Period.", true, false, false},
                 {"origami.frames", "Frames", "Gaps, borders and corners on your desktop.", true, false, false},
                 {"origami.glass", "Glass", "Glass on your desktop.", true, false, false},
                 {"origami.flyout", "Flyout picker", "Themes and wallpapers from Super + P.", true, false, false},

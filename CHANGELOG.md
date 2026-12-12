@@ -40,10 +40,10 @@ in [docs/features.md](docs/features.md).
   colours.
 - **Shells:** custom shells from GitHub, each pinned to an exact commit,
   with Tide Island first.
-- **Spotlight, bar and flyout:** Origami's own search (Super + Period), laid
-  out like a launcher with sections and an action bar (Ctrl + K for a
-  result's other actions); its own bar; and a strip for themes and
-  wallpapers (Super + P).
+- **Spotlight, bar and flyout:** Origami's own search (tap Super, or
+  Super + Period), laid out like a launcher with sections and an action bar
+  (Ctrl + K for a result's other actions); its own bar; and a strip for
+  themes and wallpapers (Super + P).
 - **Follows Omarchy:** its theme, language (right to left included) and
   window rounding, live.
 

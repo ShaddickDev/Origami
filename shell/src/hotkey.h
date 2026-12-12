@@ -17,8 +17,11 @@ public:
 
     // keys as Hyprland writes them ("SUPER + PERIOD"), modmask and key as
     // `hyprctl binds` reports them (64, "PERIOD").
+    // release: runs when the key is let go, for a modifier tapped on its own
+    // ("SUPER + Super_L"); Hyprland skips it when another key was pressed
+    // during the hold, so Super + anything else still works.
     Hotkey(const QString &keys, int modmask, const QString &key, const QString &command, const QString &description,
-           QObject *parent = nullptr);
+           bool release = false, QObject *parent = nullptr);
     ~Hotkey() override;
     void start();
     State state() const { return m_state; }
@@ -30,7 +33,8 @@ public:
     static bool isFree(const QByteArray &bindsJson, int modmask, const QString &key, const QString &description,
                        QString *owner = nullptr);
     // The Lua that binds or unbinds it.
-    static QString bindLua(const QString &keys, const QString &command, const QString &description);
+    static QString bindLua(const QString &keys, const QString &command, const QString &description,
+                           bool release = false);
     static QString unbindLua(const QString &keys);
 
 signals:
@@ -43,6 +47,7 @@ private:
 
     QString m_keys, m_key, m_command, m_description, m_takenBy;
     int m_modmask;
+    bool m_release = false;
     State m_state = State::Waiting;
     bool m_bound = false;
     QLocalSocket m_events;

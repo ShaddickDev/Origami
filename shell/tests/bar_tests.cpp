@@ -171,6 +171,24 @@ private slots:
                  QString("hl.unbind(\"SUPER + PERIOD\"); hl.bind(\"SUPER + PERIOD\", hl.dsp.exec_cmd(\"run \\\"x\\\"\"), "
                          "{ description = \"Origami Spotlight\" })"));
         QCOMPARE(Hotkey::unbindLua("SUPER + PERIOD"), QString("hl.unbind(\"SUPER + PERIOD\")"));
+        QCOMPARE(Hotkey::bindLua("SUPER + Super_L", "run", "Origami Spotlight (tap Super)", true),
+                 QString("hl.unbind(\"SUPER + Super_L\"); hl.bind(\"SUPER + Super_L\", hl.dsp.exec_cmd(\"run\"), "
+                         "{ description = \"Origami Spotlight (tap Super)\", release = true })"));
+    }
+
+    void superTapNeverTakesAUsedSuperKey() {
+        const auto list = [](const char *json) { return QByteArray(json); };
+        const QString me = "Origami Spotlight (tap Super)";
+        QVERIFY(Hotkey::isFree("[]", 64, "Super_L", me));
+        // Super + some other key is no claim on Super_L.
+        QVERIFY(Hotkey::isFree(list(R"([{"modmask":64,"key":"PERIOD","submap":"","description":"x"}])"), 64, "Super_L", me));
+        // Super_L bound with no modifiers, or Super, is someone else's.
+        QString owner;
+        QVERIFY(!Hotkey::isFree(list(R"([{"modmask":0,"key":"Super_L","submap":"","description":"Launcher"}])"), 64,
+                                "Super_L", me, &owner));
+        QCOMPARE(owner, QString("Launcher"));
+        QVERIFY(!Hotkey::isFree(list(R"([{"modmask":64,"key":"SUPER_L","submap":"","description":"Menu"}])"), 64,
+                                "Super_L", me));
     }
 };
 
