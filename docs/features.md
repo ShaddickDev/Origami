@@ -141,6 +141,11 @@ markers, so the theme's colours still apply and unlocking (password or
 fingerprint) stays Omarchy's. Turning the style off takes out only that
 block; anything else you keep in the file stays as you left it.
 
+The boot screen that unlocks the drive needs nothing from Origami: Omarchy
+recolours it from the theme on every `omarchy theme set`, and every theme
+Origami puts on (picked, installed, made from wallpapers or from wallpaper
+colours) goes through that.
+
 ## Frame organiser
 
 With the organiser on (Frames page), **Super + Ctrl + Alt + arrows** snap

@@ -644,6 +644,12 @@ QWidget *Pages::lock(Settings *s, OrigamiClient *client) {
     col->addWidget(section(tr("Password field"), style,
                            tr("Every style takes its colours from your theme, so it changes with it.")));
 
+    auto *boot = new Ink(tr("The screen that unlocks your drive at boot already wears your theme: Omarchy colours it "
+                            "each time the theme changes, including every theme Origami puts on."),
+                         13, QFont::Normal, Ink::Soft);
+    boot->setWordWrap(true);
+    col->addWidget(section(tr("At boot"), boot));
+
     return page(tr("Lock screen"), tr("How the lock screen looks while it waits for you."), body,
                 tr("Saved as you go, and on your lock screen while the style is on."));
 }
