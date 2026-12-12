@@ -26,6 +26,7 @@ pub mod module;
 pub mod motion;
 pub mod moving;
 pub mod organiser;
+pub mod palettes;
 pub mod service;
 pub mod shells;
 pub mod theme_sources;

@@ -731,6 +731,10 @@ void DBusOrigamiClient::searchCatalog(const QString &query, const QString &hue, 
     wallpaperCall("ThemeCatalog", {query, hue, uint(qMax(1, page)), refresh}, page > 1 ? "catalog-more" : "catalog");
 }
 
+void DBusOrigamiClient::searchPalettes(const QString &source, const QString &query, const QString &hue, int page) {
+    wallpaperCall("PaletteCatalog", {source, query, hue, uint(qMax(1, page))}, page > 1 ? "catalog-more" : "catalog");
+}
+
 void DBusOrigamiClient::installCatalogTheme(const QString &slug, bool accepted) {
     wallpaperCall("InstallTheme", {slug, accepted}, "install:" + slug);
 }
@@ -1545,6 +1549,39 @@ void DemoOrigamiClient::searchCatalog(const QString &query, const QString &hue, 
     for (const CatalogTheme &t : demoCatalog)
         if ((hue.isEmpty() || t.hue == hue) && (query.isEmpty() || t.name.contains(query, Qt::CaseInsensitive)))
             out.themes << t;
+    out.total = out.themes.size();
+    emit catalogFound(out, page > 1);
+}
+
+void DemoOrigamiClient::searchPalettes(const QString &source, const QString &query, const QString &hue, int page) {
+    calls << QStringLiteral("searchPalettes %1 %2|%3|%4").arg(source, query, hue).arg(page);
+    // Made-up palettes, named for the demo.
+    const struct {
+        const char *name, *author, *hue, *bg, *fg, *accent;
+    } made[] = {
+        {"Harbour Fog", "sam", "blue", "#1b222b", "#d3dae3", "#6f9fd8"},
+        {"Moss Paper", "ada", "green", "#f3f1e6", "#2f3a2c", "#5f8f45"},
+        {"Plum Ink", "lee", "purple", "#1d1624", "#e3d8ee", "#a678d8"},
+        {"Brick Kiln", "kit", "red", "#24130f", "#f0d8cf", "#d4573f"},
+    };
+    CatalogPage out;
+    for (const auto &m : made) {
+        CatalogTheme t;
+        const QString base = QString::fromLatin1(m.name).toLower().replace(' ', '-');
+        t.slug = source + ":" + base;
+        t.id = (source == "tinted" ? "base16-" : "noctalia-") + base;
+        t.name = m.name;
+        t.author = source == "tinted" ? QString::fromLatin1(m.author) : QStringLiteral("Noctalia");
+        t.hue = m.hue;
+        t.description = QStringLiteral("A made-up palette for the demo.");
+        t.repository = source == "tinted" ? QStringLiteral("https://github.com/tinted-theming/schemes")
+                                          : QStringLiteral("https://github.com/noctalia-dev/community-palettes");
+        t.colors = {{"background", QColor(m.bg)}, {"foreground", QColor(m.fg)}, {"accent", QColor(m.accent)},
+                    {"color1", QColor("#d86a6a")}, {"color2", QColor("#8fbf7a")}, {"color3", QColor("#e2c072")},
+                    {"color4", QColor("#6fa3d8")}, {"color5", QColor("#b48ad8")}};
+        if ((hue.isEmpty() || t.hue == hue) && (query.isEmpty() || t.name.contains(query, Qt::CaseInsensitive)))
+            out.themes << t;
+    }
     out.total = out.themes.size();
     emit catalogFound(out, page > 1);
 }

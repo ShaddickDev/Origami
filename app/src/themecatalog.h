@@ -43,6 +43,10 @@ public:
     QString status() const;
     void search();
     void choose(const QString &slug);
+    // Under Advanced: the collections' palettes, beside the catalog.
+    void setSourcesShown(bool shown);
+    ChipRow *sources() const { return m_sources; }
+    QString source() const { return m_source; }
 
 signals:
     void said(const QString &message, bool problem);
@@ -52,12 +56,14 @@ protected:
 
 private:
     void found(const OrigamiClient::CatalogPage &page, bool more);
+    void ask(int page);
     void refreshDetail();
     CatalogTile *chosen() const;
 
     OrigamiClient *m_client;
     QLineEdit *m_field;
-    ChipRow *m_hues;
+    ChipRow *m_hues, *m_sources;
+    QString m_source;
     Ink *m_status, *m_name, *m_byline, *m_about, *m_warnings;
     TileGrid *m_results;
     QWidget *m_detail;

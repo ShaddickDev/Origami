@@ -61,6 +61,8 @@ const QList<Settings::Spec> &Settings::specs() {
         {"motion.find", false, 0, 0, {}},
         // Advanced: finding pictures on Openverse and Pexels Photos.
         {"wallpapers.more", false, 0, 0, {}},
+        // Advanced: palettes from Tinted Theming and Noctalia beside the catalog.
+        {"themes.palettes", false, 0, 0, {}},
         {"interface.bursts", true, 0, 0, {}},
         // Spotlight: one symbol each, typed first to search just one kind.
         {"spotlight.prefix.commands", ">", 0, 0, {}},
@@ -245,6 +247,8 @@ QString Settings::describe(const QString &key) const {
         return v.toInt() == 0 ? tr("Slideshow off") : tr("A new background every %n minutes", "", v.toInt());
     if (key == "motion.find")
         return onOff(tr("Finding moving wallpapers on"), tr("Finding moving wallpapers off"));
+    if (key == "themes.palettes")
+        return onOff(tr("Palettes beside the catalog on"), tr("Palettes beside the catalog off"));
     if (key == "wallpapers.more")
         return onOff(tr("More places for pictures on"), tr("More places for pictures off"));
     if (key == "motion.battery")

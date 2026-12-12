@@ -146,6 +146,9 @@ public:
     // and liquidRebuilt says how it went.
     virtual void rebuildLiquid() = 0;
     virtual void searchCatalog(const QString &query, const QString &hue, int page, bool refresh) = 0;
+    // A collection's palettes ("tinted" or "noctalia"), answered like the
+    // catalog; their slugs install and remove through the same calls.
+    virtual void searchPalettes(const QString &source, const QString &query, const QString &hue, int page) = 0;
     // Installs one with Omarchy (which puts it on), or removes one Origami
     // installed; catalogThemeDone says how it went. A theme with warnings
     // needs `accepted`: the user was shown them.
@@ -416,6 +419,7 @@ public:
     void refreshLiquid() override;
     void rebuildLiquid() override;
     void searchCatalog(const QString &query, const QString &hue, int page, bool refresh) override;
+    void searchPalettes(const QString &source, const QString &query, const QString &hue, int page) override;
     void installCatalogTheme(const QString &slug, bool accepted) override;
     void removeCatalogTheme(const QString &slug) override;
     void makeTheme(const QString &source, bool putOn) override;
@@ -508,6 +512,7 @@ public:
     void setWallhavenAccount(const QString &username, const QString &key) override;
     void makeTheme(const QString &source, bool putOn) override;
     void searchCatalog(const QString &query, const QString &hue, int page, bool refresh) override;
+    void searchPalettes(const QString &source, const QString &query, const QString &hue, int page) override;
     void installCatalogTheme(const QString &slug, bool accepted) override;
     void removeCatalogTheme(const QString &slug) override;
     QList<CatalogTheme> demoCatalog;

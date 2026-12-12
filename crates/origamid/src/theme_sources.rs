@@ -57,7 +57,7 @@ pub struct CatalogTheme {
     /// The cached preview picture, once fetched.
     pub preview: Option<PathBuf>,
     #[serde(skip)]
-    preview_url: String,
+    pub(crate) preview_url: String,
 }
 
 #[derive(Debug, Serialize, PartialEq)]

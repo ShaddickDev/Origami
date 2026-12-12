@@ -17,9 +17,17 @@
   "%1 · in use": "%1 · in use",
   "%1 · workspace %2": "%1 · workspace %2",
   "%1: %2": "%1: %2",
+  "%n base16 schemes from Tinted Theming, by name. Each becomes an Omarchy theme of yours.": {
+    "one": "%n base16 scheme from Tinted Theming, by name. It becomes an Omarchy theme of yours.",
+    "other": "%n base16 schemes from Tinted Theming, by name. Each becomes an Omarchy theme of yours."
+  },
   "%n displays": {
     "one": "%n display",
     "other": "%n displays"
+  },
+  "%n palettes from Noctalia's community, by name. Each becomes an Omarchy theme of yours.": {
+    "one": "%n palette from Noctalia's community, by name. It becomes an Omarchy theme of yours.",
+    "other": "%n palettes from Noctalia's community, by name. Each becomes an Omarchy theme of yours."
   },
   "%n pictures, safe for work, from Wallhaven": {
     "one": "%n picture, safe for work, from Wallhaven",
@@ -79,6 +87,7 @@
   "Blur behind Origami's bar and Spotlight, and see-through frames. Turning it off puts back everything it changed.": "Blur behind Origami's bar and Spotlight, and see-through frames. Turning it off puts back everything it changed.",
   "Border": "Border",
   "Bring it over": "Bring it over",
+  "Browse Tinted Theming's base16 schemes and Noctalia's community palettes beside the catalog. Each one you pick becomes an Omarchy theme of yours, crediting where it came from.": "Browse Tinted Theming's base16 schemes and Noctalia's community palettes beside the catalog. Each one you pick becomes an Omarchy theme of yours, crediting where it came from.",
   "Build it": "Build it",
   "Built for the Hyprland you're running (%1). When Hyprland updates, Origami rebuilds it.": "Built for the Hyprland you're running (%1). When Hyprland updates, Origami rebuilds it.",
   "Built into Origami's own folder, never into the system. Removing one leaves nothing of it behind.": "Built into Origami's own folder, never into the system. Removing one leaves nothing of it behind.",
@@ -302,6 +311,7 @@
   "No shells to offer yet. Start origamid to see them.": "No shells to offer yet. Start origamid to see them.",
   "No themes match.": "No themes match.",
   "No themes to show. Is origamid running?": "No themes to show. Is origamid running?",
+  "Noctalia": "Noctalia",
   "None found yet": "None found yet",
   "None yet: image editors and anything where colour matters are good ones.": "None yet: image editors and anything where colour matters are good ones.",
   "Not for this desktop": "Not for this desktop",
@@ -353,6 +363,9 @@
   "Outline": "Outline",
   "Page Up / Down": "Page Up / Down",
   "Pages": "Pages",
+  "Palettes beside the catalog off": "Palettes beside the catalog off",
+  "Palettes beside the catalog on": "Palettes beside the catalog on",
+  "Palettes too (Advanced)": "Palettes too (Advanced)",
   "Paper": "Paper",
   "Paper bursts": "Paper bursts",
   "Paper bursts off": "Paper bursts off",
@@ -464,6 +477,7 @@
   "Themes show up once origamid is running.": "Themes show up once origamid is running.",
   "There's no session bus to reach origamid on.": "There's no session bus to reach origamid on.",
   "This search: its key and prefixes": "This search: its key and prefixes",
+  "Tinted Theming": "Tinted Theming",
   "Top": "Top",
   "Try it here": "Try it here",
   "Tuck the bar away": "Tuck the bar away",
@@ -503,6 +517,7 @@
   "Your desktop at a glance": "Your desktop at a glance",
   "Your desktop will show up here": "Your desktop will show up here",
   "Your theme's colours on the login screen, with the time and one field for the password. Asks for admin rights; turning it off puts SDDM's own choice back.": "Your theme's colours on the login screen, with the time and one field for the password. Asks for admin rights; turning it off puts SDDM's own choice back.",
+  "by %1 · %2": "by %1 · %2",
   "by %1 · ★ %2 · %3": "by %1 · ★ %2 · %3",
   "days": {
     "one": "day",
@@ -519,6 +534,7 @@
     "other": "minutes"
   },
   "none": "none",
+  "omarchytheme.com": "omarchytheme.com",
   "or press Ctrl + K anywhere in Origami. Type to find apps, open frames, themes and Origami's pages; a sum is answered as you type it.": "or press Ctrl + K anywhere in Origami. Type to find apps, open frames, themes and Origami's pages; a sum is answered as you type it.",
   "origamid isn't installed.": "origamid isn't installed.",
   "origamid isn't running.": "origamid isn't running.",

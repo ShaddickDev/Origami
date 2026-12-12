@@ -406,9 +406,25 @@ QWidget *Pages::themes(Settings *s, OrigamiClient *client, const std::function<v
     auto *shelf = new ThemeShelf(client);
     col->addWidget(section(tr("Omarchy's themes"), shelf,
                            tr("Click a theme to put it on. Omarchy applies it, just as from its own switcher.")));
+    auto *more = new QWidget;
+    auto *moreCol = new QVBoxLayout(more);
+    moreCol->setContentsMargins(0, 0, 0, 0);
+    moreCol->setSpacing(12);
+    auto *palettes = new FoldRow(tr("Palettes too (Advanced)"),
+                                 tr("Browse Tinted Theming's base16 schemes and Noctalia's community palettes beside the "
+                                    "catalog. Each one you pick becomes an Omarchy theme of yours, crediting where it came from."));
+    palettes->setObjectName("palettesRow");
+    bindFold(palettes->fold(), s, "themes.palettes");
+    moreCol->addWidget(palettes);
     auto *catalog = new ThemeCatalog(client);
     QObject::connect(catalog, &ThemeCatalog::said, catalog, say);
-    col->addWidget(section(tr("More themes"), catalog,
+    moreCol->addWidget(catalog);
+    catalog->setSourcesShown(s->boolValue("themes.palettes"));
+    QObject::connect(s, &Settings::changed, catalog, [catalog, s](const QString &k) {
+        if (k == "themes.palettes")
+            catalog->setSourcesShown(s->boolValue("themes.palettes"));
+    });
+    col->addWidget(section(tr("More themes"), more,
                            tr("The community's themes, from omarchytheme.com's catalog. Omarchy installs them, just as "
                               "from its own menu, and they stay yours.")));
     auto *around = new AroundTheme(client);

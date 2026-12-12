@@ -56,7 +56,8 @@ const USAGE: &str = "usage:
   origamid profile list | save <name> | load <name> | forget <name>   whole setups
   origamid login status | apply | remove   Origami's SDDM theme (where there's a login screen to theme)
   origamid liquid status | rebuild   Origami Liquid against the running Hyprland
-  origamid theme catalog [words] [--hue blue] [--page N] [--refresh]   omarchytheme.com's themes
+  origamid theme catalog [words] [--hue blue] [--page N] [--refresh] [--from tinted|noctalia]
+                     omarchytheme.com's themes, or a collection's palettes
   origamid theme install <slug> [--accept-warnings] | uninstall <slug>   with Omarchy
   origamid theme convert base16 <scheme.yaml>   a base16 scheme into an Omarchy theme
   origamid uninstall [--keep-wallpapers] [--keep-themes] [--dry-run]   remove Origami and everything it changed";
@@ -233,16 +234,38 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
         ["theme", "catalog", rest @ ..] => {
             let mut query = Vec::new();
             let (mut hue, mut page, mut refresh) = (String::new(), 1, false);
+            let mut from = String::new();
             let mut it = rest.iter();
             while let Some(a) = it.next() {
                 match *a {
                     "--hue" => hue = it.next().map(|s| s.to_string()).unwrap_or_default(),
                     "--page" => page = it.next().and_then(|p| p.parse().ok()).unwrap_or(1),
                     "--refresh" => refresh = true,
+                    "--from" => from = it.next().map(|s| s.to_string()).unwrap_or_default(),
                     w => query.push(w),
                 }
             }
-            json(&ThemeSources::from_env()?.catalog(&query.join(" "), &hue, page, refresh)?)?
+            if from.is_empty() {
+                json(&ThemeSources::from_env()?.catalog(&query.join(" "), &hue, page, refresh)?)?
+            } else {
+                let source = origamid::palettes::Source::parse(&from)?;
+                json(&origamid::palettes::Palettes::from_env()?.catalog(
+                    source,
+                    &query.join(" "),
+                    &hue,
+                    page,
+                    refresh,
+                )?)?
+            }
+        }
+        ["theme", "install", slug] if origamid::palettes::is_palette(slug) => {
+            println!(
+                "{}",
+                origamid::palettes::Palettes::from_env()?.install(slug)?
+            )
+        }
+        ["theme", "uninstall", slug] if origamid::palettes::is_palette(slug) => {
+            origamid::palettes::Palettes::from_env()?.remove(slug)?
         }
         ["theme", "install", slug, rest @ ..]
             if rest.is_empty() || rest == ["--accept-warnings"] =>

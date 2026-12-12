@@ -404,6 +404,22 @@ impl WallpapersService {
         })
     }
 
+    /// A page of a collection's palettes ("tinted" or "noctalia"), as
+    /// ThemeCatalog answers; their slugs install through InstallTheme.
+    fn palette_catalog(
+        &self,
+        source: String,
+        query: String,
+        hue: String,
+        page: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            let source = crate::palettes::Source::parse(&source)?;
+            crate::palettes::Palettes::from_env()?.catalog(source, &query, &hue, page, false)
+        })
+    }
+
     /// Installs a catalog theme with Omarchy, which puts it on; one with
     /// warnings needs `accepted`. Done's JSON is the theme's id.
     fn install_theme(
@@ -413,6 +429,9 @@ impl WallpapersService {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> u32 {
         self.later(emitter, move |_| {
+            if crate::palettes::is_palette(&slug) {
+                return crate::palettes::Palettes::from_env()?.install(&slug);
+            }
             crate::theme_sources::ThemeSources::from_env()?.install(&slug, accepted)
         })
     }
@@ -424,6 +443,9 @@ impl WallpapersService {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> u32 {
         self.later(emitter, move |_| {
+            if crate::palettes::is_palette(&slug) {
+                return crate::palettes::Palettes::from_env()?.remove(&slug);
+            }
             crate::theme_sources::ThemeSources::from_env()?.remove(&slug)
         })
     }

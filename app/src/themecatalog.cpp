@@ -67,8 +67,10 @@ void CatalogTile::paintEvent(QPaintEvent *) {
     p.fillRect(strip, QColor(0, 0, 0, 130));
     p.setFont(st.font(11, QFont::DemiBold));
     p.setPen(QColor(255, 255, 255, 235));
-    const QString stars = QStringLiteral("★ %1").arg(QLocale().toString(m_theme.stars));
-    const qreal starsW = p.fontMetrics().horizontalAdvance(stars) + 8;
+    // A palette (its slug names its collection) has no stars to show.
+    const QString stars =
+        m_theme.slug.contains(':') ? QString() : QStringLiteral("★ %1").arg(QLocale().toString(m_theme.stars));
+    const qreal starsW = stars.isEmpty() ? 0 : p.fontMetrics().horizontalAdvance(stars) + 8;
     const QRectF text = strip.adjusted(10, 0, -10, 0);
     p.drawText(text, Qt::AlignVCenter | Qt::AlignTrailing, stars);
     p.drawText(text.adjusted(layoutDirection() == Qt::RightToLeft ? starsW : 0, 0,
@@ -105,7 +107,18 @@ ThemeCatalog::ThemeCatalog(OrigamiClient *client, QWidget *parent) : QWidget(par
     row->setSpacing(12);
     m_field = paperField(tr("Search the catalog"), this);
     row->addWidget(m_field, 1);
+    m_sources = new ChipRow(this);
+    m_sources->setChips({{"", tr("omarchytheme.com")}, {"tinted", tr("Tinted Theming")}, {"noctalia", tr("Noctalia")}});
+    m_sources->setCurrent(QString());
+    m_sources->setAccessibleName(tr("Where from"));
+    m_sources->hide();
+    row->addWidget(m_sources);
     col->addLayout(row);
+    connect(m_sources, &ChipRow::picked, this, [this](const QString &id) {
+        m_source = id;
+        m_sources->setCurrent(id);
+        search();
+    });
     m_hues = new ChipRow(this);
     m_hues->setChips({{"", tr("Any colour")},
                       {"blue", tr("Blue")},
@@ -190,7 +203,7 @@ ThemeCatalog::ThemeCatalog(OrigamiClient *client, QWidget *parent) : QWidget(par
         if (m_page >= m_lastPage)
             return;
         m_status->setText(tr("Looking…"));
-        m_client->searchCatalog(m_field->text(), m_hues->current(), m_page + 1, false);
+        ask(m_page + 1);
     });
 
     connect(client, &OrigamiClient::catalogFound, this, &ThemeCatalog::found);
@@ -232,7 +245,24 @@ void ThemeCatalog::showEvent(QShowEvent *event) {
 void ThemeCatalog::search() {
     m_searched = true;
     m_status->setText(tr("Looking…"));
-    m_client->searchCatalog(m_field->text(), m_hues->current(), 1, false);
+    ask(1);
+}
+
+void ThemeCatalog::ask(int page) {
+    if (m_source.isEmpty())
+        m_client->searchCatalog(m_field->text(), m_hues->current(), page, false);
+    else
+        m_client->searchPalettes(m_source, m_field->text(), m_hues->current(), page);
+}
+
+void ThemeCatalog::setSourcesShown(bool shown) {
+    m_sources->setVisible(shown);
+    if (!shown && !m_source.isEmpty()) {
+        m_source.clear();
+        m_sources->setCurrent(QString());
+        if (m_searched)
+            search();
+    }
 }
 
 CatalogTile *ThemeCatalog::chosen() const {
@@ -260,8 +290,16 @@ void ThemeCatalog::found(const OrigamiClient::CatalogPage &page, bool more) {
         m_results->add(tile);
         connect(tile, &WallTile::picked, this, [this, tile] { choose(tile->id()); });
     }
-    m_status->setText(page.total == 0 ? tr("No themes match.")
-                                      : tr("%n themes, most stars first.", "", int(page.total)));
+    if (page.total == 0)
+        m_status->setText(tr("No themes match."));
+    else if (m_source == "tinted")
+        m_status->setText(tr("%n base16 schemes from Tinted Theming, by name. Each becomes an Omarchy theme of yours.", "",
+                             int(page.total)));
+    else if (m_source == "noctalia")
+        m_status->setText(tr("%n palettes from Noctalia's community, by name. Each becomes an Omarchy theme of yours.", "",
+                             int(page.total)));
+    else
+        m_status->setText(tr("%n themes, most stars first.", "", int(page.total)));
     m_more->setVisible(m_page < m_lastPage);
     refreshDetail();
 }
@@ -273,7 +311,11 @@ void ThemeCatalog::refreshDetail() {
         return;
     const auto &th = t->theme();
     m_name->setText(th.name);
-    m_byline->setText(tr("by %1 · ★ %2 · %3").arg(th.author, QLocale().toString(th.stars), th.repository));
+    // A palette has no stars: it's one of a collection.
+    if (th.slug.contains(':'))
+        m_byline->setText(tr("by %1 · %2").arg(th.author, th.repository));
+    else
+        m_byline->setText(tr("by %1 · ★ %2 · %3").arg(th.author, QLocale().toString(th.stars), th.repository));
     m_about->setText(th.description);
     m_about->setVisible(!th.description.isEmpty());
     const bool inUse = th.installed && th.id == m_client->themes().current;

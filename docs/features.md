@@ -85,9 +85,17 @@
   the catalog flags for doing more than set colours shows what it does
   beside the button that installs it. Origami never installs over a theme
   of yours, removes only the themes it installed, and leaves installed
-  themes behind when it's removed. Under Advanced, `origamid theme convert
-  base16 <scheme.yaml>` turns a base16 scheme (Tinted Theming's format, or
-  the older one) into an Omarchy theme that keeps its name and author.
+  themes behind when it's removed.
+- **Palettes too (Advanced):** beside the catalog, Tinted Theming's base16
+  schemes (MIT, each with its author) and Noctalia's community palettes (a
+  dark and a light variant each; the collection states no licence). Each
+  collection is one public archive, fetched at most once a week into the
+  cache. Picking one writes an Omarchy theme of yours that credits where it
+  came from, and puts it on; removing takes out only themes Origami
+  converted, never the one in use. From a terminal:
+  `origamid theme catalog [words] --from tinted|noctalia`, then
+  `origamid theme install tinted:<scheme>`; and `origamid theme convert
+  base16 <scheme.yaml>` turns a scheme file of your own into a theme.
 - **Themes from wallpaper collections:** an open Wallhaven collection, or
   your downloaded wallpapers, fold into an Omarchy theme of their own
   (`wallhaven-<name>`): the pictures copied in as its backgrounds and

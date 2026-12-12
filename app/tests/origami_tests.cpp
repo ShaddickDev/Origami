@@ -796,6 +796,30 @@ private slots:
         QVERIFY(card->button("install")->isVisible());
     }
 
+    void themeCatalogOffersPalettesUnderAdvanced() {
+        DemoOrigamiClient client;
+        QWidget host;
+        auto *col = new QVBoxLayout(&host);
+        auto *catalog = new ThemeCatalog(&client);
+        col->addWidget(catalog);
+        host.resize(1000, 900);
+        host.show();
+        QVERIFY(!catalog->sources()->isVisible());
+        catalog->setSourcesShown(true);
+        QVERIFY(catalog->sources()->isVisible());
+        emit catalog->sources()->picked("tinted");
+        QVERIFY(client.calls.last().startsWith("searchPalettes tinted"));
+        QCOMPARE(catalog->results()->tiles().size(), 4);
+        QVERIFY(catalog->status().contains("Tinted Theming"));
+        catalog->choose("tinted:harbour-fog");
+        emit catalog->install()->clicked();
+        QCOMPARE(client.calls.last(), QString("installCatalogTheme tinted:harbour-fog"));
+        // Turned off again, it goes back to the catalog.
+        catalog->setSourcesShown(false);
+        QCOMPARE(catalog->source(), QString());
+        QVERIFY(client.calls.last().startsWith("searchCatalog"));
+    }
+
     void stillPicturesComeFromOpenverseOrPexels() {
         DemoOrigamiClient client;
         QWidget host;
