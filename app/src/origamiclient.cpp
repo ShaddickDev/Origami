@@ -1143,7 +1143,7 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
                 {"origami.spotlight", "Spotlight", "Search from Super + Period.", true, false, false},
                 {"origami.frames", "Frames", "Gaps, borders and corners on your desktop.", true, false, false},
                 {"origami.glass", "Glass", "Glass on your desktop.", true, false, false},
-                {"origami.flyout", "Flyout picker", "Themes and wallpapers from Super + Alt + Period.", true, false, false},
+                {"origami.flyout", "Flyout picker", "Themes and wallpapers from Super + P.", true, false, false},
                 {"origami.organiser", "Frame organiser", "Snap frames from Super + Ctrl + Alt + arrows.", true, false, false},
                 {"origami.lock", "Lock screen style", "How Omarchy's lock screen looks.", true, false, false},
                 {"origami.apps", "App colours", "GTK and Qt apps in light, dark or your own colours.", true, false, false},

@@ -101,6 +101,11 @@ void SnapView::keyPressEvent(QKeyEvent *event) {
         emit finished();
         return;
     }
+    // G before anything is placed: the last snap group, back together.
+    if (event->key() == Qt::Key_G && !isFilling()) {
+        emit restoreGroup();
+        return;
+    }
     if (m_layouts.isEmpty())
         return;
     if (isFilling()) {
@@ -200,7 +205,7 @@ void SnapView::paintEvent(QPaintEvent *) {
     p.setFont(st.font(12));
     p.drawText(QRectF(kPad, kPad - 4, width() - 2 * kPad, 26), Qt::AlignRight | Qt::AlignVCenter,
                isFilling() ? tr("Up and down to choose · Enter to place · Esc to finish")
-                           : tr("Arrows to choose · Enter to snap · Esc to close"));
+                           : tr("Arrows to choose · Enter to snap · G for your last group · Esc to close"));
 
     for (int l = 0; l < m_layouts.size(); ++l) {
         const QRectF m = miniRect(l);

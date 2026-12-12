@@ -1,5 +1,5 @@
-// origami-snap: the snap-layout picker, started by its key (Super + Ctrl +
-// Alt + S, while the frame organiser is on). It asks origamid for the
+// origami-snap: the snap-layout picker, started by its key (Super + Z, while
+// the frame organiser is on). It asks origamid for the
 // layouts and the frames on this workspace, shows the picker over the
 // display, has origamid place each frame picked, and quits.
 
@@ -103,12 +103,18 @@ int main(int argc, char *argv[]) {
                          placedLayout = layout;
                          placed << QStringLiteral("%1=%2").arg(zone).arg(address.isEmpty() ? focused : address);
                      });
-    // Two frames or more snapped together make a group: Super + Ctrl + Alt +
-    // G puts it back together later.
+    // Two frames or more snapped together make a group: Super + Z, then G,
+    // puts it back together later.
     QObject::connect(view, &SnapView::finished, &app, [&placedLayout, &placed] {
         if (placed.size() >= 2)
             QProcess::execute(qEnvironmentVariable("ORIGAMID", QStringLiteral("origamid")),
                               QStringList{"frame", "group", "save", placedLayout} + placed);
+        QCoreApplication::quit();
+    });
+    QObject::connect(view, &SnapView::restoreGroup, &app, [preview] {
+        if (!preview)
+            QProcess::execute(qEnvironmentVariable("ORIGAMID", QStringLiteral("origamid")),
+                              QStringList{"frame", "group", "restore"});
         QCoreApplication::quit();
     });
     // The view grows when it starts offering frames.

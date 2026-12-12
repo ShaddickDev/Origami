@@ -28,12 +28,12 @@ in [docs/features.md](docs/features.md).
   desktop, on Omarchy, plain Hyprland, niri and Mango, with Origami Liquid, a
   Hyprland plugin for real liquid glass that rebuilds itself when Hyprland
   updates.
-- **Frame organiser:** Super + Ctrl + Alt + arrows snap the focused frame to
-  halves and quarters; Super + Ctrl + Alt + S opens snap layouts (built in,
-  or your own for every display or one), then fills the other zones with the
-  workspace's other frames. Frames snapped together are a snap group, and
-  Super + Ctrl + Alt + G puts it back together. On niri the same keys set
-  column widths.
+- **Frame organiser:** Super + Z opens snap layouts (built in, or your own
+  for every display or one), then fills the other zones with the
+  workspace's other frames. Frames snapped together are a snap group, and G
+  in the snap layouts puts it back together. Super + Ctrl + Alt + arrows
+  snap the focused frame to halves and quarters; on niri they set column
+  widths.
 - **Lock screen:** five styles for Omarchy's lock screen, and for hyprlock
   and swaylock without Omarchy. Where there is a separate login screen
   (SDDM, no encrypted drive), Origami's own login theme, in your theme's
@@ -43,7 +43,7 @@ in [docs/features.md](docs/features.md).
 - **Spotlight, bar and flyout:** Origami's own search (Super + Period), laid
   out like a launcher with sections and an action bar (Ctrl + K for a
   result's other actions); its own bar; and a strip for themes and
-  wallpapers (Super + Alt + Period).
+  wallpapers (Super + P).
 - **Follows Omarchy:** its theme, language (right to left included) and
   window rounding, live.
 

@@ -79,7 +79,7 @@
   never shown again or put on a command line. Removing Origami puts back the
   background you had before, or with `--keep-wallpapers` moves the downloads
   to ~/Pictures/Wallpapers.
-- **Flyout picker:** Super + Alt + Period (once it's on, on the Themes
+- **Flyout picker:** Super + P (once it's on, on the Themes
   page) brings up a strip of themes along the bottom of the screen, drawn
   from their pictures or their own colours. Arrows look, Enter puts one on,
   Tab switches to your downloaded wallpapers, Escape closes. Its key is in
@@ -198,7 +198,7 @@ zones keep the Frames page's gaps and leave room for bars. A tiled frame
 floats to take its zone; Super + T tiles it again. From a terminal:
 `origamid frame move left|right|up|down`.
 
-**Super + Ctrl + Alt + S** opens the snap layouts (`origami-snap`): halves,
+**Super + Z** opens the snap layouts (`origami-snap`): halves,
 thirds, a wide left, a wide middle, quarters, and one side stacked. Pick a
 zone with the arrows and Enter, or a click, and the focused frame goes
 there; then the other frames on the workspace are offered, one zone at a
@@ -211,8 +211,8 @@ three, and every display or one by name. They show beside the built-in ones
 in the snap layouts, on the displays they're for.
 
 **Snap groups:** two frames or more placed together from the snap layouts
-are remembered as a group. **Super + Ctrl + Alt + G** puts the last group
-back together, each frame in its zone, after you've moved them about. From a
+are remembered as a group. **Super + Z, then G** puts the last group back
+together, each frame in its zone, after you've moved them about. From a
 terminal: `origamid frame group restore`.
 
 **On niri**, which lays windows out in scrolling columns, the same keys set

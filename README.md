@@ -45,10 +45,9 @@ No setup is needed after installing: turn things on from inside the app.
 | Key | Does |
 |---|---|
 | `Super` + `.` | Spotlight (once it's on, on the Spotlight page) |
-| `Super` + `Alt` + `.` | Flyout picker for themes and wallpapers (once it's on, on the Themes page) |
+| `Super` + `P` | Flyout picker for themes and wallpapers (once it's on, on the Themes page) |
 | `Super` + `Ctrl` + `Alt` + arrows | Snap the focused frame to halves, quarters or the whole display (frame organiser) |
-| `Super` + `Ctrl` + `Alt` + `S` | Snap layouts, then fill the rest with your other frames (frame organiser) |
-| `Super` + `Ctrl` + `Alt` + `G` | Put the last snap group back together (frame organiser) |
+| `Super` + `Z` | Snap layouts, then fill the rest with your other frames; `G` there puts the last snap group back together (frame organiser) |
 
 ### In the app
 
@@ -120,7 +119,7 @@ No setup is needed after installing: turn things on from inside the app.
   click, your own collections with a key, and a slideshow. Under Advanced:
   Openverse and Pexels Photos, and moving wallpapers that rest when covered
   or on battery.
-- **Flyout picker:** themes and wallpapers from Super + Alt + Period, without
+- **Flyout picker:** themes and wallpapers from Super + P, without
   opening the app.
 - **Frame organiser:** snap a frame to halves, quarters or the whole display,
   or pick a layout (built in or your own) and fill it; snap groups come back

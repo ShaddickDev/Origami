@@ -8,7 +8,8 @@
 // The snap-layout picker: a row of layouts, each a miniature display cut
 // into zones. Pick a zone (click, or arrows and Enter) and the focused frame
 // goes there; then the frames left on the workspace are offered, one zone at
-// a time, to fill the rest. Esc finishes at any point.
+// a time, to fill the rest. Esc finishes at any point; G puts the last snap
+// group back together instead.
 class SnapView : public QWidget {
     Q_OBJECT
 
@@ -41,6 +42,8 @@ signals:
     // Put a frame (the focused one when address is empty) in a layout's zone.
     void put(const QString &layout, int zone, const QString &address);
     void finished();
+    // G: put the last snap group back together instead.
+    void restoreGroup();
 
 protected:
     void paintEvent(QPaintEvent *) override;

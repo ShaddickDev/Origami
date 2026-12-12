@@ -1,7 +1,7 @@
 id = "origami.organiser"
 name = "Frame organiser"
 version = "0.1.0"
-description = "Super + Ctrl + Alt + arrows snap the focused frame to halves, quarters or the whole display (on niri, set its column's width); Super + Ctrl + Alt + S opens the snap layouts and G puts a snap group back together."
+description = "Super + Ctrl + Alt + arrows snap the focused frame to halves, quarters or the whole display (on niri, set its column's width); Super + Z opens the snap layouts, and G there puts a snap group back together."
 hosts = ["omarchy", "hyprland", "niri"]
 reload = ["hyprland"]
 

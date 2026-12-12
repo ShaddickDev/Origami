@@ -446,7 +446,7 @@ QWidget *Pages::themes(Settings *s, OrigamiClient *client, const std::function<v
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
-    col->addWidget(moduleRow(client, "origami.flyout", tr("Flyout picker on Super + Alt + Period"),
+    col->addWidget(moduleRow(client, "origami.flyout", tr("Flyout picker on Super + P"),
                              tr("Pick a theme or a downloaded wallpaper from a strip along the bottom of the screen, "
                                 "without opening Origami. Its key is added only while it's on.")));
     auto *shelf = new ThemeShelf(client);
@@ -714,9 +714,9 @@ QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<v
                              tr("Use these gaps, corners and borders. Turning it off puts back Omarchy's own.")));
     col->addWidget(moduleRow(client, "origami.organiser", tr("Frame organiser on Super + Ctrl + Alt + arrows"),
                              tr("Snap the focused frame to half the display, then a quarter, or all of it. Down from "
-                                "the whole display puts it back in the middle; Super + T tiles it again. Super + Ctrl + "
-                                "Alt + S shows snap layouts, then offers your other frames to fill the rest; frames "
-                                "snapped together come back together with Super + Ctrl + Alt + G. On niri the arrows "
+                                "the whole display puts it back in the middle; Super + T tiles it again. Super + Z "
+                                "shows snap layouts, then offers your other frames to fill the rest; G there puts "
+                                "the frames you last snapped together back together. On niri the arrows "
                                 "make the focused column narrower, wider, the whole display or half of it.")));
 
     // The displays the frames sit on, dropping down from one line.

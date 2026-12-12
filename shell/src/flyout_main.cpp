@@ -65,8 +65,8 @@ int main(int argc, char *argv[]) {
     }
 
     bus.registerObject(kPath, &window, QDBusConnection::ExportScriptableSlots);
-    // Super+Alt+Period, unless something else has it.
-    Hotkey key(QStringLiteral("SUPER + ALT + PERIOD"), 72, QStringLiteral("PERIOD"),
+    // Super+P (P for picker), unless something else has it.
+    Hotkey key(QStringLiteral("SUPER + P"), 64, QStringLiteral("P"),
                QStringLiteral("busctl --user call %1 %2 io.github.shaddickdev.Origami.Flyout1 Toggle").arg(kName, kPath),
                QStringLiteral("Origami flyout picker"));
     QObject::connect(&key, &Hotkey::stateChanged, &window, [&key, &window] {

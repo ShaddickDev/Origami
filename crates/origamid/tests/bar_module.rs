@@ -527,12 +527,11 @@ fn the_organiser_binds_its_keys_and_leaves_no_trace() {
     let file = home.path(".local/state/omarchy/toggles/hypr/origami-organiser.lua");
     home.run(&["module", "add", "origami.organiser"]);
     let lua = fs::read_to_string(&file).unwrap();
-    assert_eq!(lua.matches("hl.bind(").count(), 6, "{lua}");
+    assert_eq!(lua.matches("hl.bind(").count(), 5, "{lua}");
     assert!(
-        lua.contains("exec_cmd(\"origamid frame group restore\")"),
+        lua.contains("hl.bind(\"SUPER + Z\", hl.dsp.exec_cmd(\"origami-snap\")"),
         "{lua}"
     );
-    assert!(lua.contains("exec_cmd(\"origami-snap\")"), "{lua}");
     assert!(
         lua.contains("hl.unbind(\"SUPER + CTRL + ALT + LEFT\")"),
         "{lua}"
