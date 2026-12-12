@@ -13,7 +13,7 @@ and Mango.
 <details>
 <summary>📸 Screenshot: Home</summary>
 
-![Origami's Home page: uptime, the theme being worn and quick tiles](docs/images/home.png)
+![Origami's Home page: a greeting by name, uptime as flip tiles, the theme being worn, and a tile for each part of Origami](docs/images/home.png)
 
 </details>
 
@@ -82,8 +82,10 @@ No setup is needed after installing: turn things on from inside the app.
 
 - **Modules:** every feature turns on, off or away, and removing one puts
   back exactly what was there.
-- **Home:** uptime, the theme you're wearing, and a tile for each part of
-  Origami.
+- **Home:** a quick landing page. It greets you by name for the time of day
+  ("Up late, Sam?", "Good morning, Sam!") and shows how long you've been up,
+  the theme you're wearing (*Every theme*, *Surprise me*), and a tile for
+  each part of Origami saying how it's set, one click away.
 - **Themes:** every Omarchy theme, one click to put on.
 - **Origami's bar:** strip, island or floating, on any edge.
 - **Spotlight:** one search for the whole desktop.

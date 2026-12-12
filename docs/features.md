@@ -5,7 +5,9 @@
   back exactly what was there before: files, JSON settings, even their
   formatting. `origamid uninstall` leaves no trace of Origami, and CI checks
   that on every push.
-- **Home, a quick landing page:** how long the machine has been up, as flip
+- **Home, a quick landing page:** a greeting for the time of day, by your
+  first name: *Up late, Sam?* until 5, *Up early, Sam?* until 7, then *Good
+  morning*, *Good afternoon* and *Good evening*. Then how long the machine has been up, as flip
   tiles; the theme you're wearing, with *Every theme* and *Surprise me*; a
   tile for each part of Origami (the bar, Spotlight, frames, glass and themes)
   saying how it's set, one click from its page.
