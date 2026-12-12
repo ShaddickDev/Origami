@@ -1,0 +1,38 @@
+# Origami for Arch: the app, origamid, the bar, Spotlight, the flyout and
+# Origami Liquid, built from a tagged release (or from main with
+# `ORIGAMI_REF=main makepkg`).
+pkgname=origami
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="A paper-folded desktop for Omarchy, Hyprland and niri: themes, wallpapers, glass, frames, bar and Spotlight"
+arch=(x86_64 aarch64)
+url="https://github.com/ShaddickDev/Origami"
+license=(GPL-3.0-or-later BSD-3-Clause)
+depends=(qt6-base qt6-svg qt6-wayland layer-shell-qt curl dbus)
+makedepends=(cmake git rust pkgconf hyprland)
+checkdepends=()
+optdepends=(
+  'hyprland: Frames, Glass and Origami Liquid'
+  'make: rebuilding Origami Liquid after a Hyprland update'
+  'gcc: rebuilding Origami Liquid after a Hyprland update'
+  'matugen: colours from the wallpaper'
+  'xdg-terminal-exec: installing what a custom shell needs'
+)
+install=origami.install
+source=("origami::git+${ORIGAMI_SOURCE:-$url.git}#${ORIGAMI_REF:-tag=v$pkgver}")
+sha256sums=('SKIP')
+
+build() {
+  cmake -S origami -B build \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+check() {
+  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

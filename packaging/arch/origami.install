@@ -1,0 +1,10 @@
+pre_remove() {
+  cat <<'NOTE'
+Origami's changes live in each account, not in the package. To leave no
+trace, run this as each user who turned anything on, before removing it:
+
+    origamid uninstall
+
+(add --keep-wallpapers or --keep-themes to keep those).
+NOTE
+}

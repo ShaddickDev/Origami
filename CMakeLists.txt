@@ -16,6 +16,26 @@ enable_testing()
 add_subdirectory(app)
 add_subdirectory(shell)
 
+# origamid, the Rust backend: built by cargo, installed beside the app, and
+# started by D-Bus on the first call to its name.
+include(GNUInstallDirs)
+option(ORIGAMI_BUILD_ORIGAMID "Build and install origamid with cargo" ON)
+if(ORIGAMI_BUILD_ORIGAMID)
+  find_program(CARGO cargo REQUIRED)
+  set(origamid_target ${CMAKE_BINARY_DIR}/cargo)
+  add_custom_target(origamid ALL
+    COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${origamid_target}
+            ${CARGO} build --release --locked --manifest-path ${PROJECT_SOURCE_DIR}/Cargo.toml -p origamid
+    COMMENT "origamid"
+    USES_TERMINAL)
+  install(PROGRAMS ${origamid_target}/release/origamid DESTINATION ${CMAKE_INSTALL_BINDIR})
+  set(ORIGAMID_EXEC ${CMAKE_INSTALL_FULL_BINDIR}/origamid)
+  configure_file(data/dbus-1/services/io.github.shaddickdev.Origami.service.in
+                 ${CMAKE_BINARY_DIR}/io.github.shaddickdev.Origami.service @ONLY)
+  install(FILES ${CMAKE_BINARY_DIR}/io.github.shaddickdev.Origami.service
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
+endif()
+
 # Origami Liquid, the Hyprland plugin behind liquid glass: built with its own
 # Makefile against the installed Hyprland's headers, when they are there.
 # A plugin must match the Hyprland it loads into, so it is rebuilt with it.

@@ -1,3 +1,3 @@
 [D-BUS Service]
 Name=io.github.shaddickdev.Origami
-Exec=/usr/bin/origamid serve
+Exec=@ORIGAMID_EXEC@ serve
