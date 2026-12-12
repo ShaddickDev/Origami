@@ -4,7 +4,8 @@ A modular desktop app and shell for Linux. It is Omarchy first, where it ships
 as the **Omagami** plugin, and runs standalone on Hyprland, niri and Mango.
 
 > Early days: phase 1 of [the plan](docs/plan.md). The change log, the module
-> system and the no-trace test are in; see [modules/README.md](modules/README.md).
+> system, the no-trace test and the compositor service are in; see
+> [modules/README.md](modules/README.md) and [docs/dbus.md](docs/dbus.md).
 
 ## Layout
 
@@ -15,7 +16,8 @@ as the **Omagami** plugin, and runs standalone on Hyprland, niri and Mango.
 | `shell/` | Origami's own surfaces, starting with the native bar (C++, layer-shell) |
 | `plugin/omagami/` | The Omagami plugin for Omarchy |
 | `modules/` | How modules are described, installed and removed |
-| `docs/` | The plan and design notes |
+| `data/` | Files installed with Origami (D-Bus activation) |
+| `docs/` | The plan, design notes and the D-Bus API |
 
 ## Building
 

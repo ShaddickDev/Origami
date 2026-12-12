@@ -10,9 +10,11 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Install toolchains
-        run: pacman -Syu --noconfirm --needed base-devel git cmake rust qt6-base qt6-declarative qt6-svg
+        run: pacman -Syu --noconfirm --needed base-devel git cmake rust dbus qt6-base qt6-declarative qt6-svg
       - uses: actions/checkout@v4
-      - name: origamid (includes the no-trace tests)
+      - name: origamid (no-trace, compositor and D-Bus tests)
+        env:
+          ORIGAMI_REQUIRE_DBUS: "1"
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test

@@ -2,7 +2,8 @@
 //!
 //! Wave 1 is the foundation: the change log ([`ledger`]) that records and can
 //! undo every change Origami makes, and the module system ([`module`]) built
-//! on it. See docs/plan.md.
+//! on it. Wave 2 adds the compositor layer ([`compositor`]) and the D-Bus
+//! service ([`service`]). See docs/plan.md.
 
 pub mod compositor;
 pub mod ctx;
@@ -12,6 +13,7 @@ pub mod host;
 pub mod jsonptr;
 pub mod ledger;
 pub mod module;
+pub mod service;
 
 pub use ctx::Ctx;
 pub use error::{Error, Result};

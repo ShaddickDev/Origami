@@ -1,0 +1,11 @@
+[
+  {"id": 0, "name": "DP-1", "description": "Test Panel A", "x": 0, "y": 0, "width": 3840, "height": 2160, "scale": 1.5,
+   "transform": 0, "focused": true, "disabled": false,
+   "activeWorkspace": {"id": 2, "name": "2"}, "specialWorkspace": {"id": -98, "name": "special:scratchpad"}},
+  {"id": 1, "name": "HDMI-A-1", "description": "Test Panel B", "x": 2560, "y": 0, "width": 1920, "height": 1080, "scale": 1,
+   "transform": 1, "focused": false, "disabled": false,
+   "activeWorkspace": {"id": 11, "name": "11"}, "specialWorkspace": {"id": 0, "name": ""}},
+  {"id": 2, "name": "DP-9", "description": "Switched off", "x": 0, "y": 0, "width": 800, "height": 600, "scale": 1,
+   "transform": 0, "focused": false, "disabled": true,
+   "activeWorkspace": {"id": 0, "name": ""}, "specialWorkspace": {"id": 0, "name": ""}}
+]

@@ -141,9 +141,13 @@ theme.
   (install, enable, disable, remove, dry runs, safe removal order, rollback of
   failed installs), `origamid uninstall`, and the no-trace test, run on every
   push by CI.
-- **Next:** the Hyprland backend in `origamid` (workspaces, windows, monitors
-  over D-Bus), then the app redesign and the native bar as the first real
-  module.
+- **Wave 2 (done):** the compositor layer: one model of monitors, workspaces
+  and windows, a `Backend` trait, and the Hyprland backend (Lua dispatch with a
+  classic fallback, strict id checks, event bursts merged into one change).
+  `origamid serve` publishes it on D-Bus (see `docs/dbus.md`). Tested against a
+  fake Hyprland and a private bus.
+- **Next:** the app redesign (needs a design direction), then the native bar
+  as the first real module, using the D-Bus service.
 
 ## Open decisions
 

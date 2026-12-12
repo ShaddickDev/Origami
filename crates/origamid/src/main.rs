@@ -3,7 +3,9 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use origamid::{compositor, host, Ctx, Origami, Result, Session};
+use std::sync::Arc;
+
+use origamid::{compositor, host, service, Ctx, Origami, Result, Session};
 
 const USAGE: &str = "usage:
   origamid --detect | --version
@@ -13,6 +15,9 @@ const USAGE: &str = "usage:
   origamid module disable <id> [--dry-run]
   origamid module remove <id> [--dry-run]
   origamid log
+  origamid compositor state | watch
+  origamid compositor focus-window <id> | focus-workspace <id>
+  origamid serve [--address <dbus address>]   the D-Bus service
   origamid uninstall [--dry-run]     remove Origami and everything it changed";
 
 fn print(lines: &[String], dry_run: bool) {
@@ -68,6 +73,23 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
                     o.store().describe(e)
                 );
             }
+        }
+        ["compositor", "state"] => {
+            let state = compositor::backend()?.state()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&state).map_err(origamid::Error::from)?
+            );
+        }
+        ["compositor", "watch"] => compositor::backend()?.watch(&mut |topics| {
+            let names: Vec<&str> = topics.iter().map(|t| t.as_str()).collect();
+            println!("changed: {}", names.join(" "));
+        })?,
+        ["compositor", "focus-window", id] => compositor::backend()?.focus_window(id)?,
+        ["compositor", "focus-workspace", id] => compositor::backend()?.focus_workspace(id)?,
+        ["serve"] => service::serve(Arc::from(compositor::backend()?), None)?,
+        ["serve", "--address", address] => {
+            service::serve(Arc::from(compositor::backend()?), Some(address))?
         }
         ["uninstall"] => print(&open()?.uninstall(dry_run)?, dry_run),
         _ => return Ok(false),

@@ -1,0 +1,67 @@
+# origamid on D-Bus
+
+`origamid serve` runs Origami's service on the session bus. The app, the
+native bar and the Omagami plugin all go through it; none of them talk to a
+compositor directly, so they work the same on Hyprland, niri and Mango.
+
+- Bus name: `io.github.shaddickdev.Origami` (only one origamid runs per
+  session; a second one exits with "another origamid is already running")
+- Object: `/io/github/shaddickdev/Origami`
+- Started on demand by D-Bus through `data/dbus-1/services/`, once packaged.
+
+## io.github.shaddickdev.Origami.Compositor1
+
+| Member | Kind | What |
+|---|---|---|
+| `Name` | property `s` | `hyprland`, `niri` or `mango` |
+| `Version` | property `s` | origamid's version |
+| `State()` → `s` | method | Monitors, workspaces and windows as JSON (below) |
+| `FocusWindow(s id)` | method | Focus a window |
+| `FocusWorkspace(s id)` | method | Show a workspace |
+| `MoveWindowToWorkspace(s window, s workspace)` | method | Move a window without following it |
+| `Changed(as topics)` | signal | Which of `monitors`, `workspaces`, `windows`, `focus` changed. Bursts of events (a window opening also retitles and takes focus) arrive as one signal. Clients call `State()` again. |
+
+Ids are strings: Hyprland window addresses (`0x5616cc31b980`) and workspace
+numbers (`3`, special workspaces are negative). Anything else is refused
+before it reaches the compositor.
+
+## State
+
+```json
+{
+  "compositor": "hyprland",
+  "monitors": [
+    { "name": "DP-1", "description": "…", "x": 0, "y": 0, "width": 2560, "height": 1440,
+      "scale": 1.5, "focused": true, "workspace": "2" }
+  ],
+  "workspaces": [
+    { "id": "2", "name": "2", "monitor": "DP-1", "windows": 2,
+      "active": true, "focused": true, "special": false }
+  ],
+  "windows": [
+    { "id": "0xaa01", "title": "Notes", "app_id": "editor", "workspace": "2", "monitor": "DP-1",
+      "x": 10, "y": 20, "width": 1200, "height": 800,
+      "floating": false, "fullscreen": false, "focused": true, "pid": 101 }
+  ]
+}
+```
+
+Monitor sizes are logical pixels (after scaling and rotation). `active` means
+the workspace is shown on its monitor; `focused` means it is shown on the
+focused monitor. Numbered workspaces come in order, then special ones.
+
+## Trying it
+
+```sh
+origamid compositor state          # the same JSON, without D-Bus
+origamid compositor watch          # print changes as they happen
+origamid serve &
+busctl --user call io.github.shaddickdev.Origami /io/github/shaddickdev/Origami \
+  io.github.shaddickdev.Origami.Compositor1 State
+```
+
+## Hyprland notes
+
+Hyprland 0.55+ uses a Lua config, where `dispatch X` runs `hl.dispatch(X)`.
+origamid sends the Lua form (`hl.dsp.focus({ window = "address:0x…" })`) and
+falls back to the classic dispatchers on older versions.
