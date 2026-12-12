@@ -20,6 +20,33 @@ Omagami app.
 - **Quickshell is not a dependency.** It arrives only with a custom shell you
   install that needs it, and leaves with it.
 - **The diamond Prism stays** as the icon. Everything else is redesigned.
+- **Seamless with other Omarchy plugins.** See below.
+
+## Working with other Omarchy plugins
+
+On Omarchy, Origami is a good citizen of the plugin ecosystem:
+
+- **The bar is an Omarchy bar.** On Omarchy, the Origami bar is drawn by the
+  Omagami plugin as an Omarchy `bar` plugin. Every bar-widget plugin
+  (VPN, Superwhisper, agents, the tray and so on) can be placed on it, and their
+  panels, menus and IPC work exactly as on Omarchy's bar. The C++ layer-shell bar
+  is for systems without Omarchy, and it shares the same design.
+- **Same contract as everyone else.** Omagami uses only the public plugin API and
+  `manifest.json` schema, and it passes `omarchy plugin validate`. It never
+  patches another plugin's files.
+- **No forced takeovers.** Where Omagami brings its own copy of a built-in (menu,
+  notifications, OSD, dock, image picker), it is offered, not forced. If you
+  already run another copy of that built-in (your own or another plugin's),
+  Omagami leaves it on and stays off. Only one copy per built-in is ever
+  enabled.
+- **Themes and glass reach every plugin** through Omarchy's theme tokens and
+  shell settings, not by editing plugin code.
+- **Shortcuts:** Origami checks plugin-registered bindings as well as Omarchy's
+  before binding anything.
+- **The island and other Origami surfaces** host third-party panels and menus
+  (as the old Island did) without plugins needing to know about Origami.
+- **Testing:** every release is tested against a set of popular plugins, plus
+  whatever is installed on the test machine.
 
 ## Pieces
 
