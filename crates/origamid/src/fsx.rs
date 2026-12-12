@@ -2,11 +2,14 @@
 //! bookkeeping so Origami removes exactly the folders it created.
 
 use std::fs;
-use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{At, Error, Result};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The file's bytes and permission bits, or None when it does not exist.
 pub fn read_opt(path: &Path) -> Result<Option<(Vec<u8>, u32)>> {
@@ -26,10 +29,38 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| Error(format!("{}: not a file path", path.display())))?;
-    let tmp = path.with_file_name(format!(".{}.origami-tmp", name.to_string_lossy()));
-    fs::write(&tmp, bytes).at(&tmp)?;
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).at(&tmp)?;
-    fs::rename(&tmp, path).at(path)
+    let pid = std::process::id();
+    let mut attempt = 0u32;
+    let (mut file, tmp) = loop {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(
+            ".{}.origami-tmp.{pid}.{seq}",
+            name.to_string_lossy()
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode & 0o777)
+            .open(&tmp)
+        {
+            Ok(f) => break (f, tmp),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && attempt < 16 => {
+                attempt += 1;
+            }
+            Err(e) => return Err(e).at(&tmp),
+        }
+    };
+    let written = (|| -> Result<()> {
+        file.write_all(bytes).at(&tmp)?;
+        // Apply exact mode (e.g. overriding umask or preserving special bits).
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).at(&tmp)?;
+        drop(file);
+        fs::rename(&tmp, path).at(path)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// Removes a file; true when there was one.

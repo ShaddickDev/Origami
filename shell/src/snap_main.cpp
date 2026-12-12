@@ -5,10 +5,14 @@
 
 #include <LayerShellQt/Window>
 #include <QApplication>
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QProcess>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -18,6 +22,60 @@
 #include "style.h"
 #include "theme.h"
 #include "translator.h"
+
+static const QString kName = QStringLiteral("io.github.shaddickdev.Origami.Snap");
+static const QString kPath = QStringLiteral("/io/github/shaddickdev/Origami/Snap");
+
+class SnapOverlay : public QWidget {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "io.github.shaddickdev.Origami.Snap1")
+
+public:
+    SnapOverlay(SnapView *view, bool layerShell) : m_view(view), m_layerShell(layerShell) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setWindowTitle(QStringLiteral("Origami Snap"));
+        view->setParent(this);
+        if (layerShell) {
+            winId();
+            auto *layer = LayerShellQt::Window::get(windowHandle());
+            layer->setLayer(LayerShellQt::Window::LayerOverlay);
+            layer->setScope(QStringLiteral("origami-snap"));
+            // Full-screen transparent overlay: prevents Hyprland's follow_mouse from
+            // changing activewindow while moving to click, and closes on outside click.
+            layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop)
+                              | LayerShellQt::Window::AnchorBottom | LayerShellQt::Window::AnchorLeft
+                              | LayerShellQt::Window::AnchorRight);
+            layer->setExclusiveZone(-1);
+            layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
+            layer->setWantsToBeOnActiveScreen(true);
+        }
+    }
+
+    void place() {
+        const QSize s = m_view->sizeHint();
+        if (!m_layerShell) {
+            resize(s);
+            m_view->setGeometry(QRect(QPoint(0, 0), s));
+            return;
+        }
+        const QSize fit = s.boundedTo(size() - QSize(40, 40));
+        m_view->setGeometry(QRect((width() - fit.width()) / 2, 60, fit.width(), fit.height()));
+    }
+
+public slots:
+    Q_SCRIPTABLE void Quit() { QCoreApplication::quit(); }
+
+protected:
+    void resizeEvent(QResizeEvent *) override { place(); }
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        if (m_layerShell && !m_view->geometry().contains(event->position().toPoint()))
+            emit m_view->finished();
+    }
+
+private:
+    SnapView *m_view;
+    bool m_layerShell;
+};
 
 static QJsonDocument origamid(const QStringList &args) {
     QProcess p;
@@ -35,6 +93,13 @@ int main(int argc, char *argv[]) {
     QApplication::setStyle("Fusion");
     const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT");
     const bool preview = app.arguments().contains("--preview") || !shot.isEmpty();
+
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!preview && bus.isConnected() && bus.interface() && bus.interface()->isServiceRegistered(kName)) {
+        // Already open: pressing Super + Z again closes it cleanly.
+        bus.call(QDBusMessage::createMethodCall(kName, kPath, "io.github.shaddickdev.Origami.Snap1", "Quit"));
+        return 0;
+    }
 
     Translator translator;
     app.installTranslator(&translator);
@@ -68,26 +133,18 @@ int main(int argc, char *argv[]) {
     if (layouts.isEmpty())
         return 1;
 
-    QWidget window;
-    window.setAttribute(Qt::WA_TranslucentBackground);
-    window.setWindowTitle(QStringLiteral("Origami Snap"));
-    auto *col = new QVBoxLayout(&window);
-    col->setContentsMargins(0, 0, 0, 0);
-    auto *view = new SnapView(&window);
+    auto *view = new SnapView;
     view->setLayouts(layouts);
     view->setFrames(frames);
-    col->addWidget(view);
-    if (!preview) {
-        window.winId();
-        auto *layer = LayerShellQt::Window::get(window.windowHandle());
-        layer->setLayer(LayerShellQt::Window::LayerOverlay);
-        layer->setScope(QStringLiteral("origami-snap"));
-        layer->setAnchors(LayerShellQt::Window::AnchorTop);
-        layer->setMargins(QMargins(0, 60, 0, 0));
-        layer->setExclusiveZone(-1);
-        layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
-        layer->setWantsToBeOnActiveScreen(true);
+    SnapOverlay window(view, !preview);
+    if (!preview && bus.isConnected()) {
+        bus.registerObject(kPath, &window, QDBusConnection::ExportScriptableSlots);
+        if (!bus.registerService(kName)) {
+            bus.call(QDBusMessage::createMethodCall(kName, kPath, "io.github.shaddickdev.Origami.Snap1", "Quit"));
+            return 0;
+        }
     }
+
     // What was placed where, to remember as a snap group.
     QString placedLayout;
     QStringList placed;
@@ -96,12 +153,13 @@ int main(int argc, char *argv[]) {
                      [preview, focused, &placedLayout, &placed](const QString &layout, int zone, const QString &address) {
                          if (preview)
                              return;
+                         const QString target = address.isEmpty() ? focused : address;
                          QStringList args{"frame", "put", layout, QString::number(zone)};
-                         if (!address.isEmpty())
-                             args << address;
+                         if (!target.isEmpty())
+                             args << target;
                          QProcess::execute(qEnvironmentVariable("ORIGAMID", QStringLiteral("origamid")), args);
                          placedLayout = layout;
-                         placed << QStringLiteral("%1=%2").arg(zone).arg(address.isEmpty() ? focused : address);
+                         placed << QStringLiteral("%1=%2").arg(zone).arg(target);
                      });
     // Two frames or more snapped together make a group: Super + Z, then G,
     // puts it back together later.
@@ -111,17 +169,20 @@ int main(int argc, char *argv[]) {
                               QStringList{"frame", "group", "save", placedLayout} + placed);
         QCoreApplication::quit();
     });
-    QObject::connect(view, &SnapView::restoreGroup, &app, [preview] {
-        if (!preview)
-            QProcess::execute(qEnvironmentVariable("ORIGAMID", QStringLiteral("origamid")),
-                              QStringList{"frame", "group", "restore"});
+    QObject::connect(view, &SnapView::restoreGroup, &app, [preview, focused] {
+        if (!preview) {
+            QStringList args{"frame", "group", "restore"};
+            if (!focused.isEmpty())
+                args << focused;
+            QProcess::execute(qEnvironmentVariable("ORIGAMID", QStringLiteral("origamid")), args);
+        }
         QCoreApplication::quit();
     });
     // The view grows when it starts offering frames.
-    QObject::connect(view, &SnapView::put, &window, [&window, view] {
-        QTimer::singleShot(0, &window, [&window, view] { window.resize(view->sizeHint()); });
+    QObject::connect(view, &SnapView::put, &window, [&window] {
+        QTimer::singleShot(0, &window, [&window] { window.place(); });
     });
-    window.resize(view->sizeHint());
+    window.place();
     window.show();
     view->setFocus();
 
@@ -138,3 +199,5 @@ int main(int argc, char *argv[]) {
     }
     return app.exec();
 }
+
+#include "snap_main.moc"

@@ -36,6 +36,8 @@ public:
     static QString bindLua(const QString &keys, const QString &command, const QString &description,
                            bool release = false);
     static QString unbindLua(const QString &keys);
+    // Quit Qt's event loop cleanly on SIGTERM/SIGINT so ~Hotkey() unbinds.
+    static void installQuitSignals();
 
 signals:
     void stateChanged();
@@ -50,6 +52,7 @@ private:
     bool m_release = false;
     State m_state = State::Waiting;
     bool m_bound = false;
+    quint64 m_generation = 0;
     QLocalSocket m_events;
     QByteArray m_buffer;
     QTimer m_retry;

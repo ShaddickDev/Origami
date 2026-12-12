@@ -251,10 +251,12 @@ impl Liquid {
         }
         let dir = self.ctx.data.join("liquid");
         fs::create_dir_all(&dir).at(&dir)?;
-        let to = dir.join(format!("origami-liquid-{version}.so"));
+        let built_bytes = fs::read(work.join(NAME)).at(&work)?;
+        let tag = &crate::fsx::fingerprint(&built_bytes)[..8];
+        let to = dir.join(format!("origami-liquid-{version}-{tag}.so"));
         let part = dir.join(".origami-liquid.part");
-        fs::copy(work.join(NAME), &part).at(&part)?;
-        // A new name each time: Hyprland won't load a path it already has.
+        fs::write(&part, &built_bytes).at(&part)?;
+        // A new name each time the binary changes: Hyprland won't reload a path it already has.
         fs::rename(&part, &to).at(&to)?;
         fs::write(stamp(&to), format!("{version}\n")).at(&to)?;
         for old in own_copies(&self.ctx).into_iter().filter(|p| p != &to) {
@@ -268,9 +270,20 @@ impl Liquid {
 
 /// Whether Origami's glass asks for Liquid now (glass is on, as Liquid).
 pub fn glass_wants_liquid(ctx: &Ctx) -> bool {
-    crate::hypr::Generator::Glass
+    if crate::hypr::Generator::Glass
         .written(ctx)
         .is_some_and(|t| crate::hypr::asks_for_liquid(&t))
+    {
+        return true;
+    }
+    // Also true when glass is enabled with style "liquid" but fell back to
+    // frosted because Liquid wasn't built yet.
+    let style_liquid = fs::read(ctx.config.join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("glass.style").and_then(|s| s.as_str()).map(str::to_string))
+        .is_some_and(|s| s == "liquid");
+    style_liquid && crate::hypr::Generator::Glass.written(ctx).is_some()
 }
 
 /// Rebuilds Liquid, and when glass is using it, writes glass again so

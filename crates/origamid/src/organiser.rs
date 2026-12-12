@@ -451,19 +451,69 @@ pub fn group_of(groups: &[Group], address: &str, open: &[String]) -> Option<Grou
     })
 }
 
-/// Puts the focused frame's group back together on its display, each frame
-/// in its zone, and leaves the focused one focused. Says how many moved.
+/// Runs a `;`-separated `hyprctl --batch` command list and checks that every
+/// dispatcher reply succeeded (`hyprctl --batch` exits 0 even when a command
+/// fails with `error: ...` on stdout).
+fn hyprctl_batch(cmds: &[String]) -> Result<()> {
+    let batch = cmds
+        .iter()
+        .map(|c| format!("dispatch {c}"))
+        .collect::<Vec<_>>()
+        .join(" ; ");
+    let out = std::process::Command::new("hyprctl")
+        .args(["--batch", &batch])
+        .output()
+        .map_err(|_| Error("Hyprland didn't move the frame".into()))?;
+    if !out.status.success() {
+        return fail("Hyprland didn't move the frame");
+    }
+    let reply = String::from_utf8_lossy(&out.stdout);
+    let ok = reply
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .all(|l| l == "ok");
+    if ok {
+        Ok(())
+    } else {
+        fail("Hyprland didn't move the frame")
+    }
+}
+
+/// Puts the focused (or explicitly named) frame's group back together on its
+/// display and workspace, each frame in its zone, and leaves that frame focused.
+/// Says how many moved.
 pub fn restore_group(settings: &Map<String, Value>) -> Result<usize> {
+    restore_group_for(settings, None)
+}
+
+pub fn restore_group_for(settings: &Map<String, Value>, address: Option<&str>) -> Result<usize> {
+    let clients = hyprctl_json("clients")?;
     let active = hyprctl_json("activewindow")?;
-    let Some(address) = active
-        .get("address")
-        .and_then(Value::as_str)
-        .filter(|a| valid_address(a))
-        .map(str::to_string)
-    else {
-        return Ok(0);
+    let address = match address {
+        Some(a) if valid_address(a) => a.to_string(),
+        Some(_) => return fail("that isn't a frame's address"),
+        None => match active
+            .get("address")
+            .and_then(Value::as_str)
+            .filter(|a| valid_address(a))
+        {
+            Some(a) => a.to_string(),
+            None => return Ok(0),
+        },
     };
-    let open: Vec<String> = hyprctl_json("clients")?
+    let anchor = clients
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c.get("address").and_then(Value::as_str) == Some(address.as_str()))
+        .unwrap_or(&active);
+    let monitor_id = anchor.get("monitor").and_then(Value::as_i64);
+    let target_ws = anchor
+        .get("workspace")
+        .and_then(|w| w.get("id"))
+        .and_then(Value::as_i64);
+    let open: Vec<String> = clients
         .as_array()
         .into_iter()
         .flatten()
@@ -472,12 +522,56 @@ pub fn restore_group(settings: &Map<String, Value>) -> Result<usize> {
     let Some(group) = group_of(&read_groups(), &address, &open) else {
         return Ok(0);
     };
+    let zones = layout(&group.layout)?;
+    let monitors = hyprctl_json("monitors")?;
+    let monitor = monitors
+        .as_array()
+        .and_then(|a| {
+            a.iter()
+                .find(|m| m.get("id").and_then(Value::as_i64) == monitor_id)
+        })
+        .ok_or_else(|| Error("couldn't find the display".into()))?;
+    let area =
+        free_area(monitor).ok_or_else(|| Error("Hyprland didn't say the display's size".into()))?;
+    let (outer, inner) = gaps(settings);
+
+    let place = |zone: usize, a: &str| -> Result<()> {
+        let f = *zones
+            .get(zone)
+            .ok_or_else(|| Error(format!("the {} layout has {} zones", group.layout, zones.len())))?;
+        let client = clients
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c.get("address").and_then(Value::as_str) == Some(a))
+            .ok_or_else(|| Error("that frame has gone".into()))?;
+        let floating = client
+            .get("floating")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let client_ws = client
+            .get("workspace")
+            .and_then(|w| w.get("id"))
+            .and_then(Value::as_i64);
+        let mut cmds = Vec::new();
+        if let (Some(ws), true) = (target_ws, client_ws != target_ws) {
+            if ws > 0 {
+                cmds.push(format!(
+                    "hl.dsp.window.move({{ workspace = \"{ws}\", follow = false, window = \"address:{a}\" }})"
+                ));
+            }
+        }
+        cmds.extend(commands(a, floating, layout_rect(f, area, outer, inner)));
+        cmds.push(format!("hl.dsp.focus({{ window = \"address:{a}\" }})"));
+        hyprctl_batch(&cmds)
+    };
+
     for (zone, a) in group.frames.iter().filter(|(_, a)| *a != address) {
-        put(settings, &group.layout, *zone, Some(a))?;
+        place(*zone, a)?;
     }
     // The focused frame last, so it ends focused.
     if let Some((zone, _)) = group.frames.iter().find(|(_, a)| *a == address) {
-        put(settings, &group.layout, *zone, Some(&address))?;
+        place(*zone, &address)?;
     }
     Ok(group.frames.len())
 }
@@ -595,21 +689,7 @@ pub fn put(
     let (outer, inner) = gaps(settings);
     let mut cmds = commands(&target, floating, layout_rect(f, area, outer, inner));
     cmds.push(format!("hl.dsp.focus({{ window = \"address:{target}\" }})"));
-    let batch = cmds
-        .iter()
-        .map(|c| format!("dispatch {c}"))
-        .collect::<Vec<_>>()
-        .join(" ; ");
-    let ok = std::process::Command::new("hyprctl")
-        .args(["--batch", &batch])
-        .stdout(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if ok {
-        Ok(())
-    } else {
-        fail("Hyprland didn't move the frame")
-    }
+    hyprctl_batch(&cmds)
 }
 
 /// Origami's saved settings, for the gaps.
@@ -665,19 +745,8 @@ pub fn move_focused(settings: &Map<String, Value>, dir: Dir) -> Result<Option<Zo
     let Some(to) = next(from, dir) else {
         return Ok(from);
     };
-    let batch = commands(address, floating, zone_rect(to, area, outer, inner))
-        .into_iter()
-        .map(|c| format!("dispatch {c}"))
-        .collect::<Vec<_>>()
-        .join(" ; ");
-    let ok = std::process::Command::new("hyprctl")
-        .args(["--batch", &batch])
-        .stdout(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !ok {
-        return fail("Hyprland didn't move the frame");
-    }
+    let cmds = commands(address, floating, zone_rect(to, area, outer, inner));
+    hyprctl_batch(&cmds)?;
     Ok(Some(to))
 }
 

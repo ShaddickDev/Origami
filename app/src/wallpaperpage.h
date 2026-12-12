@@ -44,8 +44,8 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
-    QString m_id, m_caption;
-    QPixmap m_thumb;
+    QString m_id, m_caption, m_thumbPath;
+    QImage m_thumb;
     bool m_current = false, m_saved = false, m_busy = false;
 };
 
@@ -80,7 +80,7 @@ private:
     PaperButton *m_yes, *m_no;
     std::function<void()> m_onYes;
     QStringList m_swatches;
-    QString m_wanted;
+    QString m_wanted, m_requestedMode;
     bool m_waiting = false;
 };
 

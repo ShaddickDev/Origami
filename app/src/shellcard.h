@@ -49,6 +49,7 @@ private:
     // Packages just installed for it, waiting for the install to use them.
     QStringList m_got;
     bool m_waitingPackages = false;
+    bool m_removing = false;
     // Packages to offer for removal once it's gone.
     QStringList m_leftovers;
 };

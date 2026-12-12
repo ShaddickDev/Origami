@@ -83,19 +83,22 @@ pub enum Change {
 }
 
 /// The lines around a block: comments in the file's own language, since a
-/// `#` line in a CSS file would break the rule after it.
+/// `#` line in a CSS or KDL file would break the parser.
 fn markers(name: &str, path: &Path) -> (String, String) {
     let about = format!("origami: {name} (Origami removes this block when it's turned off)");
-    if path.extension().is_some_and(|e| e == "css") {
-        (
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("css") => (
             format!("/* >>> {about} */\n"),
             format!("/* <<< origami: {name} */\n"),
-        )
-    } else {
-        (
+        ),
+        Some("kdl") => (
+            format!("// >>> {about}\n"),
+            format!("// <<< origami: {name}\n"),
+        ),
+        _ => (
             format!("# >>> {about}\n"),
             format!("# <<< origami: {name}\n"),
-        )
+        ),
     }
 }
 
@@ -105,10 +108,19 @@ pub fn strip_block(text: &str, name: &str, path: &Path) -> (String, bool) {
     let Some(a) = text.find(&start) else {
         return (text.to_string(), false);
     };
-    let Some(len) = text[a..].find(&end) else {
+    let end_no_nl = end.trim_end_matches('\n');
+    let b = if let Some(len) = text[a..].find(&end) {
+        a + len + end.len()
+    } else if let Some(len) = text[a..].find(end_no_nl) {
+        let after = a + len + end_no_nl.len();
+        if after == text.len() {
+            after
+        } else {
+            return (text.to_string(), false);
+        }
+    } else {
         return (text.to_string(), false);
     };
-    let b = a + len + end.len();
     let mut head = text[..a].to_string();
     // The blank line Origami put before the block goes with it.
     if head.ends_with("\n\n") {
@@ -310,6 +322,42 @@ impl Store {
         Ok(id)
     }
 
+    /// Highest ledger entry id belonging to `module`, if any.
+    pub fn latest_entry_id(&self, module: &str) -> u64 {
+        self.ledger
+            .entries
+            .iter()
+            .filter(|e| e.module == module)
+            .map(|e| e.id)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Removes an entry whose atomic write never succeeded, without touching
+    /// the target file (which was never modified).
+    fn discard_entry(&mut self, id: u64) {
+        let Some(idx) = self.ledger.entries.iter().position(|e| e.id == id) else {
+            return;
+        };
+        let entry = self.ledger.entries.remove(idx);
+        if let Change::WriteFile {
+            before: Some(saved),
+            ..
+        } = &entry.change
+        {
+            self.drop_blob(saved);
+        }
+        let path = entry.change.path();
+        if !self.ledger.entries.iter().any(|e| e.change.path() == path) {
+            if let Some(orig) = self.ledger.originals.remove(&key(path)) {
+                if let Some(saved) = &orig.saved {
+                    self.drop_blob(saved);
+                }
+            }
+        }
+        let _ = self.save();
+    }
+
     /// Replaces a whole file.
     pub fn write_file(&mut self, module: &str, path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
         self.record_original(path)?;
@@ -329,7 +377,7 @@ impl Store {
             fsx::write_atomic(path, bytes, mode)
         })();
         if let Err(e) = made {
-            let _ = self.undo_entry(id, &mut Vec::new());
+            self.discard_entry(id);
             return Err(e);
         }
         Ok(())
@@ -365,7 +413,7 @@ impl Store {
             },
         )?;
         if let Err(e) = write_json(path, &doc, mode) {
-            let _ = self.undo_entry(id, &mut Vec::new());
+            self.discard_entry(id);
             return Err(e);
         }
         Ok(())
@@ -403,7 +451,7 @@ impl Store {
             fsx::write_atomic(path, put_block(&now, name, text, path).as_bytes(), mode)
         })();
         if let Err(e) = made {
-            let _ = self.undo_entry(id, &mut Vec::new());
+            self.discard_entry(id);
             return Err(e);
         }
         Ok(())
@@ -556,7 +604,12 @@ impl Store {
                 let bytes = self.get_blob(saved)?;
                 match &now {
                     Some((cur, mode)) if *cur == bytes && *mode == saved.mode => {}
-                    Some((cur, _)) if *cur == bytes || same_json(cur, &bytes) => {
+                    Some((cur, _))
+                        if *cur == bytes
+                            || same_json(cur, &bytes)
+                            || (!bytes.ends_with(b"\n")
+                                && cur.strip_suffix(b"\n") == Some(bytes.as_slice())) =>
+                    {
                         fsx::write_atomic(path, &bytes, saved.mode)?;
                     }
                     Some(_) => report.push(format!(

@@ -1,7 +1,6 @@
 #pragma once
 
-#include <QHash>
-#include <QPixmap>
+#include <QImage>
 #include <QWidget>
 
 #include "motion.h"
@@ -45,12 +44,12 @@ protected:
 
 private:
     void rebuild();
-    QPixmap picture(const QString &path);
+    QImage picture(const QString &path);
+    QRectF tabRect(int tab) const;
 
     OrigamiClient *m_client;
     Tab m_tab = Themes;
     QList<Item> m_items;
     int m_chosen = 0;
     Spring m_slide{this, 380, 30};
-    QHash<QString, QPixmap> m_pictures;
 };

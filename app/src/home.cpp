@@ -35,6 +35,7 @@ QImage Thumbs::image(const QString &path) {
     m_loading.insert(path);
     QThreadPool::globalInstance()->start([this, path] {
         QImageReader reader(path);
+        reader.setDecideFormatFromContent(true);
         // Decode straight to card size: far cheaper than loading it whole.
         const QSize full = reader.size();
         if (full.isValid())

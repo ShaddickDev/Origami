@@ -192,6 +192,7 @@ pub(crate) fn base_args(max: u64) -> Vec<String> {
         "--silent",
         "--show-error",
         "--fail",
+        "--globoff",
         "--location",
         "--proto",
         "=https",
@@ -458,7 +459,15 @@ impl Wallpapers {
         self.fetch_thumbs(&mut wallpapers);
         let saved = self.saved();
         for w in &mut wallpapers {
-            w.saved = saved.iter().find(|s| s.id == w.id).map(|s| s.file.clone());
+            let prefix = format!("wallhaven-{}.", w.id);
+            w.saved = saved
+                .iter()
+                .find(|s| {
+                    s.file
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
+                })
+                .map(|s| s.file.clone());
         }
         Ok(Page {
             page: meta
@@ -527,7 +536,12 @@ impl Wallpapers {
         if !valid_id(id) {
             return fail(format!("{id:?} isn't a Wallhaven picture"));
         }
-        let file = match self.saved().into_iter().find(|s| s.id == id) {
+        let prefix = format!("wallhaven-{id}.");
+        let file = match self.saved().into_iter().find(|s| {
+            s.file
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
+        }) {
             Some(s) => s.file,
             None => self.download(id)?,
         };
@@ -621,12 +635,19 @@ impl Wallpapers {
     }
 
     /// Deletes a downloaded picture. The background in use stays until
-    /// another is picked.
+    /// another is picked. Accepts either a provider-prefixed stem
+    /// (`wallhaven-abc123`) or a bare id (`abc123`).
     pub fn forget(&self, id: &str) -> Result<()> {
-        let s = self
-            .saved()
-            .into_iter()
-            .find(|s| s.id == id)
+        let saved = self.saved();
+        let s = saved
+            .iter()
+            .find(|s| {
+                s.file
+                    .file_stem()
+                    .and_then(|st| st.to_str())
+                    .is_some_and(|st| st == id)
+            })
+            .or_else(|| saved.iter().find(|s| s.id == id))
             .ok_or_else(|| Error(format!("{id} isn't downloaded")))?;
         if s.current {
             return fail("that's the background now: pick another one first");

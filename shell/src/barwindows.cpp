@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QPointer>
 #include <QProcess>
 #include <QScreen>
 #include <QStandardPaths>
@@ -20,8 +21,10 @@ void BarWindows::start() {
         add(s);
     connect(qApp, &QGuiApplication::screenAdded, this, &BarWindows::add);
     connect(qApp, &QGuiApplication::screenRemoved, this, [this](QScreen *s) {
-        if (auto bar = m_bars.take(s))
+        if (auto bar = m_bars.take(s)) {
+            bar->disconnect(this);
             bar->deleteLater();
+        }
     });
 }
 
@@ -39,7 +42,16 @@ void BarWindows::add(QScreen *screen) {
     layer->setScreen(screen);
     m_bars.insert(screen, bar);
     shape(bar, screen);
-    connect(bar, &BarView::shapeChanged, this, [this, bar, screen] { shape(bar, screen); });
+    QPointer<QScreen> scr(screen);
+    QPointer<BarView> b(bar);
+    connect(bar, &BarView::shapeChanged, bar, [this, b, scr] {
+        if (b && scr)
+            shape(b, scr);
+    });
+    connect(screen, &QScreen::geometryChanged, bar, [this, b, scr] {
+        if (b && scr)
+            shape(b, scr);
+    });
     connect(bar, &BarView::openApp, this, [] {
         // The installed app, or the one built beside this bar.
         QString exe = QStandardPaths::findExecutable(QStringLiteral("origami"));

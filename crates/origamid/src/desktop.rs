@@ -556,14 +556,18 @@ pub(crate) fn find_in_path(command: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// A theme folder name: lowercase letters, digits and dashes.
+/// A theme folder name: matches `omarchy-theme-install` and catalog slugs.
 fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && !id.starts_with('-')
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    let mut bytes = id.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    id.len() <= 64
+        && (first.is_ascii_lowercase() || first.is_ascii_digit() || first == b'_')
+        && !id.contains("..")
+        && bytes.all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b"._+-".contains(&b)
+        })
 }
 
 /// tokyo-night → Tokyo Night, as `omarchy theme list` shows it.
@@ -851,7 +855,9 @@ mod tests {
         assert_eq!(display_name("tokyo-night"), "Tokyo Night");
         assert_eq!(display_name("retro-82"), "Retro 82");
         assert!(valid_id("catppuccin-latte"));
-        for bad in ["", "-x", "Tokyo Night", "../etc", "a;b", "a/b"] {
+        assert!(valid_id("snow_black"));
+        assert!(valid_id("agentuity.theme"));
+        for bad in ["", "-x", "Tokyo Night", "../etc", "a..b", "a;b", "a/b"] {
             assert!(!valid_id(bad), "{bad}");
         }
         assert_eq!(parse_uptime("12345.67 9999.0\n"), Some(12345));

@@ -4,6 +4,7 @@
 
 #include <QApplication>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QIcon>
 #include <QKeySequence>
@@ -32,7 +33,7 @@ int main(int argc, char *argv[]) {
 
     const bool preview = app.arguments().contains("--preview") || qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
     QDBusConnection bus = QDBusConnection::sessionBus();
-    if (!preview && bus.isConnected() && !bus.registerService(kName)) {
+    if (!preview && bus.isConnected() && bus.interface() && bus.interface()->isServiceRegistered(kName)) {
         // Already running: a second start just opens it.
         bus.call(QDBusMessage::createMethodCall(kName, kPath, "io.github.shaddickdev.Origami.Spotlight1", "Show") << QString());
         return 0;
@@ -87,28 +88,28 @@ int main(int argc, char *argv[]) {
         return app.exec();
     }
 
+    // Register object before acquiring the bus name so early calls never hit UnknownObject.
     bus.registerObject(kPath, &window, QDBusConnection::ExportScriptableSlots);
+    if (bus.isConnected() && !bus.registerService(kName)) {
+        bus.call(QDBusMessage::createMethodCall(kName, kPath, "io.github.shaddickdev.Origami.Spotlight1", "Show") << QString());
+        return 0;
+    }
+    Hotkey::installQuitSignals();
+    // Start origamid if it isn't running yet, so frames and themes are ready on first open.
+    QObject::connect(client, &OrigamiClient::statusChanged, client, [client] {
+        static bool tried = false;
+        if (client->status() == OrigamiClient::Status::Missing && !tried) {
+            tried = true;
+            client->start();
+        }
+    });
+    if (client->status() == OrigamiClient::Status::Missing)
+        client->start();
+
     // Super+Period, unless Omarchy has it.
     Hotkey key(QStringLiteral("SUPER + PERIOD"), 64, QStringLiteral("PERIOD"),
                QStringLiteral("busctl --user call %1 %2 io.github.shaddickdev.Origami.Spotlight1 Toggle").arg(kName, kPath),
                QStringLiteral("Origami Spotlight"));
-    QObject::connect(&key, &Hotkey::stateChanged, &window, [&key, &window] {
-        switch (key.state()) {
-        case Hotkey::State::Bound:
-            window.setKeyStatus("bound");
-            break;
-        case Hotkey::State::Taken:
-            window.setKeyStatus("taken:" + key.takenBy());
-            break;
-        case Hotkey::State::NoHyprland:
-            window.setKeyStatus("none");
-            break;
-        case Hotkey::State::Waiting:
-            window.setKeyStatus({});
-            break;
-        }
-    });
-    key.start();
     // A tap of the left Super key on its own opens it too, as a Start key
     // does, unless something else uses Super_L. Super + any other key is
     // untouched: Hyprland skips a release binding once another key was
@@ -116,6 +117,21 @@ int main(int argc, char *argv[]) {
     Hotkey tap(QStringLiteral("SUPER + Super_L"), 64, QStringLiteral("Super_L"),
                QStringLiteral("busctl --user call %1 %2 io.github.shaddickdev.Origami.Spotlight1 Toggle").arg(kName, kPath),
                QStringLiteral("Origami Spotlight (tap Super)"), true);
+    const auto updateKeyStatus = [&key, &tap, &window] {
+        if (key.state() == Hotkey::State::Bound || tap.state() == Hotkey::State::Bound) {
+            window.setKeyStatus("bound");
+        } else if (key.state() == Hotkey::State::Taken || tap.state() == Hotkey::State::Taken) {
+            const QString owner = !tap.takenBy().isEmpty() ? tap.takenBy() : key.takenBy();
+            window.setKeyStatus("taken:" + owner);
+        } else if (key.state() == Hotkey::State::NoHyprland && tap.state() == Hotkey::State::NoHyprland) {
+            window.setKeyStatus("none");
+        } else {
+            window.setKeyStatus({});
+        }
+    };
+    QObject::connect(&key, &Hotkey::stateChanged, &window, updateKeyStatus);
+    QObject::connect(&tap, &Hotkey::stateChanged, &window, updateKeyStatus);
+    key.start();
     tap.start();
     return app.exec();
 }

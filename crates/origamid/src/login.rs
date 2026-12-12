@@ -137,16 +137,33 @@ fn run(args: &[&str]) -> Result<()> {
     }
 }
 
-/// A colour from the theme in use, as #rrggbb.
+/// A colour from the theme in use, as #rrggbb: double-quoted, single-quoted, or
+/// bare, with or without an inline comment.
 fn colour(colors: &str, key: &str, fallback: &str) -> String {
     colors
         .lines()
         .find_map(|l| {
-            let (k, v) = l.split_once('=')?;
-            (k.trim() == key).then(|| v.trim().trim_matches('"').to_string())
-        })
-        .filter(|v| {
-            v.len() == 7 && v.starts_with('#') && v[1..].bytes().all(|b| b.is_ascii_hexdigit())
+            let line = l.trim();
+            if line.starts_with('#') {
+                return None;
+            }
+            let (k, v) = line.split_once('=')?;
+            if k.trim() != key {
+                return None;
+            }
+            let v = v.trim();
+            let raw = if let Some(rest) = v.strip_prefix('"') {
+                rest.split('"').next()?
+            } else if let Some(rest) = v.strip_prefix('\'') {
+                rest.split('\'').next()?
+            } else {
+                v.split_whitespace().next()?
+            };
+            let raw = raw.trim();
+            (raw.len() == 7
+                && raw.starts_with('#')
+                && raw[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| raw.to_string())
         })
         .unwrap_or_else(|| fallback.to_string())
 }
@@ -190,9 +207,10 @@ mod tests {
 
     #[test]
     fn colours_come_from_the_theme_and_are_checked() {
-        let c = "accent = \"#7AA2F7\"\nbackground = \"#1a1b26\"\nforeground = \"red\"\n";
+        let c = "accent = \"#7AA2F7\" # blue\nbackground = '#1a1b26'\nforeground = \"red\"\nbare = #223344 # comment\n";
         assert_eq!(colour(c, "accent", "#000000"), "#7AA2F7");
         assert_eq!(colour(c, "background", "#000000"), "#1a1b26");
+        assert_eq!(colour(c, "bare", "#000000"), "#223344");
         assert_eq!(colour(c, "foreground", "#c0caf5"), "#c0caf5");
     }
 }

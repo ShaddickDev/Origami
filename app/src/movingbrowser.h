@@ -30,7 +30,7 @@ protected:
 
 private:
     void search(int page = 1);
-    void found(const QList<OrigamiClient::MovingClip> &clips, bool more);
+    void found(const QString &provider, const QList<OrigamiClient::MovingClip> &clips, bool more);
     void refreshKey();
     bool needsPexels() const { return m_provider.startsWith(QLatin1String("pexels")); }
 

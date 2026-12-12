@@ -76,7 +76,9 @@ MovingBrowser::MovingBrowser(OrigamiClient *client, Kind kind, QWidget *parent)
     connect(m_more, &PaperButton::clicked, this, [this] { search(m_page + 1); });
 
     connect(m_client, &OrigamiClient::movingFound, this, &MovingBrowser::found);
-    connect(m_client, &OrigamiClient::movingProblem, this, [this](const QString &error) {
+    connect(m_client, &OrigamiClient::movingProblem, this, [this](const QString &provider, const QString &error) {
+        if (!provider.isEmpty() && provider != m_provider)
+            return;
         m_status->setText(error);
         m_more->setVisible(false);
     });
@@ -114,7 +116,9 @@ void MovingBrowser::search(int page) {
     m_client->searchMoving(m_provider, m_field->text().trimmed(), page);
 }
 
-void MovingBrowser::found(const QList<OrigamiClient::MovingClip> &clips, bool more) {
+void MovingBrowser::found(const QString &provider, const QList<OrigamiClient::MovingClip> &clips, bool more) {
+    if (provider != m_provider)
+        return;
     if (!more)
         m_results->clear();
     for (const auto &c : clips) {
@@ -124,6 +128,8 @@ void MovingBrowser::found(const QList<OrigamiClient::MovingClip> &clips, bool mo
         t->setCaption(c.title);
         t->setSaved(!c.saved.isEmpty());
         connect(t, &WallTile::picked, this, [this, t, p = c.provider, id = c.id] {
+            if (!m_client->settingWallpaper().isEmpty())
+                return;
             t->setBusy(true);
             m_client->setMoving(p, id);
         });

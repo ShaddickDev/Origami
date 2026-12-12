@@ -7,6 +7,14 @@
 #include "style.h"
 
 static constexpr qreal kPad = 22, kMiniW = 132, kMiniH = 80, kGap = 18, kTitle = 44, kRowH = 44;
+static constexpr int kMaxCols = 6;
+
+static int layoutCols(int count) { return qBound(1, count, kMaxCols); }
+static int layoutRows(int count) { return qMax(1, (count + kMaxCols - 1) / kMaxCols); }
+static qreal layoutsHeight(int count) {
+    const int rows = layoutRows(count);
+    return rows * kMiniH + (rows - 1) * kGap;
+}
 
 SnapView::SnapView(QWidget *parent) : QWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
@@ -28,15 +36,18 @@ void SnapView::setFrames(const QList<Frame> &frames) {
 
 QSize SnapView::sizeHint() const {
     const int n = qMax(1, int(m_layouts.size()));
-    const qreal w = kPad * 2 + n * kMiniW + (n - 1) * kGap;
-    qreal h = kPad * 2 + kTitle + kMiniH;
+    const int cols = layoutCols(n);
+    const qreal w = kPad * 2 + cols * kMiniW + (cols - 1) * kGap;
+    qreal h = kPad * 2 + kTitle + layoutsHeight(n);
     if (isFilling())
         h += 16 + qMin<qsizetype>(6, waiting().size()) * kRowH;
     return QSize(int(w), int(h));
 }
 
 QRectF SnapView::miniRect(int layout) const {
-    return QRectF(kPad + layout * (kMiniW + kGap), kPad + kTitle, kMiniW, kMiniH);
+    const int col = layout % kMaxCols;
+    const int row = layout / kMaxCols;
+    return QRectF(kPad + col * (kMiniW + kGap), kPad + kTitle + row * (kMiniH + kGap), kMiniW, kMiniH);
 }
 
 QRectF SnapView::zoneRect(int layout, int zone) const {
@@ -48,7 +59,8 @@ QRectF SnapView::zoneRect(int layout, int zone) const {
 }
 
 QRectF SnapView::frameRowRect(int row) const {
-    return QRectF(kPad, kPad + kTitle + kMiniH + 16 + row * kRowH, width() - 2 * kPad, kRowH - 6);
+    return QRectF(kPad, kPad + kTitle + layoutsHeight(int(m_layouts.size())) + 16 + row * kRowH, width() - 2 * kPad,
+                  kRowH - 6);
 }
 
 QList<SnapView::Frame> SnapView::waiting() const {
@@ -135,6 +147,18 @@ void SnapView::keyPressEvent(QKeyEvent *event) {
         else if (m_layout > 0) {
             --m_layout;
             m_zone = int(m_layouts[m_layout].zones.size()) - 1;
+        }
+        break;
+    case Qt::Key_Down:
+        if (m_layout + kMaxCols < m_layouts.size()) {
+            m_layout += kMaxCols;
+            m_zone = 0;
+        }
+        break;
+    case Qt::Key_Up:
+        if (m_layout >= kMaxCols) {
+            m_layout -= kMaxCols;
+            m_zone = 0;
         }
         break;
     case Qt::Key_Tab:

@@ -102,6 +102,38 @@ fn workspace_id(id: &str) -> Result<&str> {
     Ok(id)
 }
 
+/// Validates a special workspace name (without the `special:` prefix) so it is
+/// safe inside both Lua and classic Hyprland dispatch strings.
+fn special_name(name: &str) -> Option<&str> {
+    let n = name.strip_prefix("special:")?;
+    (!n.is_empty()
+        && n.len() <= 64
+        && n.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+    .then_some(n)
+}
+
+impl Hyprland {
+    /// Resolves a negative workspace id (e.g. `"-98"`) to its special workspace
+    /// name (e.g. `"scratchpad"`), since Hyprland parses bare negative numbers
+    /// in `workspace` / `movetoworkspacesilent` as relative offsets.
+    fn resolve_special(&self, id: &str) -> Result<String> {
+        let num: i64 = id
+            .parse()
+            .map_err(|_| Error(format!("{id:?} is not a Hyprland workspace id")))?;
+        let list = self.json("workspaces")?;
+        let name = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|w| w.get("id").and_then(Value::as_i64) == Some(num))
+            .and_then(|w| w.get("name").and_then(Value::as_str))
+            .and_then(special_name)
+            .ok_or_else(|| Error(format!("no special workspace with id {id}")))?;
+        Ok(name.to_string())
+    }
+}
+
 impl Backend for Hyprland {
     fn kind(&self) -> Compositor {
         Compositor::Hyprland
@@ -126,6 +158,13 @@ impl Backend for Hyprland {
 
     fn focus_workspace(&self, id: &str) -> Result<()> {
         let id = workspace_id(id)?;
+        if id.starts_with('-') {
+            let name = self.resolve_special(id)?;
+            return self.dispatch(
+                &format!("hl.dsp.workspace.toggle_special(\"{name}\")"),
+                &format!("togglespecialworkspace {name}"),
+            );
+        }
         self.dispatch(
             &format!("hl.dsp.focus({{ workspace = \"{id}\" }})"),
             &format!("workspace {id}"),
@@ -134,9 +173,14 @@ impl Backend for Hyprland {
 
     fn move_window_to_workspace(&self, window: &str, workspace: &str) -> Result<()> {
         let (w, ws) = (window_id(window)?, workspace_id(workspace)?);
+        let target = if ws.starts_with('-') {
+            format!("special:{}", self.resolve_special(ws)?)
+        } else {
+            ws.to_string()
+        };
         self.dispatch(
-            &format!("hl.dsp.window.move({{ workspace = \"{ws}\", follow = false, window = \"address:{w}\" }})"),
-            &format!("movetoworkspacesilent {ws},address:{w}"),
+            &format!("hl.dsp.window.move({{ workspace = \"{target}\", follow = false, window = \"address:{w}\" }})"),
+            &format!("movetoworkspacesilent {target},address:{w}"),
         )
     }
 

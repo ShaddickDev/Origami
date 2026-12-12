@@ -319,10 +319,11 @@ bool SpotlightView::eventFilter(QObject *watched, QEvent *event) {
     const bool ctrl = event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride
                           ? bool(key->modifiers() & Qt::ControlModifier)
                           : false;
-    // Ctrl + K and Ctrl + Enter are Spotlight's while it has the keys, even
-    // where the window has a shortcut of its own on them.
+    // Ctrl + K, Ctrl + Enter and Escape are Spotlight's while it has the keys,
+    // even where the window has a shortcut of its own on them.
     if (event->type() == QEvent::ShortcutOverride) {
-        if (ctrl && (key->key() == Qt::Key_K || key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)) {
+        if (key->key() == Qt::Key_Escape
+            || (ctrl && (key->key() == Qt::Key_K || key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter))) {
             event->accept();
             return true;
         }

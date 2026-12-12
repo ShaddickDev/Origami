@@ -1,9 +1,10 @@
 // origami-flyout: the flyout picker, waiting in the background so it opens
-// at once on its key (Super+Alt+Period). Started by the origami.flyout
+// at once on its key (Super+P). Started by the origami.flyout
 // module; `origami-flyout --preview` shows it in a normal window.
 
 #include <QApplication>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QTimer>
 
@@ -27,7 +28,7 @@ int main(int argc, char *argv[]) {
 
     const bool preview = app.arguments().contains("--preview") || qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
     QDBusConnection bus = QDBusConnection::sessionBus();
-    if (!preview && bus.isConnected() && !bus.registerService(kName)) {
+    if (!preview && bus.isConnected() && bus.interface() && bus.interface()->isServiceRegistered(kName)) {
         // Already running: a second start just opens it.
         bus.call(QDBusMessage::createMethodCall(kName, kPath, "io.github.shaddickdev.Origami.Flyout1", "Show")
                  << QStringLiteral("themes"));
@@ -64,7 +65,25 @@ int main(int argc, char *argv[]) {
         return app.exec();
     }
 
+    // Register object before acquiring the bus name so early calls never hit UnknownObject.
     bus.registerObject(kPath, &window, QDBusConnection::ExportScriptableSlots);
+    if (bus.isConnected() && !bus.registerService(kName)) {
+        bus.call(QDBusMessage::createMethodCall(kName, kPath, "io.github.shaddickdev.Origami.Flyout1", "Show")
+                 << QStringLiteral("themes"));
+        return 0;
+    }
+    Hotkey::installQuitSignals();
+    // Start origamid if it isn't running yet, so themes and wallpapers are ready on first open.
+    QObject::connect(client, &OrigamiClient::statusChanged, client, [client] {
+        static bool tried = false;
+        if (client->status() == OrigamiClient::Status::Missing && !tried) {
+            tried = true;
+            client->start();
+        }
+    });
+    if (client->status() == OrigamiClient::Status::Missing)
+        client->start();
+
     // Super+P (P for picker), unless something else has it.
     Hotkey key(QStringLiteral("SUPER + P"), 64, QStringLiteral("P"),
                QStringLiteral("busctl --user call %1 %2 io.github.shaddickdev.Origami.Flyout1 Toggle").arg(kName, kPath),

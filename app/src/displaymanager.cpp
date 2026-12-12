@@ -676,6 +676,11 @@ DisplayManager::DisplayManager(OrigamiClient *client, QWidget *parent) : QWidget
         m_body->setMaximumHeight(int(t * m_body->sizeHint().height()));
         m_body->setVisible(t > 0.001);
     });
+    connect(&m_drop, &Spring::settled, this, [this] {
+        // Once open, let m_body grow freely (e.g. when the confirmation bar appears).
+        if (m_open)
+            m_body->setMaximumHeight(QWIDGETSIZE_MAX);
+    });
     m_drop.snap(0);
     m_body->setMaximumHeight(0);
     m_body->hide();
@@ -721,6 +726,8 @@ void DisplayManager::setOpen(bool open) {
     m_open = open;
     if (open)
         m_client->refreshDisplays();
+    else if (m_body->isVisible())
+        m_body->setMaximumHeight(m_body->height());
     m_drop.setTarget(open ? 1 : 0);
 }
 

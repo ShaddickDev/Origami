@@ -686,19 +686,31 @@ void DBusOrigamiClient::wallpaperCall(const QString &method, const QVariantList 
         w->deleteLater();
         QDBusPendingReply<uint> reply = *w;
         if (reply.isError()) {
-            if (kind.startsWith("set:"))
+            const QString err = reply.error().message();
+            if (kind.startsWith("set:")) {
                 setSettingWallpaper({});
-            if (kind == "theme")
+                emit wallpaperSet(kind.mid(4), false, err);
+                return;
+            }
+            if (kind == "theme") {
                 m_makingTheme = false;
+                emit themeMade({}, false, err);
+                emit savedWallpapersChanged();
+                return;
+            }
+            if (kind.startsWith("moving:") || kind.startsWith("moving-more:")) {
+                emit movingProblem(kind.section(':', 1), err);
+                return;
+            }
             if (kind.startsWith("catalog")) {
-                emit catalogProblem(reply.error().message());
+                emit catalogProblem(err);
                 return;
             }
             if (kind.startsWith("install:") || kind.startsWith("remove:")) {
-                emit catalogThemeDone(kind.section(':', 1), kind.startsWith("install:"), false, reply.error().message());
+                emit catalogThemeDone(kind.section(':', 1), kind.startsWith("install:"), false, err);
                 return;
             }
-            emit wallpaperProblem(reply.error().message());
+            emit wallpaperProblem(err);
             return;
         }
         // Only the newest search counts: an older one answering late is dropped.
@@ -708,9 +720,13 @@ void DBusOrigamiClient::wallpaperCall(const QString &method, const QVariantList 
         if (kind.startsWith("catalog"))
             for (auto it = m_wallpaperTokens.begin(); it != m_wallpaperTokens.end();)
                 it = it.value().startsWith("catalog") ? m_wallpaperTokens.erase(it) : std::next(it);
-        if (kind.startsWith("moving"))
+        if (kind.startsWith("moving:") || kind.startsWith("moving-more:")) {
+            const QString provider = kind.section(':', 1);
             for (auto it = m_wallpaperTokens.begin(); it != m_wallpaperTokens.end();)
-                it = it.value().startsWith("moving") ? m_wallpaperTokens.erase(it) : std::next(it);
+                it = ((it.value() == "moving:" + provider) || (it.value() == "moving-more:" + provider))
+                         ? m_wallpaperTokens.erase(it)
+                         : std::next(it);
+        }
         m_wallpaperTokens.insert(reply.value(), kind);
         if (m_early.contains(reply.value())) {
             const Early e = m_early.take(reply.value());
@@ -844,7 +860,8 @@ void DBusOrigamiClient::forgetProfile(const QString &name) {
 }
 
 void DBusOrigamiClient::searchMoving(const QString &provider, const QString &query, int page) {
-    wallpaperCall("MovingSearch", {provider, query, uint(qMax(1, page))}, page > 1 ? "moving-more" : "moving");
+    wallpaperCall("MovingSearch", {provider, query, uint(qMax(1, page))},
+                  (page > 1 ? "moving-more:" : "moving:") + provider);
 }
 
 void DBusOrigamiClient::setMoving(const QString &provider, const QString &id) {
@@ -861,7 +878,7 @@ void DBusOrigamiClient::setPexelsKey(const QString &key) {
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this, key](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         if (w->isError())
-            emit movingProblem(w->error().message());
+            emit movingProblem(QString(), w->error().message());
         else
             setHasPexelsKey(!key.trimmed().isEmpty());
     });
@@ -936,9 +953,10 @@ void DBusOrigamiClient::onWallpapersDone(uint token, bool ok, const QString &err
         return;
     }
     const QString kind = m_wallpaperTokens.take(token);
-    if (kind == "moving" || kind == "moving-more") {
+    if (kind.startsWith("moving:") || kind.startsWith("moving-more:")) {
+        const QString provider = kind.section(':', 1);
         if (!ok) {
-            emit movingProblem(error);
+            emit movingProblem(provider, error);
             return;
         }
         QList<MovingClip> clips;
@@ -947,7 +965,7 @@ void DBusOrigamiClient::onWallpapersDone(uint token, bool ok, const QString &err
             clips.append({o["provider"].toString(), o["id"].toString(), o["title"].toString(), o["page"].toString(),
                           o["thumb"].toString(), o["saved"].toString()});
         }
-        emit movingFound(clips, kind == "moving-more");
+        emit movingFound(provider, clips, kind.startsWith("moving-more:"));
         return;
     }
     if (kind == "catalog" || kind == "catalog-more") {
@@ -964,7 +982,8 @@ void DBusOrigamiClient::onWallpapersDone(uint token, bool ok, const QString &err
     }
     if (kind == "theme") {
         m_makingTheme = false;
-        const QString id = QJsonDocument::fromJson("[" + json.toUtf8() + "]").array().first().toString();
+        const QJsonArray arr = ok ? QJsonDocument::fromJson("[" + json.toUtf8() + "]").array() : QJsonArray();
+        const QString id = arr.isEmpty() ? QString() : arr.at(0).toString();
         emit themeMade(id, ok, error);
         emit savedWallpapersChanged();
         refreshThemes();
@@ -1002,7 +1021,10 @@ void DBusOrigamiClient::changePackages(const QStringList &packages, bool install
     auto *p = new QProcess(this);
     connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus st) {
         p->deleteLater();
-        emit packagesDone(st == QProcess::NormalExit && code == 0);
+        const bool ok = st == QProcess::NormalExit && code == 0;
+        refreshColors();
+        refreshShells();
+        emit packagesDone(ok);
     });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) {
@@ -1644,7 +1666,7 @@ void DemoOrigamiClient::migrateOmagami() {
 void DemoOrigamiClient::searchMoving(const QString &provider, const QString &query, int page) {
     calls << QStringLiteral("searchMoving %1 %2 %3").arg(provider, query).arg(page);
     if (provider.startsWith("pexels") && !hasPexelsKey()) {
-        emit movingProblem(QStringLiteral("Pexels needs your free API key, from pexels.com/api"));
+        emit movingProblem(provider, QStringLiteral("Pexels needs your free API key, from pexels.com/api"));
         return;
     }
     // Made-up clips, their stills drawn like the demo's pictures.
@@ -1654,7 +1676,7 @@ void DemoOrigamiClient::searchMoving(const QString &provider, const QString &que
     for (int i = 0; i < 6 && i < stills.size(); ++i)
         clips.append({provider, QString::number(1000 * page + i), QString::fromLatin1(names[i]),
                       QStringLiteral("https://example.com/%1").arg(i), stills[i].thumb, {}});
-    emit movingFound(clips, page > 1);
+    emit movingFound(provider, clips, page > 1);
 }
 
 void DemoOrigamiClient::setMoving(const QString &provider, const QString &id) {

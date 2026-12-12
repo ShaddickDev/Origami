@@ -72,11 +72,19 @@ impl Source {
         }
     }
 
-    /// The archive's members worth keeping.
+    /// The archive's required members worth keeping.
     fn members(self) -> &'static [&'static str] {
         match self {
             Source::Tinted => &["*/base16/*.yaml"],
-            Source::Noctalia => &["*/*/*.json", "*/*/preview-*.png"],
+            Source::Noctalia => &["*/*/*.json"],
+        }
+    }
+
+    /// Optional archive members (may match zero files without failing unpack).
+    fn optional_members(self) -> &'static [&'static str] {
+        match self {
+            Source::Tinted => &[],
+            Source::Noctalia => &["*/*/preview-*.png"],
         }
     }
 }
@@ -300,6 +308,21 @@ impl Palettes {
             ])
             .args(source.members());
         let ok = tar.output().map(|o| o.status.success()).unwrap_or(false);
+        if ok && !source.optional_members().is_empty() {
+            let _ = Command::new("tar")
+                .arg("-xzf")
+                .arg(&archive)
+                .arg("-C")
+                .arg(&fresh_dir)
+                .args([
+                    "--strip-components=1",
+                    "--no-same-owner",
+                    "--no-same-permissions",
+                    "--wildcards",
+                ])
+                .args(source.optional_members())
+                .output();
+        }
         let _ = fs::remove_file(&archive);
         if !ok {
             let _ = fs::remove_dir_all(&fresh_dir);
@@ -533,6 +556,8 @@ impl Palettes {
         }
         if p.light {
             fs::write(dir.join("light.mode"), "").at(&dir)?;
+        } else {
+            let _ = fs::remove_file(dir.join("light.mode"));
         }
         self.desktop.omarchy_theme("set", &p.id)?;
         Ok(p.id)

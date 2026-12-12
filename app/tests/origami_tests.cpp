@@ -577,8 +577,14 @@ private slots:
         // translate is in it, as itself or, when counted, as its English
         // plural forms, and nothing else is.
         const QString sources = QFileInfo(QFINDTESTDATA("../src/main.cpp")).absolutePath();
+        const QString shellSources = QDir(sources).cleanPath(sources + "/../../shell/src");
         QStringList problems;
-        const QMap<QString, bool> used = translatables(sources, &problems);
+        QMap<QString, bool> used = translatables(sources, &problems);
+        if (QDir(shellSources).exists()) {
+            const QMap<QString, bool> shellUsed = translatables(shellSources, &problems);
+            for (auto it = shellUsed.begin(); it != shellUsed.end(); ++it)
+                used.insert(it.key(), used.value(it.key(), false) || it.value());
+        }
         const QJsonObject english = readCatalog(sources + "/i18n/en.json");
         for (auto it = used.begin(); it != used.end(); ++it) {
             const QJsonValue value = english.value(it.key());
@@ -926,9 +932,12 @@ private slots:
         // An Openverse id has dashes; its tile still knows it's the background.
         const QString id = "7bcef141-5db4-4d4b-874d-0250c616894c";
         QList<OrigamiClient::MovingClip> clips{{"openverse", id, "Brook, by Jo (CC BY-SA)", "https://openverse.org/image/" + id, {}, {}}};
-        emit client.movingFound(clips, false);
+        emit client.movingFound("openverse", clips, false);
         WallTile *tile = still->results()->tile(id);
         QVERIFY(tile);
+        // Results for another provider (e.g. a sibling MovingBrowser) must not wipe these tiles.
+        emit client.movingFound("motionbgs", {{"motionbgs", "99", "Rain", "https://motionbgs.com/99", {}, {}}}, false);
+        QVERIFY(still->results()->tile(id));
         emit tile->picked();
         QCOMPARE(client.calls.last(), "setMoving openverse " + id);
         QVERIFY(tile->isCurrent());
@@ -1665,11 +1674,28 @@ private slots:
             window.setSearch(&search);
             QTest::keyClick(&window, Qt::Key_K, Qt::ControlModifier);
             QVERIFY(window.spotlight()->isOpen());
+            // Esc inside Spotlight must dismiss Spotlight, not be eaten by MainWindow's help shortcut.
+            QTest::keyClick(window.spotlight()->view()->field(), Qt::Key_Escape);
+            QVERIFY(!window.spotlight()->isOpen());
+            QTest::keyClick(&window, Qt::Key_K, Qt::ControlModifier);
+            QVERIFY(window.spotlight()->isOpen());
             QTest::keyClicks(window.spotlight()->view()->field(), "glass");
             QCOMPARE(window.spotlight()->view()->hits().first().kind, Hit::Page);
             QTest::keyClick(window.spotlight()->view()->field(), Qt::Key_Return);
             QVERIFY(!window.spotlight()->isOpen());
             QCOMPARE(window.pageId(window.page()), QString("glass"));
+            // motion.pauseFor persists and Settings::reload() picks up external edits.
+            QVERIFY(settings.set("motion.pauseFor", "mpv obs"));
+            QCOMPARE(settings.text("motion.pauseFor"), QString("mpv obs"));
+            QVERIFY(settings.flush());
+            {
+                QFile f(settings.path());
+                QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+                f.write(R"({"motion.pauseFor":"vlc","frames.gapsIn":12})");
+            }
+            settings.reload();
+            QCOMPARE(settings.text("motion.pauseFor"), QString("vlc"));
+            QCOMPARE(settings.intValue("frames.gapsIn"), 12);
             window.ShowPage("spotlight");
             QCOMPARE(window.pageId(window.page()), QString("spotlight"));
             auto *spotSwitch = window.pages()->page(window.page())->findChild<FoldRow *>();

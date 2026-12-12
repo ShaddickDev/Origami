@@ -57,6 +57,8 @@ public:
     QString problem() const { return m_problem; }
     // Writes now instead of after the short pause that batches a drag.
     bool flush();
+    // Re-reads settings.json from disk after origamid updates it (profile load, migration).
+    void reload();
     // For a reader such as the bar: follow the file as the app saves it,
     // never writing it. Changes arrive as changed(), with no undo steps.
     void follow();

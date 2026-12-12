@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Origami Flyout
-Comment=Pick a theme or a wallpaper on Super + Alt + Period
+Comment=Pick a theme or a wallpaper on Super + P
 Exec=origami-flyout
 Icon=origami
 NoDisplay=true

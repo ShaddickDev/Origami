@@ -5,10 +5,12 @@
 #include <QLineEdit>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QVBoxLayout>
 
 #include "chrome.h"
 #include "displaymanager.h"
+#include "home.h"
 #include "prismmark.h"
 #include "style.h"
 
@@ -67,25 +69,32 @@ WallpaperColors::WallpaperColors(OrigamiClient *client, QWidget *parent) : Card(
         if (!m_waiting)
             return;
         m_waiting = false;
-        if (ok && m_client->hasMatugen())
+        if (ok) {
+            m_requestedMode = m_wanted;
             m_client->setColorsMode(m_wanted, {"matugen"});
-        else
+        } else {
             emit said(tr("Matugen wasn't installed, so wallpaper colours stay as they were."), true);
+        }
         refresh();
     });
     connect(client, &OrigamiClient::colorsDone, this, [this](bool ok, const QString &error) {
+        const QString requested = std::exchange(m_requestedMode, {});
         if (!ok) {
             emit said(error, true);
             return;
         }
-        if (m_client->colorsMode() != "off")
+        if (requested != "off" && m_client->colorsMode() != "off")
             return;
         // Off: Matugen may go too, if Origami installed it and nothing needs it.
-        m_client->colorsLeftovers([this](const QStringList &left) {
-            if (!left.isEmpty())
-                ask(tr("Matugen was installed for wallpaper colours and nothing else needs it. Remove it too? pacman "
-                       "asks for your password in a terminal."),
-                    tr("Remove Matugen"), [this, left] { m_client->changePackages(left, false); });
+        QPointer<WallpaperColors> self(this);
+        m_client->colorsLeftovers([self](const QStringList &left) {
+            if (self && !left.isEmpty())
+                self->ask(tr("Matugen was installed for wallpaper colours and nothing else needs it. Remove it too? pacman "
+                             "asks for your password in a terminal."),
+                          tr("Remove Matugen"), [self, left] {
+                              if (self)
+                                  self->m_client->changePackages(left, false);
+                          });
         });
     });
     refresh();
@@ -114,6 +123,7 @@ void WallpaperColors::pick(const QString &mode) {
             });
         return;
     }
+    m_requestedMode = mode;
     m_client->setColorsMode(mode, {});
 }
 
@@ -159,10 +169,21 @@ void WallpaperColors::paintEvent(QPaintEvent *event) {
     }
 }
 
-WallTile::WallTile(const QString &id, const QString &thumb, QWidget *parent) : Tactile(parent), m_id(id) {
+WallTile::WallTile(const QString &id, const QString &thumb, QWidget *parent)
+    : Tactile(parent), m_id(id), m_thumbPath(thumb) {
     setFocusPolicy(Qt::StrongFocus);
     setCursor(Qt::PointingHandCursor);
-    m_thumb.load(thumb);
+    if (!m_thumbPath.isEmpty()) {
+        m_thumb = Thumbs::get().image(m_thumbPath);
+        if (m_thumb.isNull()) {
+            connect(&Thumbs::get(), &Thumbs::loaded, this, [this](const QString &path) {
+                if (path == m_thumbPath) {
+                    m_thumb = Thumbs::get().image(m_thumbPath);
+                    update();
+                }
+            });
+        }
+    }
     setAccessibleName(tr("Wallpaper %1").arg(id));
 }
 
@@ -204,7 +225,7 @@ void WallTile::paintEvent(QPaintEvent *) {
     } else {
         // Fills the tile, cropped from the middle.
         const QSizeF s = QSizeF(m_thumb.size()).scaled(r.size(), Qt::KeepAspectRatioByExpanding);
-        p.drawPixmap(QRectF(r.center() - QPointF(s.width() / 2, s.height() / 2), s), m_thumb, m_thumb.rect());
+        p.drawImage(QRectF(r.center() - QPointF(s.width() / 2, s.height() / 2), s), m_thumb, m_thumb.rect());
     }
     // A strip along the bottom for the caption.
     const QRectF strip(r.left(), r.bottom() - 26, r.width(), 26);

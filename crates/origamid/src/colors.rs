@@ -299,6 +299,15 @@ impl Colors {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| Error(format!("could not run matugen: {e}")))?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Error("could not read matugen output".into()))?;
+        let reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut stdout, &mut buf);
+            buf
+        });
         let started = Instant::now();
         loop {
             if child.try_wait()?.is_some() {
@@ -307,12 +316,14 @@ impl Colors {
             if started.elapsed() > Duration::from_secs(60) {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = reader.join();
                 return fail("Matugen took too long with that picture");
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        let out = child.wait_with_output()?;
-        let v: Value = serde_json::from_slice(&out.stdout)
+        let _ = child.wait()?;
+        let stdout_bytes = reader.join().unwrap_or_default();
+        let v: Value = serde_json::from_slice(&stdout_bytes)
             .map_err(|_| Error("Matugen couldn't read that picture".into()))?;
         palette_from(&v, light)
     }
@@ -394,19 +405,25 @@ impl Colors {
         let Some(picture) = self.desktop.current_background() else {
             return Ok(Vec::new());
         };
-        if !force && r.source.as_ref() == Some(&picture) {
-            return Ok(Vec::new());
-        }
-        // Remembered even when nothing comes of it, so it isn't tried again.
-        r.source = Some(picture.clone());
-        self.save(&r)?;
-        if is_video(&picture) {
-            return Ok(vec!["the background is a video, so the colours stay".into()]);
-        }
         let light = match r.mode {
             Mode::Everything => r.light,
             _ => self.desktop.current_theme_light(),
         };
+        if !force
+            && r.source.as_ref() == Some(&picture)
+            && (r.mode != Mode::Origami || r.light == light)
+        {
+            return Ok(Vec::new());
+        }
+        // Remembered even when nothing comes of it, so it isn't tried again.
+        r.source = Some(picture.clone());
+        if r.mode == Mode::Origami {
+            r.light = light;
+        }
+        self.save(&r)?;
+        if is_video(&picture) {
+            return Ok(vec!["the background is a video, so the colours stay".into()]);
+        }
         let palette = self.palette(&picture, light)?;
         let text = toml_text(&palette);
         match r.mode {

@@ -816,6 +816,18 @@ fn lock_styles_reach_hyprlock_and_swaylock_and_leave_no_trace() {
 }
 
 #[test]
+fn omarchy_lock_never_writes_hyprlock_even_with_hyprland_running() {
+    let home = Home::new(true);
+    home.settings(r#"{"lock.style": "paper"}"#);
+    // Simulate a real Omarchy desktop where both Omarchy and Hyprland are active.
+    home.run_on(Some("hyprland"), &["module", "add", "origami.lock"]);
+    assert!(home.path(".config/omarchy/shell.toml").exists());
+    assert!(!home.path(".config/hypr/origami-hyprlock.conf").exists());
+    assert!(!home.path(".config/hypr/hyprlock.conf").exists());
+    home.run_on(Some("hyprland"), &["uninstall"]);
+}
+
+#[test]
 fn the_organiser_sets_niri_column_widths_and_leaves_no_trace() {
     let home = Home::new(false);
     let config = home.path(".config/niri/config.kdl");
@@ -826,9 +838,12 @@ fn the_organiser_sets_niri_column_widths_and_leaves_no_trace() {
     let kdl = fs::read_to_string(home.path(".config/niri/origami-organiser.kdl")).unwrap();
     assert!(kdl.contains("Mod+Ctrl+Alt+Up hotkey-overlay-title=\"Column fills the display\" { maximize-column; }"), "{kdl}");
     assert_eq!(kdl.matches('{').count(), kdl.matches('}').count());
-    assert!(fs::read_to_string(&config)
-        .unwrap()
-        .contains("include \"origami-organiser.kdl\""));
+    let cfg = fs::read_to_string(&config).unwrap();
+    assert!(
+        cfg.contains("// >>> origami: organiser") && !cfg.contains("# >>>"),
+        "niri config.kdl must use // comments: {cfg}"
+    );
+    assert!(cfg.contains("include \"origami-organiser.kdl\""));
     assert!(!home.path(".local/state/omarchy").exists());
     home.run_on(Some("niri"), &["uninstall"]);
     let mut after = home.snapshot();

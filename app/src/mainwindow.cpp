@@ -97,6 +97,28 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
                 const auto back = [this] { undo(); };
                 m_toast->say(tr("Wearing %1").arg(name), previous.isEmpty() ? std::function<void()>() : back);
             });
+    // Reload settings quietly whenever origamid writes settings.json directly
+    // (profile load or Omagami migration) so UI stays in sync and doesn't clobber them.
+    connect(m_client, &OrigamiClient::profileDone, this, [this](const QString &what, const QString &, bool ok, const QString &) {
+        if (what == "load" && ok) {
+            m_quiet = true;
+            m_settings->reload();
+            m_quiet = false;
+        }
+    });
+    connect(m_client, &OrigamiClient::omagamiMigrated, this, [this](bool ok, const QStringList &, const QString &) {
+        if (ok) {
+            m_quiet = true;
+            m_settings->reload();
+            m_quiet = false;
+        }
+    });
+    connect(m_client, &OrigamiClient::loginDone, this, [this](bool on, bool ok, const QString &error) {
+        if (!ok)
+            m_toast->say(error.isEmpty() ? tr("Couldn't change the login screen") : error, {}, true);
+        else
+            m_toast->say(on ? tr("Origami's login screen is on") : tr("SDDM's own login screen is back"));
+    });
 
     // Keys, all bound to this window.
     const auto key = [this](const QKeySequence &seq, auto slot) {

@@ -108,6 +108,14 @@ DayAndNight::DayAndNight(Settings *settings, OrigamiClient *client, QWidget *par
         if (k == "themes.timeOfDay") {
             on->fold()->setChecked(m_settings->boolValue(k));
             m_details->setVisible(m_settings->boolValue(k));
+        } else if (k == "themes.day") {
+            m_day->setCurrent(m_settings->text(k));
+        } else if (k == "themes.night") {
+            m_night->setCurrent(m_settings->text(k));
+        } else if (k == "themes.dayStarts") {
+            m_dayStarts->setText(m_settings->text(k));
+        } else if (k == "themes.nightStarts") {
+            m_nightStarts->setText(m_settings->text(k));
         }
     });
     connect(client, &OrigamiClient::themesChanged, this, &DayAndNight::refreshThemes);

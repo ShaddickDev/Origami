@@ -1,10 +1,12 @@
 #include "flyoutview.h"
 
+#include <QFontMetricsF>
 #include <QKeyEvent>
 #include <algorithm>
 #include <QPainter>
 #include <QPainterPath>
 
+#include "home.h"
 #include "style.h"
 
 static constexpr qreal kCardW = 220, kCardH = 138, kGap = 18, kTop = 74;
@@ -14,6 +16,7 @@ FlyoutView::FlyoutView(OrigamiClient *client, QWidget *parent) : QWidget(parent)
     setAttribute(Qt::WA_TranslucentBackground);
     setAccessibleName(tr("Flyout picker"));
     connect(&m_slide, &Spring::changed, this, qOverload<>(&QWidget::update));
+    connect(&Thumbs::get(), &Thumbs::loaded, this, qOverload<>(&QWidget::update));
     connect(client, &OrigamiClient::themesChanged, this, &FlyoutView::rebuild);
     connect(client, &OrigamiClient::savedWallpapersChanged, this, &FlyoutView::rebuild);
     rebuild();
@@ -84,17 +87,27 @@ void FlyoutView::use() {
     emit finished();
 }
 
-QPixmap FlyoutView::picture(const QString &path) {
+QImage FlyoutView::picture(const QString &path) {
     if (path.isEmpty())
         return {};
-    auto it = m_pictures.find(path);
-    if (it == m_pictures.end()) {
-        QPixmap p(path);
-        if (!p.isNull())
-            p = p.scaled(QSize(int(kCardW * 2), int(kCardH * 2)), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        it = m_pictures.insert(path, p);
+    return Thumbs::get().image(path);
+}
+
+QRectF FlyoutView::tabRect(int tab) const {
+    const Style &st = Style::get();
+    const QRectF panel = QRectF(rect()).adjusted(8, 6, -8, -12);
+    const bool rtl = layoutDirection() == Qt::RightToLeft;
+    const QFontMetricsF fm(st.font(15, QFont::Bold));
+    const QString names[2] = {tr("Themes"), tr("Wallpapers")};
+    qreal x = rtl ? panel.right() - 26 : panel.left() + 26;
+    for (int t = 0; t < 2; ++t) {
+        const qreal w = fm.horizontalAdvance(names[t]);
+        const QRectF r(rtl ? x - w : x, panel.top() + 18, w, 24);
+        if (t == tab)
+            return r;
+        x += rtl ? -(w + 22) : w + 22;
     }
-    return *it;
+    return {};
 }
 
 QRectF FlyoutView::cardRect(int index) const {
@@ -169,7 +182,7 @@ void FlyoutView::paintEvent(QPaintEvent *) {
         card.addRoundedRect(r, radius, radius);
         p.save();
         p.setClipPath(card, Qt::IntersectClip);
-        const QPixmap pic = picture(m_items[i].picture);
+        const QImage pic = picture(m_items[i].picture);
         if (pic.isNull() && m_tab == Themes) {
             // No picture: the theme's own colours, its background with a
             // band of its palette.
@@ -192,7 +205,7 @@ void FlyoutView::paintEvent(QPaintEvent *) {
             p.fillRect(r, st.paperHi());
         } else {
             const QSizeF s = QSizeF(pic.size()).scaled(r.size(), Qt::KeepAspectRatioByExpanding);
-            p.drawPixmap(QRectF(r.center() - QPointF(s.width() / 2, s.height() / 2), s), pic, pic.rect());
+            p.drawImage(QRectF(r.center() - QPointF(s.width() / 2, s.height() / 2), s), pic, pic.rect());
         }
         if (!on)
             p.fillRect(r, Style::alpha(st.paper(), 0.35));
@@ -246,6 +259,12 @@ void FlyoutView::keyPressEvent(QKeyEvent *event) {
 }
 
 void FlyoutView::mouseReleaseEvent(QMouseEvent *event) {
+    for (int t = 0; t < 2; ++t) {
+        if (tabRect(t).adjusted(-6, -6, 6, 8).contains(event->position())) {
+            setTab(t == 0 ? Themes : Wallpapers);
+            return;
+        }
+    }
     for (int i = 0; i < m_items.size(); ++i)
         if (cardRect(i).contains(event->position())) {
             if (i == m_chosen)

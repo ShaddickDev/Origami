@@ -19,7 +19,7 @@ protected:
 
 private:
     OrigamiClient::CatalogTheme m_theme;
-    QPixmap m_preview;
+    QImage m_preview;
     bool m_inUse = false, m_chosen = false;
 };
 

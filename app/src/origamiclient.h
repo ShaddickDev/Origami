@@ -277,8 +277,8 @@ signals:
     void wallpapersFound(const OrigamiClient::WallpaperPage &page, bool more);
     void wallpaperProblem(const QString &error);
     void savedWallpapersChanged();
-    void movingFound(const QList<OrigamiClient::MovingClip> &clips, bool more);
-    void movingProblem(const QString &error);
+    void movingFound(const QString &provider, const QList<OrigamiClient::MovingClip> &clips, bool more);
+    void movingProblem(const QString &provider, const QString &error);
     void pexelsKeyChanged();
     void choiceFound(const QString &kind, const OrigamiClient::Choice &choice);
     void choiceDone(const QString &kind, bool ok, const QString &error);

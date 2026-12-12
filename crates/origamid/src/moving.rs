@@ -246,7 +246,11 @@ pub fn parse_pexels(v: &Value) -> Vec<Clip> {
             .and_then(Value::as_str)
             .unwrap_or("");
         let image = video.get("image").and_then(Value::as_str).unwrap_or("");
-        let pexels = |u: &str| u.starts_with("https://") && u.contains(".pexels.com/");
+        let pexels = |u: &str| {
+            u.strip_prefix("https://")
+                .and_then(|rest| rest.split('/').next())
+                .is_some_and(|host| !host.contains('@') && host.ends_with(".pexels.com"))
+        };
         if !pexels(link) || !pexels(image) {
             continue;
         }
@@ -332,21 +336,28 @@ pub fn parse_pexels_photos(v: &Value) -> Vec<Clip> {
 }
 
 /// A small copy of a Wikimedia Commons picture, made by Wikimedia (Openverse's
-/// own thumbnails fail for Commons).
+/// own thumbnails fail for Commons). Only raster pictures: SVGs and TIFFs use
+/// different thumb filenames on Commons.
 fn commons_thumb(url: &str) -> Option<String> {
     const COMMONS: &str = "https://upload.wikimedia.org/wikipedia/commons/";
     let rest = url.strip_prefix(COMMONS)?;
     let mut parts = rest.splitn(3, '/');
     let (a, b, name) = (parts.next()?, parts.next()?, parts.next()?);
     let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|c| c.is_ascii_hexdigit());
-    if !hex(a, 1) || !hex(b, 2) || name.is_empty() || name.contains(['/', '?', '#']) {
+    let ext = name.rsplit('.').next()?.to_ascii_lowercase();
+    if !hex(a, 1)
+        || !hex(b, 2)
+        || name.is_empty()
+        || name.contains(['/', '?', '#'])
+        || !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp")
+    {
         return None;
     }
     Some(format!("{COMMONS}thumb/{a}/{b}/{name}/500px-{name}"))
 }
 
-/// Openverse's results: safe, landscape, over https, with title, creator and
-/// licence for the credit.
+/// Openverse's results: safe, landscape, raster, over https, with title, creator
+/// and licence for the credit.
 pub fn parse_openverse(v: &Value) -> Vec<Clip> {
     let mut out = Vec::new();
     for r in v
@@ -358,7 +369,10 @@ pub fn parse_openverse(v: &Value) -> Vec<Clip> {
         let text = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("");
         let id = text("id");
         let (url, thumb) = (text("url"), text("thumbnail"));
+        let ft = text("filetype").to_ascii_lowercase();
+        let raster = ft.is_empty() || matches!(ft.as_str(), "jpg" | "jpeg" | "png" | "webp");
         if !valid_uuid(id)
+            || !raster
             || r.get("mature").and_then(Value::as_bool).unwrap_or(false)
             || !url.starts_with("https://")
             || !thumb.starts_with("https://api.openverse.org/")
@@ -473,19 +487,34 @@ impl Moving {
         let page = page.clamp(1, 50);
         let mut clips = match provider {
             Provider::MotionBgs => {
-                let url = if q.is_empty() && page == 1 {
-                    "https://motionbgs.com/".to_string()
-                } else if q.is_empty() {
-                    format!("https://motionbgs.com/{page}/")
+                let raw_q = query.trim();
+                let single_tag = !raw_q.is_empty()
+                    && raw_q
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-');
+                if !raw_q.is_empty() && !single_tag && page > 1 {
+                    // Multi-word searches on MotionBGs ignore `&page=N` and repeat page 1.
+                    Vec::new()
                 } else {
-                    format!("https://motionbgs.com/search?q={q}&page={page}")
-                };
-                let body = get_with("MotionBGs", &url, None, MAX_PAGE)?;
-                let clips = parse_motionbgs(&String::from_utf8_lossy(&body));
-                if clips.is_empty() && page == 1 {
-                    return fail("MotionBGs' page didn't look as expected: it may have changed");
+                    let url = if q.is_empty() && page == 1 {
+                        "https://motionbgs.com/".to_string()
+                    } else if q.is_empty() {
+                        format!("https://motionbgs.com/{page}/")
+                    } else if single_tag && page > 1 {
+                        format!(
+                            "https://motionbgs.com/tag:{}/{page}/",
+                            raw_q.to_ascii_lowercase()
+                        )
+                    } else {
+                        format!("https://motionbgs.com/search?q={q}")
+                    };
+                    let body = get_with("MotionBGs", &url, None, MAX_PAGE)?;
+                    let clips = parse_motionbgs(&String::from_utf8_lossy(&body));
+                    if clips.is_empty() && q.is_empty() && page == 1 {
+                        return fail("MotionBGs' page didn't look as expected: it may have changed");
+                    }
+                    clips
                 }
-                clips
             }
             Provider::Pexels => {
                 let key = self.pexels_key().ok_or_else(|| {
@@ -527,7 +556,7 @@ impl Moving {
             }
             Provider::Openverse => {
                 let mut url = format!(
-                    "https://api.openverse.org/v1/images/?page_size=20&page={page}&aspect_ratio=wide&size=large&mature=false"
+                    "https://api.openverse.org/v1/images/?page_size=20&page={page}&aspect_ratio=wide&size=large&mature=false&extension=jpg,png,webp"
                 );
                 if !q.is_empty() {
                     url.push_str(&format!("&q={q}"));
@@ -559,11 +588,19 @@ impl Moving {
         if fs::create_dir_all(&dir).is_err() {
             return;
         }
-        let path = |c: &Clip| dir.join(format!("{}-{}.jpg", c.provider, c.id));
+        let stem = |c: &Clip| format!("{}-{}", c.provider, c.id);
+        let existing = |c: &Clip| {
+            let s = stem(c);
+            ["jpg", "png", "webp"]
+                .iter()
+                .map(|ext| dir.join(format!("{s}.{ext}")))
+                .find(|p| p.is_file())
+        };
+        let part_of = |c: &Clip| dir.join(format!("{}.part", stem(c)));
         // Six at a time first; then one at a time for any a site turned away
         // for asking too fast (Wikimedia does).
         for parallel in [6, 1] {
-            let missing: Vec<&Clip> = clips.iter().filter(|c| !path(c).is_file()).collect();
+            let missing: Vec<&Clip> = clips.iter().filter(|c| existing(c).is_none()).collect();
             let (false, Ok(curl)) = (missing.is_empty(), curl()) else {
                 break;
             };
@@ -579,10 +616,7 @@ impl Moving {
                 args.extend([
                     c.thumb_url.clone(),
                     "--output".into(),
-                    path(c)
-                        .with_extension("part")
-                        .to_string_lossy()
-                        .into_owned(),
+                    part_of(c).to_string_lossy().into_owned(),
                 ]);
             }
             let _ = Command::new(curl)
@@ -592,20 +626,24 @@ impl Moving {
                 .stderr(Stdio::null())
                 .status();
             for c in &missing {
-                let part = path(c).with_extension("part");
+                let part = part_of(c);
                 match fs::read(&part) {
-                    Ok(b) if picture_kind(&b).is_some() => {
-                        let _ = fs::rename(&part, path(c));
+                    Ok(b) => {
+                        if let Some(ext) = picture_kind(&b) {
+                            let dest = dir.join(format!("{}.{ext}", stem(c)));
+                            let _ = fs::rename(&part, dest);
+                        } else {
+                            let _ = fs::remove_file(&part);
+                        }
                     }
-                    _ => {
+                    Err(_) => {
                         let _ = fs::remove_file(&part);
                     }
                 }
             }
         }
         for c in clips {
-            let p = path(c);
-            c.thumb = p.is_file().then_some(p);
+            c.thumb = existing(c);
         }
     }
 

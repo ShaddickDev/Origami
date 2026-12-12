@@ -1,10 +1,49 @@
 #include "hotkey.h"
 
+#include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QProcess>
+#include <QSocketNotifier>
 #include <QStandardPaths>
+
+#include <csignal>
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace {
+int g_quitPipe[2] = {-1, -1};
+
+void handleQuitSignal(int) {
+    char b = 1;
+    if (g_quitPipe[0] >= 0) {
+        const ssize_t ignored = ::write(g_quitPipe[0], &b, sizeof(b));
+        (void)ignored;
+    }
+}
+} // namespace
+
+void Hotkey::installQuitSignals() {
+    if (g_quitPipe[0] >= 0)
+        return;
+    if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, g_quitPipe) != 0)
+        return;
+    auto *notifier = new QSocketNotifier(g_quitPipe[1], QSocketNotifier::Read, qApp);
+    QObject::connect(notifier, &QSocketNotifier::activated, qApp, [notifier] {
+        notifier->setEnabled(false);
+        char buf[16];
+        while (::read(g_quitPipe[1], buf, sizeof(buf)) > 0) {}
+        QCoreApplication::quit();
+    });
+    struct sigaction sa {};
+    sa.sa_handler = handleQuitSignal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGINT, &sa, nullptr);
+}
 
 Hotkey::Hotkey(const QString &keys, int modmask, const QString &key, const QString &command, const QString &description,
                bool release, QObject *parent)
@@ -53,19 +92,56 @@ void Hotkey::listen() {
 
 void Hotkey::bind() {
     // Look first: the key might be Omarchy's now, after an update.
+    const quint64 gen = ++m_generation;
     auto *look = new QProcess(this);
-    connect(look, &QProcess::finished, this, [this, look] {
+    connect(look, &QProcess::errorOccurred, this, [this, look, gen](QProcess::ProcessError err) {
+        if (err != QProcess::FailedToStart)
+            return;
         look->deleteLater();
+        if (gen == m_generation) {
+            m_bound = false;
+            setState(State::NoHyprland);
+        }
+    });
+    connect(look, &QProcess::finished, this, [this, look, gen](int exitCode, QProcess::ExitStatus exitStatus) {
+        look->deleteLater();
+        if (gen != m_generation)
+            return;
+        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+            m_bound = false;
+            setState(State::NoHyprland);
+            return;
+        }
+        const QByteArray raw = look->readAllStandardOutput();
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(raw, &err);
+        if (err.error != QJsonParseError::NoError || !doc.isArray()) {
+            // Never unbind/clobber an existing key when hyprctl output is unreadable.
+            m_bound = false;
+            setState(State::NoHyprland);
+            return;
+        }
         QString owner;
-        if (!isFree(look->readAllStandardOutput(), m_modmask, m_key, m_description, &owner)) {
+        if (!isFree(raw, m_modmask, m_key, m_description, &owner)) {
             m_bound = false;
             setState(State::Taken, owner);
             return;
         }
         auto *add = new QProcess(this);
-        connect(add, &QProcess::finished, this, [this, add](int code) {
+        connect(add, &QProcess::errorOccurred, this, [this, add, gen](QProcess::ProcessError perr) {
+            if (perr != QProcess::FailedToStart)
+                return;
             add->deleteLater();
-            m_bound = code == 0;
+            if (gen == m_generation) {
+                m_bound = false;
+                setState(State::NoHyprland);
+            }
+        });
+        connect(add, &QProcess::finished, this, [this, add, gen](int code, QProcess::ExitStatus status) {
+            add->deleteLater();
+            if (gen != m_generation)
+                return;
+            m_bound = (status == QProcess::NormalExit && code == 0);
             setState(m_bound ? State::Bound : State::NoHyprland);
         });
         add->start("hyprctl", {"eval", bindLua(m_keys, m_command, m_description, m_release)});

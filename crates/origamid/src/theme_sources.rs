@@ -435,6 +435,7 @@ impl Base16 {
                 continue;
             };
             let v = v
+                .trim()
                 .split(" #")
                 .next()
                 .unwrap_or("")
@@ -563,6 +564,12 @@ mod tests {
         assert!(s
             .colors_toml(Path::new("old.yaml"))
             .contains("mode = \"light\""));
+        let unquoted = "scheme: \"Unquoted\"\nauthor: \"Sam\"\n".to_string()
+            + &(0..16)
+                .map(|i| format!("base0{i:X}: #1{i:X}2233 # comment\n"))
+                .collect::<String>();
+        let u = Base16::parse(&unquoted).unwrap();
+        assert_eq!(u.base[0], "#102233");
         assert!(Base16::parse("name: x\nbase00: \"#000000\"").is_err());
     }
 }

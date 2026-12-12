@@ -78,6 +78,16 @@ void PrefixKeys::focusOutEvent(QFocusEvent *event) {
     Tactile::focusOutEvent(event);
 }
 
+bool PrefixKeys::event(QEvent *e) {
+    // While listening for a prefix symbol, claim every key before MainWindow's
+    // QShortcuts (/, ?, Q, 1-0, Esc) can hijack it.
+    if (e->type() == QEvent::ShortcutOverride && m_listening >= 0) {
+        e->accept();
+        return true;
+    }
+    return Tactile::event(e);
+}
+
 void PrefixKeys::keyPressEvent(QKeyEvent *event) {
     if (m_listening < 0) {
         switch (event->key()) {

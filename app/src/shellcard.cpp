@@ -1,6 +1,7 @@
 #include "shellcard.h"
 
 #include <QHBoxLayout>
+#include <QPointer>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
@@ -117,12 +118,14 @@ ShellCard::ShellCard(OrigamiClient *client, const QString &id, QWidget *parent)
             [this](const QString &id, bool ok, const QString &error, const QStringList &) {
                 if (id != m_id)
                     return;
+                const bool wasRemoving = std::exchange(m_removing, false);
                 const Shell s = m_client->shell(m_id);
                 if (!ok) {
+                    m_leftovers.clear();
                     emit said(tr("%1: %2").arg(s.name.isEmpty() ? m_id : s.name, error), true);
                     return;
                 }
-                if (!s.installed && !m_leftovers.isEmpty()) {
+                if (wasRemoving && !m_leftovers.isEmpty()) {
                     const QStringList left = std::exchange(m_leftovers, {});
                     ask(tr("%1 is gone. These packages were installed for it, and nothing else needs them: %2. "
                            "Remove them too? pacman asks for your password in a terminal.")
@@ -178,9 +181,13 @@ void ShellCard::remove() {
             .arg(s.name),
         tr("Remove"), tr("Keep it"), [this] {
             // Asked before it goes: afterwards nothing remembers them.
-            m_client->shellLeftovers(m_id, [this](const QStringList &left) {
-                m_leftovers = left;
-                m_client->removeShell(m_id);
+            QPointer<ShellCard> self(this);
+            m_client->shellLeftovers(m_id, [self](const QStringList &left) {
+                if (!self)
+                    return;
+                self->m_leftovers = left;
+                self->m_removing = true;
+                self->m_client->removeShell(self->m_id);
             });
         });
 }

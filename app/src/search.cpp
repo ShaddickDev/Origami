@@ -380,24 +380,38 @@ QList<Hit> Search::files(const QString &typed) {
     const QString home = QDir::homePath();
     QThreadPool::globalInstance()->start([self, run, typed, home] {
         QList<Hit> found;
-        QDirIterator it(home, QDir::AllEntries | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+        const QDir homeDir(home);
+        // Walk breadth-first without entering hidden folders (config, caches,
+        // .ssh, etc.), so they neither leak into results nor burn the cap.
+        QStringList queue{home};
         int seen = 0;
-        while (it.hasNext() && seen < 60000 && found.size() < 60) {
-            const QString path = it.next();
-            ++seen;
-            // Hidden folders (config, caches) and their contents stay out.
-            if (QDir(home).relativeFilePath(path).contains(QLatin1String("/.")) || it.fileName().startsWith('.'))
-                continue;
-            const double m = match(typed, it.fileName());
-            if (m >= 50) {
-                Hit h;
-                h.kind = Hit::File;
-                h.id = path;
-                h.title = it.fileName();
-                h.subtitle = QStringLiteral("~/") + QDir(home).relativeFilePath(QFileInfo(path).path());
-                h.icon = it.fileInfo().isDir() ? QStringLiteral("folder") : QString();
-                h.score = m;
-                found.append(h);
+        for (int qi = 0; qi < queue.size() && seen < 60000 && found.size() < 60; ++qi) {
+            const QDir dir(queue[qi]);
+            const QFileInfoList entries =
+                dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+            for (const QFileInfo &fi : entries) {
+                if (seen >= 60000 || found.size() >= 60)
+                    break;
+                ++seen;
+                const QString name = fi.fileName();
+                if (name.startsWith('.'))
+                    continue;
+                const QString path = fi.absoluteFilePath();
+                if (fi.isDir())
+                    queue.append(path);
+                const double m = match(typed, name);
+                if (m >= 50) {
+                    Hit h;
+                    h.kind = Hit::File;
+                    h.id = path;
+                    h.title = name;
+                    const QString rel = homeDir.relativeFilePath(fi.path());
+                    h.subtitle = (rel == QLatin1String(".") || rel.isEmpty()) ? QStringLiteral("~")
+                                                                             : QStringLiteral("~/") + rel;
+                    h.icon = fi.isDir() ? QStringLiteral("folder") : QString();
+                    h.score = m;
+                    found.append(h);
+                }
             }
         }
         QMetaObject::invokeMethod(qApp, [self, run, found] {

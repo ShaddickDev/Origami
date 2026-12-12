@@ -135,7 +135,7 @@ QVariant Settings::normalise(const Spec &s, const QVariant &value, bool *ok) con
             return value.toString();
         // Window classes, space-separated: plain characters only, each once,
         // at most forty (origamid holds them to the same).
-        if (s.key == "glass.solid") {
+        if (s.key == "glass.solid" || s.key == "motion.pauseFor") {
             static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9._-]{1,80}$"));
             QStringList out;
             for (const QString &c : value.toString().split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
@@ -312,6 +312,9 @@ QString Settings::describe(const QString &key) const {
                                                                                                     : tr("Full"));
     if (key == "interface.bursts")
         return onOff(tr("Paper bursts on"), tr("Paper bursts off"));
+    if (key == "motion.pauseFor")
+        return v.toString().isEmpty() ? tr("Moving wallpapers pause for no extra apps")
+                                      : tr("Moving wallpapers pause for %1").arg(v.toString());
     if (key == "spotlight.prefix.commands")
         return tr("Omarchy commands now start with %1").arg(v.toString());
     if (key == "spotlight.prefix.files")
@@ -393,6 +396,11 @@ void Settings::follow() {
     });
     connect(m_watcher, &QFileSystemWatcher::fileChanged, &m_reread, qOverload<>(&QTimer::start));
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, &m_reread, qOverload<>(&QTimer::start));
+}
+
+void Settings::reload() {
+    m_save.stop();
+    reread();
 }
 
 void Settings::reread() {

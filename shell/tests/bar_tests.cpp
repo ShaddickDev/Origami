@@ -190,6 +190,41 @@ private slots:
         QVERIFY(!Hotkey::isFree(list(R"([{"modmask":64,"key":"SUPER_L","submap":"","description":"Menu"}])"), 64,
                                 "Super_L", me));
     }
+
+    void autohideMaskFollowsResizeAndWheelIgnoresZeroDelta() {
+        QTemporaryDir dir;
+        Settings settings(dir.filePath("settings.json"));
+        settings.set("bar.position", "bottom");
+        settings.set("bar.autohide", true);
+        DemoOrigamiClient client;
+        BarView bar(&client, &settings, "DP-1");
+        const QSize oldSize = bar.size();
+        bar.resize(1920, 36);
+        QResizeEvent resized(QSize(1920, 36), oldSize);
+        QCoreApplication::sendEvent(&bar, &resized);
+        QVERIFY(!bar.mask().isEmpty());
+        QVERIFY(bar.rect().contains(bar.mask().boundingRect()));
+        QCOMPARE(bar.mask().boundingRect().width(), 1920);
+        settings.set("bar.autohide", false);
+        QVERIFY(bar.mask().isEmpty());
+
+        const int before = client.calls.size();
+        QWheelEvent zero(QPointF(100, 18), QPointF(100, 18), QPoint(), QPoint(0, 0), Qt::NoButton, Qt::NoModifier,
+                         Qt::ScrollEnd, false);
+        QCoreApplication::sendEvent(&bar, &zero);
+        QCOMPARE(client.calls.size(), before);
+    }
+
+    void snapViewWrapsCustomLayoutsIntoRows() {
+        SnapView view;
+        QList<SnapView::Layout> layouts;
+        for (int i = 0; i < 8; ++i)
+            layouts.append({QStringLiteral("l%1").arg(i), {QRectF(0, 0, 0.5, 1), QRectF(0.5, 0, 0.5, 1)}});
+        view.setLayouts(layouts);
+        QCOMPARE(view.miniRect(0).top(), view.miniRect(5).top());
+        QVERIFY(view.miniRect(6).top() > view.miniRect(0).bottom());
+        QVERIFY(view.sizeHint().width() < 1200);
+    }
 };
 
 QTEST_MAIN(BarTests)

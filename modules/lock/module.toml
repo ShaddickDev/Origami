@@ -17,12 +17,12 @@ hosts = ["omarchy"]
 [[generated]]
 file = "~/.config/hypr/origami-hyprlock.conf"
 generator = "hyprlock"
-hosts = ["hyprland"]
+hosts = ["hyprland-only"]
 
 [[block]]
 file = "~/.config/hypr/hyprlock.conf"
 generator = "hyprlock"
-hosts = ["hyprland"]
+hosts = ["hyprland-only"]
 
 # niri and Mango: swaylock's colours and ring, as a marked block at the end
 # of its config, whose later options win.

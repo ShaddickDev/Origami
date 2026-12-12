@@ -279,9 +279,21 @@ impl Backend for Mango {
     }
 
     fn watch(&self, changed: &mut dyn FnMut(&[Topic])) -> Result<()> {
+        struct StopStreams(Vec<UnixStream>);
+        impl Drop for StopStreams {
+            fn drop(&mut self) {
+                for s in &self.0 {
+                    let _ = s.shutdown(std::net::Shutdown::Both);
+                }
+            }
+        }
         let (tx, rx) = mpsc::channel::<Option<&'static [Topic]>>();
+        let mut stop = StopStreams(Vec::new());
         for (request, topics) in WATCHES {
             let mut reader = self.connect(request)?;
+            if let Ok(clone) = reader.get_ref().try_clone() {
+                stop.0.push(clone);
+            }
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let mut line = String::new();

@@ -134,22 +134,30 @@ fn now_minutes() -> u32 {
 pub fn tick(ctx: &Ctx, desktop: &Desktop, now: u32) -> Option<&'static str> {
     let s = settings(ctx);
     let file = ctx.state.join("schedule.json");
+    let Some(p) = period(&s, now) else {
+        let _ = fs::remove_file(&file);
+        return None;
+    };
     let mut saved: Schedule = fs::read(&file)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
-    let p = period(&s, now)?;
     if saved.period.as_deref() != Some(p) {
         if let Some(theme) = theme_for(&s, p) {
-            if desktop.current_theme().as_deref() != Some(&theme) {
-                if let Err(e) = desktop.set_theme(&theme) {
-                    eprintln!("origamid: the {p} theme: {e}");
-                }
+            let applied = if desktop.current_theme().as_deref() == Some(&theme) {
+                true
+            } else if let Err(e) = desktop.set_theme(&theme) {
+                eprintln!("origamid: the {p} theme: {e}");
+                false
+            } else {
+                true
+            };
+            if applied {
+                saved.period = Some(p.to_string());
+                let _ = fs::create_dir_all(&ctx.state);
+                let _ = fs::write(&file, serde_json::to_vec(&saved).unwrap_or_default());
             }
         }
-        saved.period = Some(p.to_string());
-        let _ = fs::create_dir_all(&ctx.state);
-        let _ = fs::write(&file, serde_json::to_vec(&saved).unwrap_or_default());
     }
     Some(p)
 }
@@ -391,6 +399,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ctx = Ctx::for_home(dir.path());
         fs::create_dir_all(&ctx.config).unwrap();
+        // With no theme chosen yet, the period isn't latched (so picking one
+        // later takes effect at once).
         fs::write(
             ctx.config.join("settings.json"),
             r#"{"themes.timeOfDay": true, "themes.day": "", "themes.night": ""}"#,
@@ -402,6 +412,18 @@ mod tests {
             None,
             dir.path().join("uptime"),
         );
+        assert_eq!(tick(&ctx, &desktop, 8 * 60), Some("day"));
+        assert!(!ctx.state.join("schedule.json").exists());
+
+        // Once a theme is chosen and matches (or applies), the period latches.
+        let cur = dir.path().join(".local/state/omarchy/current");
+        fs::create_dir_all(&cur).unwrap();
+        fs::write(cur.join("theme.name"), "tokyo-night\n").unwrap();
+        fs::write(
+            ctx.config.join("settings.json"),
+            r#"{"themes.timeOfDay": true, "themes.day": "tokyo-night", "themes.night": ""}"#,
+        )
+        .unwrap();
         assert_eq!(tick(&ctx, &desktop, 8 * 60), Some("day"));
         let saved = fs::read_to_string(ctx.state.join("schedule.json")).unwrap();
         assert!(saved.contains("day"), "{saved}");

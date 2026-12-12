@@ -60,9 +60,19 @@ Rectangle {
       font.pixelSize: 96
       font.weight: Font.DemiBold
       text: Qt.formatTime(new Date(), "hh:mm")
-      Timer { interval: 1000; running: true; repeat: true; onTriggered: clock.text = Qt.formatTime(new Date(), "hh:mm") }
+      Timer {
+        interval: 1000
+        running: true
+        repeat: true
+        onTriggered: {
+          var now = new Date()
+          clock.text = Qt.formatTime(now, "hh:mm")
+          dateText.text = Qt.formatDate(now, "dddd d MMMM")
+        }
+      }
     }
     Text {
+      id: dateText
       anchors.horizontalCenter: parent.horizontalCenter
       color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.7)
       font.pixelSize: 20
@@ -106,8 +116,8 @@ Rectangle {
         focus: true
         clip: true
         onAccepted: sddm.login(root.userName(), password.text, root.sessionIndex)
-        Keys.onUpPressed: root.userIndex = (root.userIndex + userModel.count - 1) % Math.max(1, userModel.count)
-        Keys.onDownPressed: root.userIndex = (root.userIndex + 1) % Math.max(1, userModel.count)
+        Keys.onUpPressed: if (userModel.count > 0) root.userIndex = (root.userIndex + userModel.count - 1) % userModel.count
+        Keys.onDownPressed: if (userModel.count > 0) root.userIndex = (root.userIndex + 1) % userModel.count
         Keys.onPressed: function (event) {
           if (event.key === Qt.Key_F10) {
             root.sessionIndex = (root.sessionIndex + 1) % Math.max(1, sessionModel.count)

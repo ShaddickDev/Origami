@@ -135,6 +135,16 @@ impl MadeThemes {
                     .saved()
                     .into_iter()
                     .map(|s| s.file)
+                    .filter(|p| {
+                        p.extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| {
+                                matches!(
+                                    e.to_ascii_lowercase().as_str(),
+                                    "jpg" | "jpeg" | "png" | "webp"
+                                )
+                            })
+                    })
                     .take(MOST)
                     .collect();
                 ("downloads".to_string(), files)
@@ -190,12 +200,17 @@ impl MadeThemes {
             let to = backgrounds.join(format!("{:02}-{}", i + 1, name.to_string_lossy()));
             fs::copy(p, &to).at(&to)?;
         }
+        let safe_label: String = label
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(120)
+            .collect();
         let mut text = format!(
             "# Made by Origami from {}, with Matugen.\n",
             if label == "downloads" {
                 "your downloaded wallpapers".to_string()
             } else {
-                format!("the Wallhaven collection {label}")
+                format!("the Wallhaven collection {safe_label}")
             }
         );
         for (k, v) in &palette {

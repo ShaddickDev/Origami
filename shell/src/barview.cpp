@@ -163,21 +163,29 @@ void BarView::syncActive(bool animate) {
         }
 }
 
+void BarView::resizeEvent(QResizeEvent *event) {
+    Tactile::resizeEvent(event);
+    updateMask();
+}
+
 void BarView::updateMask() {
+    // When autohide is off (or the bar is fully revealed), clear the mask so
+    // an island bar can grow freely without clipping.
+    if (!m_settings->boolValue("bar.autohide") || m_reveal.value() >= 0.99) {
+        clearMask();
+        return;
+    }
+    if (width() <= 0 || height() <= 0)
+        return;
     // Tucked away, only the sliver at the edge takes the pointer; the rest of
     // the window lets clicks through to what's under it.
-    if (m_reveal.value() < 0.99 || !m_settings->boolValue("bar.autohide")) {
-        const QRectF p = panel();
-        if (m_settings->boolValue("bar.autohide") && m_reveal.target() < 0.5) {
-            const QString e = edge();
-            QRect sliver = e == "top" ? QRect(0, 0, width(), kSliver + 2)
-                           : e == "bottom" ? QRect(0, height() - kSliver - 2, width(), kSliver + 2)
-                           : e == "left" ? QRect(0, 0, kSliver + 2, height())
-                                         : QRect(width() - kSliver - 2, 0, kSliver + 2, height());
-            setMask(QRegion(sliver));
-            return;
-        }
-        setMask(QRegion(p.toAlignedRect().adjusted(-1, -1, 1, 1)));
+    if (m_reveal.target() < 0.5) {
+        const QString e = edge();
+        QRect sliver = e == "top" ? QRect(0, 0, width(), kSliver + 2)
+                       : e == "bottom" ? QRect(0, height() - kSliver - 2, width(), kSliver + 2)
+                       : e == "left" ? QRect(0, 0, kSliver + 2, height())
+                                     : QRect(width() - kSliver - 2, 0, kSliver + 2, height());
+        setMask(QRegion(sliver));
         return;
     }
     setMask(QRegion(panel().toAlignedRect().adjusted(-1, -1, 1, 1)));
@@ -274,19 +282,20 @@ void BarView::paintEvent(QPaintEvent *) {
     const QString t = title();
     if (!t.isEmpty()) {
         const qreal start = list.isEmpty() ? kPad + kPrism + 12 : chipRect(list.last().id).right() - r.left() + 16;
-        QRectF tr(r.left() + start, r.top(), clockRect.left() - r.left() - start - 12, r.height());
+        QRectF titleRect(r.left() + start, r.top(), clockRect.left() - r.left() - start - 12, r.height());
         if (s != "island") {
             // Centred in the whole bar when there's room.
             p.setFont(st.font(13));
             const qreal w = qMin<qreal>(QFontMetricsF(p.font()).horizontalAdvance(t), 420);
             const QRectF centred(r.center().x() - w / 2, r.top(), w, r.height());
-            if (centred.left() > tr.left() && centred.right() < tr.right())
-                tr = centred;
+            if (centred.left() > titleRect.left() && centred.right() < titleRect.right())
+                titleRect = centred;
         }
         p.setPen(st.inkSoft());
         p.setFont(st.font(13));
-        if (tr.width() > 24)
-            p.drawText(tr, Qt::AlignVCenter | Qt::AlignLeft, QFontMetricsF(p.font()).elidedText(t, Qt::ElideRight, tr.width()));
+        if (titleRect.width() > 24)
+            p.drawText(titleRect, Qt::AlignVCenter | Qt::AlignLeft,
+                       QFontMetricsF(p.font()).elidedText(t, Qt::ElideRight, titleRect.width()));
     }
 }
 
@@ -324,12 +333,15 @@ void BarView::mouseMoveEvent(QMouseEvent *event) {
 
 void BarView::wheelEvent(QWheelEvent *event) {
     // Scrolling over the bar walks through this screen's workspaces.
+    const int delta = event->angleDelta().y() + event->angleDelta().x();
+    if (delta == 0)
+        return;
     const QList<Chip> list = chips();
     int at = -1;
     for (int i = 0; i < list.size(); ++i)
         if (list[i].active)
             at = i;
-    const int step = event->angleDelta().y() + event->angleDelta().x() < 0 ? 1 : -1;
+    const int step = delta < 0 ? 1 : -1;
     const int next = at + step;
     if (at >= 0 && next >= 0 && next < list.size())
         m_client->focusWorkspace(list[next].id);

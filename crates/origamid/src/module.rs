@@ -318,6 +318,12 @@ impl Manifest {
                 ));
             }
         }
+        for b in &self.blocks {
+            ctx.expand(&b.file)?;
+        }
+        for g in &self.generated {
+            ctx.expand(&g.file)?;
+        }
         Ok(())
     }
 }
@@ -466,7 +472,12 @@ impl Session {
     pub fn allows(&self, hosts: &[String]) -> bool {
         hosts.is_empty()
             || hosts.iter().any(|h| {
-                h == "any" || (h == "omarchy" && self.omarchy) || *h == self.compositor.to_string()
+                h == "any"
+                    || (h == "omarchy" && self.omarchy)
+                    || (h == "hyprland-only"
+                        && !self.omarchy
+                        && self.compositor == Compositor::Hyprland)
+                    || *h == self.compositor.to_string()
             })
     }
 }
@@ -962,14 +973,17 @@ impl Origami {
             .leave(keep_themes)?,
         );
         report.extend(walls.leave(keep_wallpapers)?);
-        let ids: Vec<String> = self
+        let mut ids: Vec<(u64, usize, String)> = self
             .reg
             .modules
             .iter()
-            .rev()
-            .map(|m| m.id.clone())
+            .enumerate()
+            .map(|(i, m)| (self.store.latest_entry_id(&m.id), i, m.id.clone()))
             .collect();
-        for id in ids {
+        // Undo modules with the newest ledger entries first, so re-enabled or
+        // synced modules sharing a file don't block removing later-installed ones.
+        ids.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        for (_, _, id) in ids {
             report.extend(self.remove(&id, false)?);
         }
         report.extend(self.store.undo_all(false)?);

@@ -9,13 +9,23 @@
 #include <QVBoxLayout>
 
 #include "displaymanager.h"
+#include "home.h"
 #include "prismmark.h"
 #include "style.h"
 
 CatalogTile::CatalogTile(const OrigamiClient::CatalogTheme &theme, QWidget *parent)
     : WallTile(theme.slug, QString(), parent), m_theme(theme) {
-    if (!theme.preview.isEmpty())
-        m_preview.load(theme.preview);
+    if (!theme.preview.isEmpty()) {
+        m_preview = Thumbs::get().image(theme.preview);
+        if (m_preview.isNull()) {
+            connect(&Thumbs::get(), &Thumbs::loaded, this, [this](const QString &path) {
+                if (path == m_theme.preview) {
+                    m_preview = Thumbs::get().image(m_theme.preview);
+                    update();
+                }
+            });
+        }
+    }
     setAccessibleName(tr("Theme %1 by %2").arg(theme.name, theme.author));
 }
 
@@ -49,7 +59,7 @@ void CatalogTile::paintEvent(QPaintEvent *) {
     p.setClipPath(clip);
     if (!m_preview.isNull()) {
         const QSizeF s = QSizeF(m_preview.size()).scaled(r.size(), Qt::KeepAspectRatioByExpanding);
-        p.drawPixmap(QRectF(r.center() - QPointF(s.width() / 2, s.height() / 2), s), m_preview, m_preview.rect());
+        p.drawImage(QRectF(r.center() - QPointF(s.width() / 2, s.height() / 2), s), m_preview, m_preview.rect());
     } else {
         // No preview: the theme's own background, a band of its palette,
         // and a sample of its text.

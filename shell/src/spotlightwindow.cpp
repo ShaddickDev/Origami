@@ -72,6 +72,9 @@ void SpotlightWindow::Toggle() {
 
 void SpotlightWindow::Show(const QString &query) {
     m_client->refreshThemes();
+    if (m_layerShell && windowHandle())
+        LayerShellQt::Window::get(windowHandle())->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
+    m_view->show();
     show();
     raise();
     activateWindow();
@@ -80,7 +83,12 @@ void SpotlightWindow::Show(const QString &query) {
     m_view->open(query);
 }
 
-void SpotlightWindow::Hide() { m_dim.setTarget(0); }
+void SpotlightWindow::Hide() {
+    if (m_layerShell && windowHandle())
+        LayerShellQt::Window::get(windowHandle())->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+    m_view->hide();
+    m_dim.setTarget(0);
+}
 
 void SpotlightWindow::Quit() { QCoreApplication::quit(); }
 

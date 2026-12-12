@@ -135,16 +135,16 @@ impl DesktopService {
     /// Puts Origami's theme on the login screen, or SDDM's own back
     /// (`on` false). Asks for admin rights; slow while the dialog is open.
     async fn set_login(&self, on: bool) -> fdo::Result<()> {
-        let done = std::thread::spawn(move || {
+        spawn_blocking(move || {
             if on {
                 crate::login::apply(&Ctx::from_env()?)
             } else {
                 crate::login::remove()
             }
         })
-        .join()
-        .unwrap_or_else(|_| Err(Error("the login screen couldn't be changed".into())));
-        done.map_err(failed)
+        .await
+        .unwrap_or_else(|_| Err(Error("the login screen couldn't be changed".into())))
+        .map_err(failed)
     }
 
     fn profiles(&self) -> fdo::Result<Vec<String>> {
@@ -152,20 +152,28 @@ impl DesktopService {
     }
 
     /// Saves the setup in use now as a profile.
-    fn save_profile(&self, name: String) -> fdo::Result<()> {
-        let on = modules(|o| Ok(crate::extras::modules_on(o)))?;
-        crate::extras::Profiles::from_env()
-            .and_then(|p| p.save(&name, on))
-            .map(|_| ())
-            .map_err(failed)
+    async fn save_profile(&self, name: String) -> fdo::Result<()> {
+        let on = modules_async(|o| Ok(crate::extras::modules_on(o))).await?;
+        spawn_blocking(move || {
+            crate::extras::Profiles::from_env()
+                .and_then(|p| p.save(&name, on))
+                .map(|_| ())
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("saving the profile failed".into())))
+        .map_err(failed)
     }
 
     /// Puts a profile on: settings, theme, font, icons and modules.
-    fn load_profile(&self, name: String) -> fdo::Result<Vec<String>> {
-        let (p, mut report) = crate::extras::Profiles::from_env()
-            .and_then(|p| p.load(&name))
-            .map_err(failed)?;
-        report.extend(modules(|o| crate::extras::apply_modules(o, &p.modules))?);
+    async fn load_profile(&self, name: String) -> fdo::Result<Vec<String>> {
+        let (p, mut report) = spawn_blocking(move || {
+            crate::extras::Profiles::from_env().and_then(|p| p.load(&name))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("loading the profile failed".into())))
+        .map_err(failed)?;
+        let mods = p.modules;
+        report.extend(modules_async(move |o| crate::extras::apply_modules(o, &mods)).await?);
         Ok(report)
     }
 
@@ -579,8 +587,8 @@ fn shell_in_background(
 #[interface(name = "io.github.shaddickdev.Origami.Shells1")]
 impl ShellsService {
     /// The shells Origami offers, as JSON.
-    fn list(&self) -> fdo::Result<String> {
-        let list = modules(|o| Ok(o.shells()))?;
+    async fn list(&self) -> fdo::Result<String> {
+        let list = modules_async(|o| Ok(o.shells())).await?;
         serde_json::to_string(&list).map_err(|e| fdo::Error::Failed(e.to_string()))
     }
 
@@ -622,8 +630,8 @@ impl ShellsService {
     }
 
     /// Packages installed for a shell that nothing else needs.
-    fn leftovers(&self, id: String) -> fdo::Result<Vec<String>> {
-        modules(|o| Ok(o.shell_leftover_packages(&id)))
+    async fn leftovers(&self, id: String) -> fdo::Result<Vec<String>> {
+        modules_async(move |o| Ok(o.shell_leftover_packages(&id))).await
     }
 
     #[zbus(signal)]
@@ -638,24 +646,68 @@ impl ShellsService {
 
 pub struct ModulesService;
 
-/// Runs module work on its own thread: starting or stopping the bar talks
-/// D-Bus itself, which must not happen on the thread serving this call.
-fn modules<T: Send>(work: impl FnOnce(&mut Origami) -> Result<T> + Send) -> fdo::Result<T> {
-    thread::scope(|s| {
-        s.spawn(|| {
-            let mut o = Origami::open(Ctx::from_env()?, Session::detect())?;
-            work(&mut o)
-        })
-        .join()
-        .unwrap_or_else(|_| Err(Error("module work failed".into())))
+/// Runs blocking work on a worker thread and resolves without blocking zbus's
+/// async executor thread.
+fn spawn_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> impl std::future::Future<Output = std::result::Result<T, ()>> {
+    struct Slot<T> {
+        done: Option<std::result::Result<T, ()>>,
+        waker: Option<std::task::Waker>,
+    }
+    struct Blocking<T>(Arc<std::sync::Mutex<Slot<T>>>);
+    impl<T> std::future::Future for Blocking<T> {
+        type Output = std::result::Result<T, ()>;
+        fn poll(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Self::Output> {
+            let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(v) = s.done.take() {
+                std::task::Poll::Ready(v)
+            } else {
+                s.waker = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        }
+    }
+    let slot = Arc::new(std::sync::Mutex::new(Slot {
+        done: None,
+        waker: None,
+    }));
+    let out = slot.clone();
+    thread::spawn(move || {
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|_| ());
+        let waker = {
+            let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+            s.done = Some(res);
+            s.waker.take()
+        };
+        if let Some(w) = waker {
+            w.wake();
+        }
+    });
+    Blocking(out)
+}
+
+/// Runs module work on its own thread without blocking zbus's async executor:
+/// starting or stopping the bar talks D-Bus itself.
+async fn modules_async<T: Send + 'static>(
+    work: impl FnOnce(&mut Origami) -> Result<T> + Send + 'static,
+) -> fdo::Result<T> {
+    spawn_blocking(move || {
+        let mut o = Origami::open(Ctx::from_env()?, Session::detect())?;
+        work(&mut o)
     })
+    .await
+    .unwrap_or_else(|_| Err(Error("module work failed".into())))
     .map_err(failed)
 }
 
 #[interface(name = "io.github.shaddickdev.Origami.Modules1")]
 impl ModulesService {
-    fn list(&self) -> fdo::Result<String> {
-        let list = modules(|o| Ok(o.offered()))?;
+    async fn list(&self) -> fdo::Result<String> {
+        let list = modules_async(|o| Ok(o.offered())).await?;
         serde_json::to_string(&list).map_err(|e| fdo::Error::Failed(e.to_string()))
     }
 
@@ -664,7 +716,7 @@ impl ModulesService {
         id: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<Vec<String>> {
-        let report = modules(|o| o.add(&id))?;
+        let report = modules_async(move |o| o.add(&id)).await?;
         let _ = ModulesService::modules_changed(&emitter).await;
         Ok(report)
     }
@@ -674,7 +726,7 @@ impl ModulesService {
         id: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<Vec<String>> {
-        let report = modules(|o| o.remove(&id, false))?;
+        let report = modules_async(move |o| o.remove(&id, false)).await?;
         let _ = ModulesService::modules_changed(&emitter).await;
         Ok(report)
     }
@@ -683,7 +735,7 @@ impl ModulesService {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<Vec<String>> {
-        let report = modules(|o| o.sync(None))?;
+        let report = modules_async(|o| o.sync(None)).await?;
         if !report.is_empty() {
             let _ = ModulesService::modules_changed(&emitter).await;
         }
@@ -701,10 +753,13 @@ impl ModulesService {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<Vec<String>> {
-        let mut report = crate::migrate::Migration::from_env()
-            .and_then(|m| m.run(false))
-            .map_err(failed)?;
-        report.extend(modules(|o| o.sync(None))?);
+        let mut report = spawn_blocking(|| {
+            crate::migrate::Migration::from_env().and_then(|m| m.run(false))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("migration failed".into())))
+        .map_err(failed)?;
+        report.extend(modules_async(|o| o.sync(None)).await?);
         let _ = ModulesService::modules_changed(&emitter).await;
         Ok(report)
     }
@@ -747,8 +802,15 @@ impl LiquidService {
         let emitter = emitter.into_owned();
         let busy = self.busy.clone();
         thread::spawn(move || {
+            struct BusyGuard(Arc<std::sync::atomic::AtomicBool>);
+            impl Drop for BusyGuard {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
+            }
+            let _guard = BusyGuard(busy);
             let done = crate::liquid::rebuild_and_reapply();
-            busy.store(false, Ordering::SeqCst);
+            drop(_guard);
             let (ok, error) = match done {
                 Ok(_) => (true, String::new()),
                 Err(e) => (false, e.0),
@@ -834,9 +896,19 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
         let liquid = emitter.clone();
         let busy = liquid_busy.clone();
         thread::spawn(move || {
-            busy.store(true, std::sync::atomic::Ordering::SeqCst);
+            use std::sync::atomic::Ordering;
+            if busy.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            struct BusyGuard(Arc<std::sync::atomic::AtomicBool>);
+            impl Drop for BusyGuard {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
+            }
+            let _guard = BusyGuard(busy);
             let healed = crate::liquid::heal();
-            busy.store(false, std::sync::atomic::Ordering::SeqCst);
+            drop(_guard);
             if let Some(done) = healed {
                 let (ok, error) = match done {
                     Ok(_) => (true, String::new()),
@@ -863,7 +935,10 @@ fn watch(backend: &dyn Backend, emitter: &SignalEmitter<'static>) -> Result<()> 
         let err = match backend.watch(&mut |topics: &[Topic]| {
             // Without Omarchy, Origami's glass and frames live only in the
             // running Hyprland: a config reload drops them, so they go back.
-            if topics.contains(&Topic::Config) && !crate::host::detect().omarchy {
+            if backend.kind() == compositor::Compositor::Hyprland
+                && topics.contains(&Topic::Config)
+                && !crate::host::detect().omarchy
+            {
                 if let Ok(ctx) = Ctx::from_env() {
                     crate::hypr::feed(&ctx);
                 }

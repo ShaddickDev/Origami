@@ -164,6 +164,7 @@ OwnLayouts::OwnLayouts(OrigamiClient *client, QWidget *parent) : Card(parent), m
     connect(m_add, &PaperButton::clicked, this, [this] { add(); });
     connect(m_name, &QLineEdit::returnPressed, this, [this] { add(); });
     connect(client, &OrigamiClient::stateChanged, this, &OwnLayouts::refreshDisplays);
+    connect(client, &OrigamiClient::displaysChanged, this, &OwnLayouts::refreshDisplays);
 
     m_layouts = load();
     refresh();

@@ -58,6 +58,9 @@ void FlyoutWindow::Toggle() {
 }
 
 void FlyoutWindow::Show(const QString &tab) {
+    if (m_layerShell && windowHandle())
+        LayerShellQt::Window::get(windowHandle())->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
+    m_view->show();
     show();
     raise();
     activateWindow();
@@ -66,7 +69,12 @@ void FlyoutWindow::Show(const QString &tab) {
     m_view->open(tab == "wallpapers" ? FlyoutView::Wallpapers : FlyoutView::Themes);
 }
 
-void FlyoutWindow::Hide() { m_dim.setTarget(0); }
+void FlyoutWindow::Hide() {
+    if (m_layerShell && windowHandle())
+        LayerShellQt::Window::get(windowHandle())->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+    m_view->hide();
+    m_dim.setTarget(0);
+}
 
 void FlyoutWindow::Quit() { QCoreApplication::quit(); }
 

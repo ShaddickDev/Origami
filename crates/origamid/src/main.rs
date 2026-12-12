@@ -343,8 +343,11 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             }
             origamid::organiser::save_group(layout, &parsed)?
         }
-        ["frame", "group", "restore"] => {
-            let n = origamid::organiser::restore_group(&origamid::organiser::saved_settings())?;
+        ["frame", "group", "restore", rest @ ..] if rest.len() <= 1 => {
+            let n = origamid::organiser::restore_group_for(
+                &origamid::organiser::saved_settings(),
+                rest.first().copied(),
+            )?;
             println!("{n}")
         }
         ["login", "status"] => json(&origamid::login::status())?,
@@ -435,6 +438,16 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
     Ok(true)
 }
 
+fn supports_dry_run(args: &[&str]) -> bool {
+    matches!(
+        args,
+        ["module", "disable", _]
+            | ["module", "remove", _]
+            | ["uninstall", ..]
+            | ["migrate", "omagami"]
+    )
+}
+
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let dry_run = raw.iter().any(|a| a == "--dry-run");
@@ -443,6 +456,10 @@ fn main() -> ExitCode {
         .map(String::as_str)
         .filter(|a| *a != "--dry-run")
         .collect();
+    if dry_run && !supports_dry_run(&args) {
+        eprintln!("origamid: --dry-run is only supported for module disable/remove, uninstall, and migrate omagami");
+        return ExitCode::from(2);
+    }
     match run(&args, dry_run) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => {

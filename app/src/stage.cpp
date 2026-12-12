@@ -251,6 +251,11 @@ GlassPreview::GlassPreview(QWidget *parent) : Tactile(parent) {
     setMinimumSize(320, 180);
     setCursor(Qt::OpenHandCursor);
     setFocusPolicy(Qt::NoFocus);
+    connect(&Style::get(), &Style::changed, this, [this] {
+        m_back = QImage();
+        m_blurredRadius = -1;
+        update();
+    });
 }
 
 void GlassPreview::setGlass(bool enabled, const QString &style, int blur, int opacity) {
