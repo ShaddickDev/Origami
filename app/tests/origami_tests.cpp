@@ -60,7 +60,7 @@ int lines(const QString &path) {
 // A hyprctl that answers with response.json beside it and counts its calls.
 QString fakeHyprctl(const QString &directory) {
     const QString command = directory + "/hyprctl";
-    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
+    write(command, "#!/bin/sh\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
                        + "/response.json'\n");
     QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return command;

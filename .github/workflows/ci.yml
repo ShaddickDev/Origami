@@ -23,3 +23,26 @@ jobs:
           cmake -S . -B build -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
           cmake --build build -j"$(nproc)"
           ctest --test-dir build --output-on-failure
+
+  fedora:
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:latest
+    steps:
+      - name: Install rpm tools
+        run: dnf -y install rpm-build rpmdevtools dnf-plugins-core tar gzip
+      - uses: actions/checkout@v4
+      - name: Build and check the RPM
+        run: |
+          version=$(sed -n 's/^Version: *//p' packaging/fedora/origami.spec)
+          rpmdev-setuptree
+          tar --exclude=.git --transform "s|^\.|Origami-$version|" -czf ~/rpmbuild/SOURCES/origami-$version.tar.gz .
+          dnf -y builddep packaging/fedora/origami.spec
+          rpmbuild -ba packaging/fedora/origami.spec
+
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Build and check the Nix package
+        run: nix build .#origami -L
