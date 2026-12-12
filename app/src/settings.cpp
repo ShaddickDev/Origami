@@ -45,6 +45,10 @@ const QList<Settings::Spec> &Settings::specs() {
         {"glass.solid", "", 0, 0, {}},
         {"interface.motion", "full", 0, 0, {"full", "reduced", "off"}},
         {"lock.style", "glass", 0, 0, {"omarchy", "glass", "paper", "outline", "underline"}},
+        // Moving wallpapers: when owe pauses them.
+        {"motion.pauseCovered", true, 0, 0, {}},
+        {"motion.battery", "poster", 0, 0, {"play", "pause", "poster"}},
+        {"motion.pauseFor", "", 0, 0, {}},
         {"interface.bursts", true, 0, 0, {}},
         // Spotlight: one symbol each, typed first to search just one kind.
         {"spotlight.prefix.commands", ">", 0, 0, {}},
@@ -214,6 +218,11 @@ QString Settings::describe(const QString &key) const {
                                                                                                      : tr("Frosted"));
     if (key == "glass.blur")
         return tr("Frost: %1").arg(v.toInt());
+    if (key == "motion.pauseCovered")
+        return onOff(tr("Moving wallpapers pause under windows"), tr("Moving wallpapers play under windows"));
+    if (key == "motion.battery")
+        return v.toString() == "play" ? tr("On battery: keep playing") : v.toString() == "pause" ? tr("On battery: hold the frame")
+                                                                                              : tr("On battery: a still picture");
     if (key == "lock.style")
         return tr("Lock screen: %1").arg(lockStyleName(v.toString()));
     if (key == "glass.opacity")

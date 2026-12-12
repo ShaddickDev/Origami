@@ -156,3 +156,11 @@ zones keep the Frames page's gaps and leave room for bars. A tiled frame
 floats to take its zone; Super + T tiles it again. From a terminal:
 `origamid frame move left|right|up|down`.
 
+## Moving wallpapers
+
+Omarchy plays video backgrounds itself, with owe. With "Play moving
+wallpapers lightly" on (Wallpapers page), Origami writes owe's pausing rules
+in `~/.config/owe/config.toml`: a fullscreen app always pauses the wallpaper,
+it can rest under windows, and on battery it keeps playing, holds its frame
+or shows a still picture. Turning it off puts back what was there before.
+

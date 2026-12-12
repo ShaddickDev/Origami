@@ -39,6 +39,8 @@ pub struct Manifest {
     pub hyprland: Vec<HyprAction>,
     #[serde(default, rename = "block")]
     pub blocks: Vec<BlockAction>,
+    #[serde(default, rename = "generated")]
+    pub generated: Vec<GeneratedAction>,
     /// The value a `when` setting has before the user ever changes it.
     #[serde(default)]
     pub defaults: BTreeMap<String, bool>,
@@ -63,6 +65,8 @@ pub enum Reload {
     OrigamiFlyout,
     /// Hyprland reads its config again (`hyprctl reload`), when it's running.
     Hyprland,
+    /// owe, Omarchy's wallpaper player, reads its config again.
+    Owe,
 }
 
 /// When a part of a module applies: only on some hosts, and only while a
@@ -111,6 +115,39 @@ pub struct BlockAction {
     pub generator: BlockGenerator,
     #[serde(flatten)]
     pub only: Condition,
+}
+
+/// A whole file built from Origami's settings, for a program that keeps its
+/// settings in a file of its own (owe's config.toml). Undoing puts back
+/// what was there before.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeneratedAction {
+    pub file: String,
+    pub generator: FileGenerator,
+    #[serde(flatten)]
+    pub only: Condition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FileGenerator {
+    /// owe's pausing rules: see [`crate::motion`].
+    Owe,
+}
+
+impl FileGenerator {
+    pub fn name(self) -> &'static str {
+        match self {
+            FileGenerator::Owe => "owe",
+        }
+    }
+
+    pub fn render(self, settings: &serde_json::Map<String, Value>) -> String {
+        match self {
+            FileGenerator::Owe => crate::motion::owe_config(settings),
+        }
+    }
 }
 
 /// What a block is built from. Only these, never text of a module's own.
@@ -219,6 +256,11 @@ fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
                 if crate::desktop::run_quiet("omarchy-shell", &["-q", "omarchy.bar", "syncHidden"])
                 {
                     report.push("told Omarchy's bar".into());
+                }
+            }
+            Reload::Owe => {
+                if crate::desktop::run_quiet("owe", &["reload-config"]) {
+                    report.push("told owe".into());
                 }
             }
             Reload::Hyprland => {
@@ -484,6 +526,7 @@ impl Origami {
             .chain(m.json.iter().map(|j| &j.only))
             .chain(m.hyprland.iter().map(|h| &h.only))
             .chain(m.blocks.iter().map(|b| &b.only))
+            .chain(m.generated.iter().map(|g| &g.only))
             .filter_map(|c| c.when.clone());
         let mut on: BTreeSet<String> = keys
             .filter(|k| {
@@ -493,6 +536,14 @@ impl Origami {
                     .unwrap_or_else(|| m.defaults.get(k).copied().unwrap_or(false))
             })
             .collect();
+        for g in &m.generated {
+            let text = g.generator.render(&saved);
+            on.insert(format!(
+                "generated:{}:{}",
+                g.generator.name(),
+                crate::hypr::fingerprint(&text)
+            ));
+        }
         for b in &m.blocks {
             let text = b.generator.render(&saved);
             on.insert(format!(
@@ -613,6 +664,17 @@ impl Origami {
             self.store
                 .write_file(&m.id, &target, text.as_bytes(), 0o644)?;
             report.push(format!("wrote {}", self.ctx.show(&target)));
+        }
+        for g in m
+            .generated
+            .iter()
+            .filter(|g| Self::applies(session, &g.only, on))
+        {
+            let file = self.ctx.expand(&g.file)?;
+            let text = g.generator.render(&settings);
+            self.store
+                .write_file(&m.id, &file, text.as_bytes(), 0o644)?;
+            report.push(format!("wrote {}", self.ctx.show(&file)));
         }
         for b in m
             .blocks

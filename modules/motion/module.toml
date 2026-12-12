@@ -1,0 +1,12 @@
+id = "origami.motion"
+name = "Play moving wallpapers lightly"
+version = "0.1.0"
+description = "Pause a moving wallpaper when it's covered, on battery, or while chosen apps run. A fullscreen app always pauses it."
+hosts = ["omarchy"]
+reload = ["owe"]
+
+# owe, Omarchy's wallpaper player, reads its rules from this file. Turning
+# the module off puts back what was there before (usually nothing).
+[[generated]]
+file = "~/.config/owe/config.toml"
+generator = "owe"

@@ -255,6 +255,36 @@ void paintLockStyle(QPainter &p, const QRectF &area, bool chosen, const QString 
         p.drawEllipse(QPointF(field.center().x() + (i - 1.5) * 11, field.center().y()), 3, 3);
 }
 
+void paintBattery(QPainter &p, const QRectF &area, bool chosen, const QString &mode) {
+    const Style &st = Style::get();
+    const QColor ink = chosen ? st.accent() : st.ink();
+    // A battery, and beside it what the wallpaper does: plays, holds, or rests.
+    const QRectF cell(area.center().x() - 46, area.center().y() - 14, 34, 28);
+    p.setPen(QPen(ink, 2));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(cell, 3, 3);
+    p.fillRect(QRectF(cell.right() + 1, cell.center().y() - 5, 3, 10), ink);
+    p.fillRect(cell.adjusted(4, 4, -18, -4), ink);
+    const QPointF c(area.center().x() + 26, area.center().y());
+    p.setPen(Qt::NoPen);
+    p.setBrush(ink);
+    if (mode == "play") {
+        QPolygonF tri({c + QPointF(-8, -11), c + QPointF(-8, 11), c + QPointF(11, 0)});
+        p.drawPolygon(tri);
+    } else if (mode == "pause") {
+        p.drawRect(QRectF(c.x() - 9, c.y() - 11, 6, 22));
+        p.drawRect(QRectF(c.x() + 3, c.y() - 11, 6, 22));
+    } else {
+        // A still: a little picture frame.
+        p.setPen(QPen(ink, 2));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(c.x() - 12, c.y() - 10, 24, 20));
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        p.drawPolygon(QPolygonF({c + QPointF(-10, 8), c + QPointF(-2, -2), c + QPointF(4, 4), c + QPointF(10, 8)}));
+    }
+}
+
 void paintMotion(QPainter &p, const QRectF &area, bool chosen, const QString &mode) {
     const Style &st = Style::get();
     // A dot's path from left to right: overshooting, gliding, or just there.
@@ -472,10 +502,36 @@ QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::functio
     return page(tr("Spotlight"), tr("One search for your whole desktop."), body);
 }
 
-QWidget *Pages::wallpapers(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
     auto *browser = new WallpaperBrowser(client);
     QObject::connect(browser, &WallpaperBrowser::said, browser, say);
-    return page(tr("Wallpapers"), tr("Safe-for-work pictures from Wallhaven. Pick one and it's your background."), browser,
+    col->addWidget(browser, 1);
+
+    // Moving wallpapers: Omarchy plays them; Origami says when to rest.
+    auto *motion = new QWidget;
+    auto *motionCol = new QVBoxLayout(motion);
+    motionCol->setContentsMargins(0, 0, 0, 0);
+    motionCol->setSpacing(10);
+    motionCol->addWidget(moduleRow(client, "origami.motion", tr("Play moving wallpapers lightly"),
+                                   tr("A fullscreen app always pauses a moving wallpaper. These say when else it rests.")));
+    auto *covered = new FoldRow(tr("Pause under windows"), tr("Plays only while the desktop shows; a still frame stays behind your windows."));
+    bindFold(covered->fold(), s, "motion.pauseCovered");
+    motionCol->addWidget(covered);
+    auto *battery = new SpecimenPicker;
+    battery->setAccessibleName(tr("Moving wallpapers on battery"));
+    battery->setMinimumHeight(120);
+    battery->setOptions({{"play", tr("Keep playing"), [](QPainter &p, const QRectF &r, bool c) { paintBattery(p, r, c, "play"); }},
+                         {"pause", tr("Hold the frame"), [](QPainter &p, const QRectF &r, bool c) { paintBattery(p, r, c, "pause"); }},
+                         {"poster", tr("A still picture"), [](QPainter &p, const QRectF &r, bool c) { paintBattery(p, r, c, "poster"); }}});
+    bindPicker(battery, s, "motion.battery");
+    motionCol->addWidget(battery);
+    col->addWidget(section(tr("Moving wallpapers"), motion, tr("On battery, a still picture lasts longest.")));
+
+    return page(tr("Wallpapers"), tr("Safe-for-work pictures from Wallhaven. Pick one and it's your background."), body,
                 tr("Picked pictures are downloaded into Origami's own folder. A theme switch brings the theme's own "
                    "background back."));
 }

@@ -21,6 +21,7 @@ pub mod lock;
 pub mod made_themes;
 pub mod migrate;
 pub mod module;
+pub mod motion;
 pub mod organiser;
 pub mod service;
 pub mod shells;

@@ -509,3 +509,25 @@ fn the_organiser_binds_its_keys_and_leaves_no_trace() {
     after.retain(|p, _| !p.starts_with(".config/origami"));
     assert_eq!(after, before);
 }
+
+#[test]
+fn moving_wallpapers_pause_by_the_page_and_leave_no_trace() {
+    let home = Home::new(true);
+    let before = home.snapshot();
+    let file = home.path(".config/owe/config.toml");
+    home.run(&["module", "add", "origami.motion"]);
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("occupied_workspace = true"), "{text}");
+    assert_eq!(home.reloads(), ["owe reload-config"]);
+    home.settings(r#"{"motion.pauseCovered": false, "motion.battery": "play"}"#);
+    home.run(&["module", "sync"]);
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("occupied_workspace = false") && text.contains("battery_mode = \"play\""),
+        "{text}"
+    );
+    home.run(&["uninstall"]);
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
+}

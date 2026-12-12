@@ -166,7 +166,7 @@ void MainWindow::build() {
                 m_toast->say(message, {}, problem);
             });
         else if (e.id == "wallpapers")
-            w = Pages::wallpapers(m_client, [this](const QString &message, bool problem) {
+            w = Pages::wallpapers(m_settings, m_client, [this](const QString &message, bool problem) {
                 m_toast->say(message, {}, problem);
             });
         else if (e.id == "shells")
