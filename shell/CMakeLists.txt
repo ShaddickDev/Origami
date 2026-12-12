@@ -10,11 +10,14 @@ target_link_libraries(origami-bar PRIVATE origami_shell_core LayerShellQt::Inter
 add_executable(origami-spotlight src/spotlight_main.cpp src/spotlightwindow.cpp src/spotlightwindow.h ../app/src/resources.qrc)
 target_link_libraries(origami-spotlight PRIVATE origami_shell_core LayerShellQt::Interface)
 
+add_executable(origami-flyout src/flyout_main.cpp src/flyoutwindow.cpp src/flyoutwindow.h ../app/src/resources.qrc)
+target_link_libraries(origami-flyout PRIVATE origami_shell_core LayerShellQt::Interface)
+
 add_executable(origami_bar_tests tests/bar_tests.cpp ../app/src/resources.qrc)
 target_link_libraries(origami_bar_tests PRIVATE origami_shell_core Qt6::Test)
 add_test(NAME origami_bar_tests COMMAND origami_bar_tests)
 set_tests_properties(origami_bar_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
 
-install(TARGETS origami-bar origami-spotlight RUNTIME DESTINATION bin)
+install(TARGETS origami-bar origami-spotlight origami-flyout RUNTIME DESTINATION bin)
 install(DIRECTORY ../modules/ DESTINATION share/origami/modules FILES_MATCHING PATTERN "*" PATTERN "README.md" EXCLUDE)
 install(DIRECTORY ../shells/ DESTINATION share/origami/shells FILES_MATCHING PATTERN "*" PATTERN "README.md" EXCLUDE)

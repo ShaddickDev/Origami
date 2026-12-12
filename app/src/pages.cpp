@@ -299,6 +299,9 @@ QWidget *Pages::themes(OrigamiClient *client) {
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
+    col->addWidget(moduleRow(client, "origami.flyout", tr("Flyout picker on Super + Alt + Period"),
+                             tr("Pick a theme or a downloaded wallpaper from a strip along the bottom of the screen, "
+                                "without opening Origami. Its key is added only while it's on.")));
     auto *shelf = new ThemeShelf(client);
     col->addWidget(section(tr("Omarchy's themes"), shelf,
                            tr("Click a theme to put it on. Omarchy applies it, just as from its own switcher.")));

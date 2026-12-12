@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Origami Flyout
+Comment=Pick a theme or a wallpaper on Super + Alt + Period
+Exec=origami-flyout
+Icon=origami
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

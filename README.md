@@ -44,6 +44,7 @@ No setup is needed after installing: turn things on from inside the app.
 | Key | Does |
 |---|---|
 | `Super` + `.` | Spotlight (once it's on, on the Spotlight page) |
+| `Super` + `Alt` + `.` | Flyout picker for themes and wallpapers (once it's on, on the Themes page) |
 
 ### In the app
 
@@ -57,6 +58,15 @@ No setup is needed after installing: turn things on from inside the app.
 | `Ctrl` + `Shift` + `Z` | Redo |
 | `?` | Show every shortcut |
 | `Q` | Quit |
+
+### In the flyout picker
+
+| Key | Does |
+|---|---|
+| `←` `→`, `Home`, `End` | Look along the strip |
+| `Enter` or `Space` | Put it on |
+| `Tab` | Themes or wallpapers |
+| `Esc` | Close |
 
 ### In Spotlight
 
@@ -99,6 +109,8 @@ No setup is needed after installing: turn things on from inside the app.
   and catches the light, on frames, the bar and Spotlight.
 - **Wallpapers:** Wallhaven's safe-for-work pictures, searched and set in one
   click, and your own collections with a key.
+- **Flyout picker:** themes and wallpapers from Super + Alt + Period, without
+  opening the app.
 - **Colours from the wallpaper:** Matugen palettes for Origami alone or the
   whole desktop, following the wallpaper.
 - **Shells:** install custom shells from GitHub (Tide Island first), pinned

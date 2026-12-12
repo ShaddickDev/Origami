@@ -120,7 +120,8 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
              fresnel_strength = 0.6,\n    specular_strength = 0.8,\n    layers = {{ enabled = true, mask_threshold = 0.15 }},\n  }})\n  \
              -- Each shape Origami draws gets its own edge: the island, Spotlight's card.\n  \
              liquid.layer(\"origami-bar\", {{ mask_mode = \"contour\" }})\n  \
-             liquid.layer(\"origami-spotlight\", {{ mask_mode = \"contour\" }})\n\
+             liquid.layer(\"origami-spotlight\", {{ mask_mode = \"contour\" }})\n  \
+             liquid.layer(\"origami-flyout\", {{ mask_mode = \"contour\" }})\n\
              end\n"
         );
     } else if style != "clear" && frost > 0 {
@@ -150,7 +151,7 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
     if !drawn_by_liquid {
         let blurred = style != "clear" && frost > 0;
         out += &format!(
-            "hl.layer_rule({{\n  match = {{ namespace = \"^(origami-bar|origami-spotlight)$\" }},\n  blur = {blurred},\n  ignore_alpha = 0.3,\n}})\n"
+            "hl.layer_rule({{\n  match = {{ namespace = \"^(origami-bar|origami-spotlight|origami-flyout)$\" }},\n  blur = {blurred},\n  ignore_alpha = 0.3,\n}})\n"
         );
     }
     out

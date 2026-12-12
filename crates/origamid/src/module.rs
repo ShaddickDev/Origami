@@ -57,6 +57,8 @@ pub enum Reload {
     OrigamiBar,
     /// Spotlight starts when the module is on, and quits when off.
     OrigamiSpotlight,
+    /// The flyout picker starts when the module is on, and quits when off.
+    OrigamiFlyout,
     /// Hyprland reads its config again (`hyprctl reload`), when it's running.
     Hyprland,
 }
@@ -206,11 +208,11 @@ fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
                     }
                 }
             }
-            Reload::OrigamiBar | Reload::OrigamiSpotlight => {
-                let (helper, what) = if *r == Reload::OrigamiBar {
-                    (&crate::desktop::BAR, "Origami's bar")
-                } else {
-                    (&crate::desktop::SPOTLIGHT, "Spotlight")
+            Reload::OrigamiBar | Reload::OrigamiSpotlight | Reload::OrigamiFlyout => {
+                let (helper, what) = match r {
+                    Reload::OrigamiBar => (&crate::desktop::BAR, "Origami's bar"),
+                    Reload::OrigamiSpotlight => (&crate::desktop::SPOTLIGHT, "Spotlight"),
+                    _ => (&crate::desktop::FLYOUT, "the flyout picker"),
                 };
                 if on {
                     if helper.start() {

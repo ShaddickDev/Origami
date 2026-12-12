@@ -58,6 +58,11 @@
   never shown again or put on a command line. Removing Origami puts back the
   background you had before, or with `--keep-wallpapers` moves the downloads
   to ~/Pictures/Wallpapers.
+- **Flyout picker:** Super + Alt + Period (once it's on, on the Themes
+  page) brings up a strip of themes along the bottom of the screen, drawn
+  from their pictures or their own colours. Arrows look, Enter puts one on,
+  Tab switches to your downloaded wallpapers, Escape closes. Its key is in
+  Hyprland only while it runs, and it never takes a key already in use.
 - **Colours from the wallpaper:** Matugen makes a palette from the picture
   on screen. *Origami only* recolours Origami's app, bar and Spotlight;
   *Everything* makes an Omarchy theme from it (with the old theme's

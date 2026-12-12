@@ -341,3 +341,17 @@ fn liquid_glass_loads_origami_liquid_and_lets_it_go() {
     assert!(!file.exists());
     assert_eq!(home.reloads(), ["hyprctl reload", unload.as_str()]);
 }
+
+#[test]
+fn the_flyout_starts_at_login_and_leaves_no_trace() {
+    let home = Home::new(true);
+    let before = home.snapshot();
+    home.run(&["module", "add", "origami.flyout"]);
+    assert!(home.path(".config/autostart/origami-flyout.desktop").is_file());
+    assert_eq!(home.reloads(), ["start origami-flyout"]);
+    assert!(!home.path(".config/hypr").exists());
+    home.run(&["module", "remove", "origami.flyout"]);
+    assert_eq!(home.reloads(), ["stop origami-flyout"]);
+    home.run(&["uninstall"]);
+    assert_eq!(home.snapshot(), before);
+}

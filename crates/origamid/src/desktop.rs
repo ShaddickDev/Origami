@@ -649,6 +649,14 @@ pub const SPOTLIGHT: Helper = Helper {
     env: "ORIGAMI_SPOTLIGHT",
 };
 
+pub const FLYOUT: Helper = Helper {
+    exe: "origami-flyout",
+    name: "io.github.shaddickdev.Origami.Flyout",
+    path: "/io/github/shaddickdev/Origami/Flyout",
+    interface: "io.github.shaddickdev.Origami.Flyout1",
+    env: "ORIGAMI_FLYOUT",
+};
+
 /// Origami Liquid, the Hyprland plugin behind liquid glass: the variable,
 /// installed beside Origami's programs, or built in this checkout. Only a
 /// path of plain characters is offered, since it is written into Hyprland's

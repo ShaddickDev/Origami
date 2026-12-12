@@ -1,0 +1,13 @@
+id = "origami.flyout"
+name = "Flyout picker"
+version = "0.1.0"
+description = "Pick a theme or a wallpaper from Super + Alt + Period, without opening Origami."
+hosts = ["any"]
+# The picker starts or quits. It adds its key to Hyprland only while it runs,
+# so no Hyprland file is ever changed.
+reload = ["origami-flyout"]
+
+# Starts the picker at login, waiting in the background for its key.
+[[file]]
+source = "files/origami-flyout.desktop"
+target = "~/.config/autostart/origami-flyout.desktop"

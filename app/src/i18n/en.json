@@ -13,6 +13,7 @@
     "other": "%1 needs %n packages that aren't installed: %2. Install them first? pacman asks for your password in a terminal, then %1 is fetched and built."
   },
   "%1 · Enter copies it": "%1 · Enter copies it",
+  "%1 · in use": "%1 · in use",
   "%1 · workspace %2": "%1 · workspace %2",
   "%1: %2": "%1: %2",
   "%n displays": {
@@ -40,6 +41,7 @@
   "App": "App",
   "Arrives in a coming wave.": "Arrives in a coming wave.",
   "Arrow keys": "Arrow keys",
+  "Arrows to look · Enter to put on · Tab for %1 · Esc to close": "Arrows to look · Enter to put on · Tab for %1 · Esc to close",
   "Awake for": "Awake for",
   "Background": "Background",
   "Bar": "Bar",
@@ -99,6 +101,8 @@
   "Files": "Files",
   "Files now start with %1": "Files now start with %1",
   "Floating": "Floating",
+  "Flyout picker": "Flyout picker",
+  "Flyout picker on Super + Alt + Period": "Flyout picker on Super + Alt + Period",
   "Fold a switch, press a button": "Fold a switch, press a button",
   "Fold switch": "Fold switch",
   "Forget": "Forget",
@@ -191,7 +195,9 @@
   "New background": "New background",
   "No Omarchy theme": "No Omarchy theme",
   "No displays found": "No displays found",
+  "No downloaded wallpapers yet. Pick some on Origami's Wallpapers page.": "No downloaded wallpapers yet. Pick some on Origami's Wallpapers page.",
   "No shells to offer yet. Start origamid to see them.": "No shells to offer yet. Start origamid to see them.",
+  "No themes to show. Is origamid running?": "No themes to show. Is origamid running?",
   "None found yet": "None found yet",
   "Not for this desktop": "Not for this desktop",
   "Not installed": "Not installed",
@@ -228,6 +234,7 @@
   "Paper bursts off": "Paper bursts off",
   "Paper bursts on": "Paper bursts on",
   "Pick a collection to see it. Still only safe-for-work pictures.": "Pick a collection to see it. Still only safe-for-work pictures.",
+  "Pick a theme or a downloaded wallpaper from a strip along the bottom of the screen, without opening Origami. Its key is added only while it's on.": "Pick a theme or a downloaded wallpaper from a strip along the bottom of the screen, without opening Origami. Its key is added only while it's on.",
   "Pick how the lock screen and the login screen look.": "Pick how the lock screen and the login screen look.",
   "Pick the bar's shape.": "Pick the bar's shape.",
   "Picked pictures are downloaded into Origami's own folder. A theme switch brings the theme's own background back.": "Picked pictures are downloaded into Origami's own folder. A theme switch brings the theme's own background back.",
@@ -349,5 +356,7 @@
   "origamid stopped.": "origamid stopped.",
   "px": "px",
   "soon": "soon",
-  "type a\nsymbol": "type a\nsymbol"
+  "themes": "themes",
+  "type a\nsymbol": "type a\nsymbol",
+  "wallpapers": "wallpapers"
 }

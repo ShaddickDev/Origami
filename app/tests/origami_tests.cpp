@@ -16,6 +16,7 @@
 #include "desktopmap.h"
 #include "dial.h"
 #include "displaymanager.h"
+#include "flyoutview.h"
 #include "foldswitch.h"
 #include "home.h"
 #include "prismmark.h"
@@ -875,6 +876,42 @@ private slots:
         QCOMPARE(client.calls.last(), QString("changePackages remove matugen"));
         QVERIFY(card.swatches().isEmpty());
         QVERIFY(said.isEmpty());
+    }
+
+    void flyoutLooksThenPutsOn() {
+        DemoOrigamiClient client;
+        FlyoutView view(&client);
+        QSignalSpy done(&view, &FlyoutView::finished);
+        view.resize(view.sizeHint());
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        view.open(FlyoutView::Themes);
+        QVERIFY(view.items().size() > 2);
+        QVERIFY(view.items().at(view.chosen()).current);
+        const int start = view.chosen();
+
+        // Looking changes nothing.
+        QTest::keyClick(&view, start + 1 < view.items().size() ? Qt::Key_Right : Qt::Key_Left);
+        QVERIFY(view.chosen() != start);
+        QVERIFY(client.calls.filter("setTheme").isEmpty());
+        const QString picked = view.items().at(view.chosen()).id;
+        QTest::keyClick(&view, Qt::Key_Return);
+        QCOMPARE(done.size(), 1);
+        QVERIFY(client.calls.last().endsWith(picked));
+
+        // Wallpapers: the downloaded ones.
+        client.setWallpaper("demo10");
+        client.setWallpaper("demo12");
+        view.open(FlyoutView::Themes);
+        QTest::keyClick(&view, Qt::Key_Tab);
+        QCOMPARE(view.tab(), FlyoutView::Wallpapers);
+        QCOMPARE(view.items().size(), 2);
+        QVERIFY(view.items().at(view.chosen()).current);
+        QTest::keyClick(&view, Qt::Key_Home);
+        QTest::keyClick(&view, Qt::Key_Return);
+        QVERIFY(client.calls.last().startsWith("useSavedWallpaper"));
+        QTest::keyClick(&view, Qt::Key_Escape);
+        QCOMPARE(done.size(), 3);
     }
 
     void displayChangesAskToBeKept() {
