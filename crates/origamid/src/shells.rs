@@ -1,0 +1,800 @@
+//! The shell manager: custom shells (Quickshell configs and the programs
+//! beside them) installed from GitHub, pinned to a commit, run, updated and
+//! removed without a trace.
+//!
+//! A shell is described by a recipe Origami ships (`shells/<id>/shell.toml`):
+//! where it comes from and the exact commit, how it's built, the packages it
+//! needs, the folders it keeps its own settings in, and the lines it may add
+//! to the user's compositor config. Everything it builds lives in Origami's
+//! own folder; anything outside goes through the change log, or is a folder
+//! or line the recipe names as the shell's own.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::{Deserialize, Serialize};
+
+use crate::ctx::Ctx;
+use crate::desktop::{find_in_path, logged, run_quiet};
+use crate::error::{fail, At, Error, Result};
+use crate::fsx;
+use crate::module::Origami;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Build {
+    /// `cmake` configure, build and install into the shell's own prefix.
+    Cmake,
+    /// Nothing to build: Quickshell runs the folder as it is.
+    Qml,
+}
+
+/// Lines the shell may add to one of the user's files, such as a `source`
+/// of its own shortcuts: removed on uninstall, nothing else in the file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unhook {
+    pub file: String,
+    /// Lines holding this text are the shell's.
+    #[serde(default)]
+    pub marker: String,
+    /// Or a block: from a line holding `begin` to the next holding `end`.
+    #[serde(default)]
+    pub begin: String,
+    #[serde(default)]
+    pub end: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// https://github.com/owner/repo
+    pub repo: String,
+    /// The full commit hash it is pinned to.
+    pub commit: String,
+    #[serde(default)]
+    pub licence: String,
+    /// Compositors it runs on: "hyprland", "niri", "mango". Empty means any.
+    #[serde(default)]
+    pub compositors: Vec<String>,
+    pub build: Build,
+    /// Cmake: the program to run, inside the prefix (bin/tide-island).
+    /// Qml: the folder holding shell.qml, inside the source ("." for the top).
+    pub run: String,
+    /// Packages it needs (Arch names).
+    #[serde(default)]
+    pub needs: Vec<String>,
+    /// Folders it keeps its own settings and caches in (~/.config/x).
+    #[serde(default)]
+    pub own: Vec<String>,
+    #[serde(default)]
+    pub unhook: Vec<Unhook>,
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn valid_package(p: &str) -> bool {
+    !p.is_empty()
+        && !p.starts_with('-')
+        && p.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"@._+-".contains(&b))
+}
+
+fn plain_rel(p: &str) -> bool {
+    p == "."
+        || (!p.is_empty()
+            && Path::new(p)
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_))))
+}
+
+impl Recipe {
+    pub fn load(dir: &Path) -> Result<Recipe> {
+        let file = dir.join("shell.toml");
+        let text = fs::read_to_string(&file).at(&file)?;
+        let r: Recipe =
+            toml::from_str(&text).map_err(|e| Error(format!("{}: {e}", file.display())))?;
+        if !valid_id(&r.id) {
+            return fail(format!(
+                "{:?}: a shell id is lowercase words joined by dashes",
+                r.id
+            ));
+        }
+        // Only GitHub and local test repos; never a git option or transport.
+        let repo_ok = (r.repo.starts_with("https://github.com/") || r.repo.starts_with("file:///"))
+            && !r.repo.contains(char::is_whitespace);
+        if !repo_ok {
+            return fail(format!(
+                "{}: repo {:?} must be a https://github.com/ address",
+                r.id, r.repo
+            ));
+        }
+        if r.commit.len() != 40 || !r.commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return fail(format!("{}: commit must be a full 40-character hash", r.id));
+        }
+        if !plain_rel(&r.run) {
+            return fail(format!(
+                "{}: run {:?} must be a path inside the shell",
+                r.id, r.run
+            ));
+        }
+        if let Some(p) = r.needs.iter().find(|p| !valid_package(p)) {
+            return fail(format!("{}: {p:?} isn't a package name", r.id));
+        }
+        Ok(r)
+    }
+
+    /// Checks the folders and files it names are plain paths in the home.
+    pub fn validate(&self, ctx: &Ctx) -> Result<()> {
+        for o in &self.own {
+            ctx.expand(o)?;
+        }
+        for u in &self.unhook {
+            ctx.expand(&u.file)?;
+            let line = u.marker.trim().len() >= 4 && u.begin.is_empty() && u.end.is_empty();
+            let block = u.marker.is_empty() && u.begin.trim().len() >= 4 && u.end.trim().len() >= 4;
+            if !line && !block {
+                return fail(format!(
+                    "{}: an unhook names a marker, or a begin and an end, saying which lines are the shell's",
+                    self.id
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Folders holding the shell recipes Origami ships, like modules.
+pub fn shipped_dirs() -> Vec<PathBuf> {
+    if let Some(list) = std::env::var_os("ORIGAMI_SHELLS") {
+        return std::env::split_paths(&list).collect();
+    }
+    let mut dirs = Vec::new();
+    if let Some(bin) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    {
+        dirs.push(bin.join("../share/origami/shells"));
+        dirs.push(bin.join("../../shells"));
+    }
+    dirs.push(PathBuf::from("/usr/share/origami/shells"));
+    dirs
+}
+
+pub fn recipes() -> Vec<Recipe> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for dir in shipped_dirs() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        paths.sort();
+        for p in paths {
+            if let Ok(r) = Recipe::load(&p) {
+                if seen.insert(r.id.clone()) {
+                    out.push(r);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn recipe(id: &str) -> Result<Recipe> {
+    recipes()
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| Error(format!("there is no shell called {id:?}")))
+}
+
+/// Installed packages: pacman's, or a made-up list for tests.
+fn installed_packages(names: &[String]) -> BTreeSet<String> {
+    if let Some(fake) = std::env::var_os("ORIGAMI_FAKE_PACKAGES") {
+        let fake = fake.to_string_lossy().into_owned();
+        return fake.split_whitespace().map(String::from).collect();
+    }
+    let Some(pacman) = find_in_path("pacman") else {
+        return BTreeSet::new();
+    };
+    names
+        .iter()
+        .filter(|n| {
+            Command::new(&pacman)
+                .args(["-Q", "--", n])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+        .cloned()
+        .collect()
+}
+
+/// Packages installed only as dependencies that nothing needs any more
+/// (`pacman -Qdtq`): the app installs a shell's missing packages that way, so
+/// once the shell is gone pacman itself says they're free to go. None when
+/// pacman can't say (or in tests).
+fn unneeded_packages() -> Option<BTreeSet<String>> {
+    if std::env::var_os("ORIGAMI_FAKE_PACKAGES").is_some() {
+        return None;
+    }
+    let pacman = find_in_path("pacman")?;
+    let out = Command::new(pacman)
+        .args(["-Qdtq"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    // pacman -Qdtq exits 1 when there are none.
+    Some(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(String::from)
+            .collect(),
+    )
+}
+
+/// A shell Origami has installed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Installed {
+    pub id: String,
+    pub commit: String,
+    /// Packages that were missing and installed for it: offered for removal
+    /// with it when nothing else needs them.
+    #[serde(default)]
+    pub packages: Vec<String>,
+    /// Started at login.
+    #[serde(default)]
+    pub at_login: bool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Registry {
+    #[serde(default)]
+    shells: Vec<Installed>,
+}
+
+/// A shell as the app shows it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Offered {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub repo: String,
+    pub commit: String,
+    pub licence: String,
+    pub needs: Vec<String>,
+    /// Needed packages that aren't installed.
+    pub missing: Vec<String>,
+    /// False when it doesn't run on this compositor.
+    pub fits: bool,
+    pub installed: bool,
+    /// Installed at another commit than the recipe pins now.
+    pub update: bool,
+    pub running: bool,
+    pub at_login: bool,
+}
+
+fn unit(id: &str) -> String {
+    format!("origami-shell-{id}")
+}
+
+fn running(id: &str) -> bool {
+    if let Some(log) = std::env::var_os("ORIGAMI_RELOAD_LOG") {
+        let log = fs::read_to_string(log).unwrap_or_default();
+        let (start, stop) = (format!("start shell {id}"), format!("stop shell {id}"));
+        return log
+            .lines()
+            .rev()
+            .find(|l| *l == start || *l == stop)
+            .is_some_and(|l| *l == start);
+    }
+    Command::new("systemctl")
+        .args(["--user", "is-active", "--quiet", &unit(id)])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn run(program: &str, args: &[&str], dir: Option<&Path>) -> Result<()> {
+    let mut c = Command::new(program);
+    c.args(args).stdin(Stdio::null());
+    if let Some(d) = dir {
+        c.current_dir(d);
+    }
+    let out = c
+        .output()
+        .map_err(|e| Error(format!("could not run {program}: {e}")))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let why = String::from_utf8_lossy(&out.stderr);
+    let last: Vec<&str> = why.lines().rev().take(6).collect();
+    let last: Vec<&str> = last.into_iter().rev().collect();
+    fail(format!(
+        "{program} {} failed:\n{}",
+        args.join(" "),
+        last.join("\n")
+    ))
+}
+
+impl Origami {
+    fn shells_file(&self) -> PathBuf {
+        self.ctx.state.join("shells.json")
+    }
+
+    fn shell_reg(&self) -> Registry {
+        fsx::read_opt(&self.shells_file())
+            .ok()
+            .flatten()
+            .and_then(|(b, _)| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_shell_reg(&self, reg: &Registry) -> Result<()> {
+        fsx::write_atomic(&self.shells_file(), &serde_json::to_vec_pretty(reg)?, 0o600)
+    }
+
+    /// Where a shell's source, build and prefix live: Origami's own folder.
+    pub fn shell_dir(&self, id: &str) -> PathBuf {
+        self.ctx.data.join("shells").join(id)
+    }
+
+    fn fits(&self, r: &Recipe) -> bool {
+        r.compositors.is_empty()
+            || r.compositors
+                .iter()
+                .any(|c| *c == self.session.compositor.to_string())
+    }
+
+    pub fn shells(&self) -> Vec<Offered> {
+        let reg = self.shell_reg();
+        recipes()
+            .into_iter()
+            .map(|r| {
+                let have = installed_packages(&r.needs);
+                let inst = reg.shells.iter().find(|s| s.id == r.id);
+                Offered {
+                    missing: r
+                        .needs
+                        .iter()
+                        .filter(|n| !have.contains(*n))
+                        .cloned()
+                        .collect(),
+                    fits: self.fits(&r),
+                    installed: inst.is_some(),
+                    update: inst.is_some_and(|s| s.commit != r.commit),
+                    running: inst.is_some() && running(&r.id),
+                    at_login: inst.is_some_and(|s| s.at_login),
+                    id: r.id,
+                    name: r.name,
+                    description: r.description,
+                    repo: r.repo,
+                    commit: r.commit,
+                    licence: r.licence,
+                    needs: r.needs,
+                }
+            })
+            .collect()
+    }
+
+    /// Fetches the pinned commit and builds it. Missing packages stop it
+    /// before anything is fetched: the app installs them first, with the
+    /// user's go-ahead, and says which were installed (`packages`).
+    pub fn shell_install(&mut self, id: &str, packages: &[String]) -> Result<Vec<String>> {
+        let r = recipe(id)?;
+        r.validate(&self.ctx)?;
+        if !self.fits(&r) {
+            return fail(format!(
+                "{} runs on {}, not here",
+                r.name,
+                r.compositors.join(" or ")
+            ));
+        }
+        let have = installed_packages(&r.needs);
+        let missing: Vec<&String> = r.needs.iter().filter(|n| !have.contains(*n)).collect();
+        if !missing.is_empty() {
+            let list: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
+            return fail(format!(
+                "{} needs these packages first: {}",
+                r.name,
+                list.join(" ")
+            ));
+        }
+        self.begin()?;
+        let mut reg = self.shell_reg();
+        let was = reg.shells.iter().find(|s| s.id == id).cloned();
+        if was.as_ref().is_some_and(|s| s.commit == r.commit) {
+            return Ok(vec![format!("{} is already installed", r.name)]);
+        }
+        let mut report = Vec::new();
+        let dir = self.shell_dir(id);
+        let fresh = dir.join("next");
+        if fresh.exists() {
+            fs::remove_dir_all(&fresh).at(&fresh)?;
+        }
+        fs::create_dir_all(&fresh).at(&fresh)?;
+        let built = self.fetch_and_build(&r, &fresh, &mut report);
+        if let Err(e) = built {
+            let _ = fs::remove_dir_all(&fresh);
+            return Err(e);
+        }
+        // The new build replaces the old in one step; a running shell is
+        // restarted on it.
+        let restart = was.is_some() && running(id);
+        if restart {
+            self.shell_stop(id)?;
+        }
+        let current = dir.join("current");
+        if current.exists() {
+            fs::remove_dir_all(&current).at(&current)?;
+        }
+        fs::rename(&fresh, &current).at(&current)?;
+        let mut entry = was.unwrap_or_else(|| Installed {
+            id: id.into(),
+            ..Default::default()
+        });
+        entry.commit = r.commit.clone();
+        for p in packages.iter().filter(|p| r.needs.contains(p)) {
+            if !entry.packages.contains(p) {
+                entry.packages.push(p.clone());
+            }
+        }
+        reg.shells.retain(|s| s.id != id);
+        reg.shells.push(entry);
+        self.save_shell_reg(&reg)?;
+        report.push(format!("installed {} at {}", r.name, &r.commit[..12]));
+        if restart {
+            report.extend(self.shell_start(id)?);
+        }
+        Ok(report)
+    }
+
+    fn fetch_and_build(&self, r: &Recipe, root: &Path, report: &mut Vec<String>) -> Result<()> {
+        let src = root.join("src");
+        let src_s = src.to_string_lossy().into_owned();
+        // A fresh repository fetching exactly the pinned commit: no branch
+        // or tag can move it.
+        run("git", &["init", "-q", &src_s], None)?;
+        run(
+            "git",
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "fetch",
+                "-q",
+                "--depth",
+                "1",
+                &r.repo,
+                &r.commit,
+            ],
+            Some(&src),
+        )?;
+        run(
+            "git",
+            &[
+                "-c",
+                "advice.detachedHead=false",
+                "checkout",
+                "-q",
+                "FETCH_HEAD",
+            ],
+            Some(&src),
+        )?;
+        let head = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&src)
+            .output()
+            .map_err(|e| Error(format!("could not run git: {e}")))?;
+        let head = String::from_utf8_lossy(&head.stdout).trim().to_string();
+        if !head.eq_ignore_ascii_case(&r.commit) {
+            return fail(format!(
+                "{}: fetched {head}, not the pinned {}",
+                r.name, r.commit
+            ));
+        }
+        fs::remove_dir_all(src.join(".git")).at(&src)?;
+        report.push(format!("fetched {} {}", r.repo, &r.commit[..12]));
+        match r.build {
+            Build::Qml => {
+                if !src.join(&r.run).join("shell.qml").is_file() {
+                    return fail(format!("{}: no shell.qml in {}", r.name, r.run));
+                }
+            }
+            Build::Cmake => {
+                let build = root.join("build").to_string_lossy().into_owned();
+                let prefix = root.join("prefix").to_string_lossy().into_owned();
+                let jobs = std::thread::available_parallelism()
+                    .map_or(4, |n| n.get())
+                    .to_string();
+                run(
+                    "cmake",
+                    &[
+                        "-S",
+                        &src_s,
+                        "-B",
+                        &build,
+                        &format!("-DCMAKE_INSTALL_PREFIX={prefix}"),
+                        "-DCMAKE_BUILD_TYPE=Release",
+                    ],
+                    None,
+                )?;
+                run("cmake", &["--build", &build, "--parallel", &jobs], None)?;
+                run("cmake", &["--install", &build], None)?;
+                fs::remove_dir_all(root.join("build")).at(root)?;
+                if !root.join("prefix").join(&r.run).is_file() {
+                    return fail(format!("{}: the build has no {}", r.name, r.run));
+                }
+                report.push(format!("built {}", r.name));
+            }
+        }
+        Ok(())
+    }
+
+    fn command_for(&self, r: &Recipe) -> Vec<String> {
+        let current = self.shell_dir(&r.id).join("current");
+        match r.build {
+            Build::Cmake => vec![current
+                .join("prefix")
+                .join(&r.run)
+                .to_string_lossy()
+                .into_owned()],
+            Build::Qml => vec![
+                "quickshell".into(),
+                "-p".into(),
+                current
+                    .join("src")
+                    .join(&r.run)
+                    .to_string_lossy()
+                    .into_owned(),
+            ],
+        }
+    }
+
+    /// Runs it as a passing systemd user unit: nothing is written for it.
+    pub fn shell_start(&mut self, id: &str) -> Result<Vec<String>> {
+        let r = recipe(id)?;
+        if !self.shell_reg().shells.iter().any(|s| s.id == id) {
+            return fail(format!("{} isn't installed", r.name));
+        }
+        if running(id) {
+            return Ok(vec![format!("{} is already running", r.name)]);
+        }
+        if logged(&format!("start shell {id}")) {
+            return Ok(vec![format!("started {}", r.name)]);
+        }
+        let cmd = self.command_for(&r);
+        let unit = unit(id);
+        let mut args = vec!["--user", "--collect", "--quiet", "--unit", &unit, "--"];
+        args.extend(cmd.iter().map(String::as_str));
+        run("systemd-run", &args, None)?;
+        Ok(vec![format!("started {}", r.name)])
+    }
+
+    pub fn shell_stop(&mut self, id: &str) -> Result<Vec<String>> {
+        if logged(&format!("stop shell {id}")) {
+            return Ok(vec![format!("stopped {id}")]);
+        }
+        if running(id) && run_quiet("systemctl", &["--user", "stop", &unit(id)]) {
+            return Ok(vec![format!("stopped {id}")]);
+        }
+        Ok(Vec::new())
+    }
+
+    /// Starts it at login (an autostart entry through the change log), or not.
+    pub fn shell_at_login(&mut self, id: &str, on: bool) -> Result<Vec<String>> {
+        let r = recipe(id)?;
+        self.begin()?;
+        let mut reg = self.shell_reg();
+        let Some(entry) = reg.shells.iter_mut().find(|s| s.id == id) else {
+            return fail(format!("{} isn't installed", r.name));
+        };
+        let owner = format!("shell:{id}");
+        let mut report = self.store.undo_module(&owner, false)?;
+        if on {
+            let target = self
+                .ctx
+                .expand(&format!("~/.config/autostart/origami-shell-{id}.desktop"))?;
+            let text = format!(
+                "[Desktop Entry]\nType=Application\nName={}\nComment=Started by Origami's shell manager\nExec=origamid shell start {id}\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n",
+                r.name
+            );
+            self.store
+                .write_file(&owner, &target, text.as_bytes(), 0o644)?;
+            report.push(format!("wrote {}", self.ctx.show(&target)));
+        }
+        entry.at_login = on;
+        self.save_shell_reg(&reg)?;
+        Ok(report)
+    }
+
+    /// Takes a shell away completely: stopped, its build, its own folders and
+    /// the lines it added, and its autostart entry. Returns what it did; the
+    /// packages installed for it that nothing else needs are in
+    /// [`Origami::shell_leftover_packages`] beforehand.
+    pub fn shell_remove(&mut self, id: &str) -> Result<Vec<String>> {
+        let r = recipe(id).ok();
+        self.begin()?;
+        let mut reg = self.shell_reg();
+        if !reg.shells.iter().any(|s| s.id == id) {
+            return fail(format!("{id} isn't installed"));
+        }
+        let mut report = self.shell_stop(id)?;
+        report.extend(self.store.undo_module(&format!("shell:{id}"), false)?);
+        if let Some(r) = &r {
+            for o in &r.own {
+                let p = self.ctx.expand(o)?;
+                if p.exists() && !fsx::is_symlink(&p) {
+                    fs::remove_dir_all(&p).at(&p)?;
+                    report.push(format!("deleted {}", self.ctx.show(&p)));
+                }
+            }
+            for u in &r.unhook {
+                let p = self.ctx.expand(&u.file)?;
+                if let Some(n) = unhook(&p, u)? {
+                    report.push(format!(
+                        "took {n} line{} of {} out of {}",
+                        if n == 1 { "" } else { "s" },
+                        r.name,
+                        self.ctx.show(&p)
+                    ));
+                }
+            }
+        }
+        let dir = self.shell_dir(id);
+        if dir.exists() {
+            fs::remove_dir_all(&dir).at(&dir)?;
+        }
+        reg.shells.retain(|s| s.id != id);
+        self.save_shell_reg(&reg)?;
+        report.push(format!("removed {}", r.map_or(id.to_string(), |r| r.name)));
+        Ok(report)
+    }
+
+    /// Packages installed for a shell that no other installed shell needs:
+    /// offered for removal with it (the app asks, with admin rights).
+    pub fn shell_leftover_packages(&self, id: &str) -> Vec<String> {
+        let reg = self.shell_reg();
+        let Some(entry) = reg.shells.iter().find(|s| s.id == id) else {
+            return Vec::new();
+        };
+        let others: BTreeSet<String> = reg
+            .shells
+            .iter()
+            .filter(|s| s.id != id)
+            .filter_map(|s| recipe(&s.id).ok())
+            .flat_map(|r| r.needs)
+            .collect();
+        let unneeded = unneeded_packages();
+        entry
+            .packages
+            .iter()
+            .filter(|p| !others.contains(*p))
+            .filter(|p| unneeded.as_ref().is_none_or(|u| u.contains(*p)))
+            .cloned()
+            .collect()
+    }
+
+    /// Every shell, removed (for uninstall).
+    pub fn shells_remove_all(&mut self) -> Result<Vec<String>> {
+        let ids: Vec<String> = self.shell_reg().shells.into_iter().map(|s| s.id).collect();
+        let mut report = Vec::new();
+        for id in ids {
+            report.extend(self.shell_remove(&id)?);
+        }
+        Ok(report)
+    }
+}
+
+/// Takes the shell's lines out of a file, keeping everything else byte for
+/// byte and its permissions. None when there were none. A block whose end
+/// never comes is left alone: what follows its beginning may be the user's.
+fn unhook(path: &Path, u: &Unhook) -> Result<Option<usize>> {
+    if fsx::is_symlink(path) {
+        return Ok(None);
+    }
+    let Some((bytes, mode)) = fsx::read_opt(path)? else {
+        return Ok(None);
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut gone = vec![false; lines.len()];
+    if u.begin.is_empty() {
+        for (i, l) in lines.iter().enumerate() {
+            gone[i] = l.contains(u.marker.as_str());
+        }
+    } else {
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].contains(u.begin.as_str()) {
+                if let Some(j) = (i..lines.len()).find(|&j| lines[j].contains(u.end.as_str())) {
+                    gone[i..=j].iter_mut().for_each(|g| *g = true);
+                    i = j;
+                }
+            }
+            i += 1;
+        }
+    }
+    let taken = gone.iter().filter(|g| **g).count();
+    let kept: String = lines
+        .iter()
+        .zip(&gone)
+        .filter(|(_, g)| !**g)
+        .map(|(l, _)| *l)
+        .collect();
+    if taken == 0 {
+        return Ok(None);
+    }
+    fsx::write_atomic(path, kept.as_bytes(), mode)?;
+    Ok(Some(taken))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unhook_takes_only_the_shells_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("hyprland.conf");
+        let line = Unhook {
+            file: String::new(),
+            marker: "tide-island/".into(),
+            begin: String::new(),
+            end: String::new(),
+        };
+        fs::write(
+            &f,
+            "a = 1\nsource = ~/.config/tide-island/hyprland-shortcuts.conf\nb = 2",
+        )
+        .unwrap();
+        assert_eq!(unhook(&f, &line).unwrap(), Some(1));
+        assert_eq!(fs::read_to_string(&f).unwrap(), "a = 1\nb = 2");
+        assert_eq!(unhook(&f, &line).unwrap(), None);
+        assert_eq!(unhook(&dir.path().join("none"), &line).unwrap(), None);
+
+        let block = Unhook {
+            file: String::new(),
+            marker: String::new(),
+            begin: "-- Tide Island shortcuts: begin".into(),
+            end: "-- Tide Island shortcuts: end.".into(),
+        };
+        let lua = dir.path().join("hyprland.lua");
+        fs::write(
+            &lua,
+            "require(\"a\")\n-- Tide Island shortcuts: begin (managed).\nhl.bind(1)\nhl.bind(2)\n-- Tide Island shortcuts: end.\nhl.bind(3)\n",
+        )
+        .unwrap();
+        assert_eq!(unhook(&lua, &block).unwrap(), Some(4));
+        assert_eq!(
+            fs::read_to_string(&lua).unwrap(),
+            "require(\"a\")\nhl.bind(3)\n"
+        );
+        // A beginning without an end leaves the file alone.
+        fs::write(&lua, "-- Tide Island shortcuts: begin\nhl.bind(9)\n").unwrap();
+        assert_eq!(unhook(&lua, &block).unwrap(), None);
+    }
+
+    #[test]
+    fn names_are_checked() {
+        assert!(valid_package("qt6-5compat"));
+        assert!(!valid_package("--noconfirm"));
+        assert!(!valid_package("a b"));
+        assert!(plain_rel("."));
+        assert!(plain_rel("bin/tide-island"));
+        assert!(!plain_rel("../x"));
+        assert!(!plain_rel("/usr/bin/x"));
+    }
+}

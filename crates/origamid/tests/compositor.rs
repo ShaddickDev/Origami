@@ -14,7 +14,7 @@ use std::time::Duration;
 use origamid::compositor::hyprland::Hyprland;
 use origamid::compositor::{Backend, Topic};
 use origamid::service::{
-    BUS_NAME, COMPOSITOR_INTERFACE, DESKTOP_INTERFACE, MODULES_INTERFACE, PATH,
+    BUS_NAME, COMPOSITOR_INTERFACE, DESKTOP_INTERFACE, MODULES_INTERFACE, PATH, SHELLS_INTERFACE,
 };
 use serde_json::Value;
 
@@ -420,6 +420,11 @@ fn dbus_desktop_themes_and_uptime() {
             .env("ORIGAMI_OMARCHY", &omarchy)
             .env("ORIGAMI_UPTIME_FILE", h.join("uptime"))
             .env(
+                "ORIGAMI_SHELLS",
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shells"),
+            )
+            .env("ORIGAMI_FAKE_PACKAGES", "quickshell")
+            .env(
                 "ORIGAMI_MODULES",
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules"),
             )
@@ -489,6 +494,22 @@ fn dbus_desktop_themes_and_uptime() {
             tx.send(format!("bad={}", bad.is_err())).unwrap();
             let removed: Vec<String> = mods.call("Remove", &("origami.bar",)).await.unwrap();
             tx.send(removed.join("|")).unwrap();
+
+            // Shells: listed, and an install missing packages says which.
+            let shells = zbus::Proxy::new(&conn, BUS_NAME, PATH, SHELLS_INTERFACE)
+                .await
+                .unwrap();
+            let list: String = shells.call("List", &()).await.unwrap();
+            tx.send(list).unwrap();
+            let mut changed = shells.receive_signal("ShellChanged").await.unwrap();
+            let () = shells
+                .call("Install", &("tide-island", Vec::<String>::new()))
+                .await
+                .unwrap();
+            let msg = next(&mut changed).await;
+            let (id, ok, error, _): (String, bool, String, Vec<String>) =
+                msg.body().deserialize().unwrap();
+            tx.send(format!("{id} {ok} {error}")).unwrap();
         })
     });
 
@@ -500,6 +521,15 @@ fn dbus_desktop_themes_and_uptime() {
     assert_eq!(wait(), "paper true ");
     let refused = wait();
     assert!(refused.starts_with("false there is no theme"), "{refused}");
+    let _modules = (wait(), wait(), wait(), wait());
+    let shells: Value = serde_json::from_str(&wait()).unwrap();
+    assert_eq!(shells[0]["id"], "tide-island");
+    assert_eq!(shells[0]["missing"][0], "qt6-base");
+    let refused = wait();
+    assert!(
+        refused.starts_with("tide-island false Tide Island needs these packages first: qt6-base"),
+        "{refused}"
+    );
     client.join().unwrap();
     assert_eq!(
         std::fs::read_to_string(home.path().join("set")).unwrap(),

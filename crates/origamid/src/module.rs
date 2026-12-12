@@ -270,9 +270,9 @@ struct Registry {
 }
 
 pub struct Origami {
-    ctx: Ctx,
-    session: Session,
-    store: Store,
+    pub(crate) ctx: Ctx,
+    pub(crate) session: Session,
+    pub(crate) store: Store,
     reg: Registry,
     _lock: Option<File>,
 }
@@ -294,6 +294,11 @@ impl Origami {
         })
     }
 
+    /// Origami for this user and this desktop.
+    pub fn open_env() -> Result<Origami> {
+        Origami::open(Ctx::from_env()?, Session::detect())
+    }
+
     pub fn modules(&self) -> &[Installed] {
         &self.reg.modules
     }
@@ -313,7 +318,7 @@ impl Origami {
 
     /// Creates Origami's own folders, remembering which parents it had to
     /// create, and takes the lock so two changes never run at once.
-    fn begin(&mut self) -> Result<()> {
+    pub(crate) fn begin(&mut self) -> Result<()> {
         if self._lock.is_some() {
             return Ok(());
         }
@@ -611,7 +616,8 @@ impl Origami {
             return Ok(vec!["Origami is not installed; nothing to remove".into()]);
         }
         self.begin()?;
-        let mut report = Vec::new();
+        // Shells first: they keep things outside Origami's folders too.
+        let mut report = self.shells_remove_all()?;
         let ids: Vec<String> = self
             .reg
             .modules

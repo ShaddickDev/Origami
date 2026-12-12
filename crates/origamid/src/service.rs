@@ -44,6 +44,7 @@ pub const PATH: &str = "/io/github/shaddickdev/Origami";
 pub const COMPOSITOR_INTERFACE: &str = "io.github.shaddickdev.Origami.Compositor1";
 pub const DESKTOP_INTERFACE: &str = "io.github.shaddickdev.Origami.Desktop1";
 pub const MODULES_INTERFACE: &str = "io.github.shaddickdev.Origami.Modules1";
+pub const SHELLS_INTERFACE: &str = "io.github.shaddickdev.Origami.Shells1";
 
 pub struct CompositorService {
     backend: Arc<dyn Backend>,
@@ -189,6 +190,90 @@ impl DesktopService {
     ) -> zbus::Result<()>;
 }
 
+pub struct ShellsService;
+
+/// Shell work that takes a while (fetching and building, removing) on its
+/// own thread, announced with `ShellChanged` when it's done.
+fn shell_in_background(
+    emitter: SignalEmitter<'_>,
+    id: String,
+    work: impl FnOnce(&mut Origami) -> Result<Vec<String>> + Send + 'static,
+) {
+    let emitter = emitter.into_owned();
+    thread::spawn(move || {
+        let done = Origami::open_env().and_then(|mut o| work(&mut o));
+        let (ok, error, report) = match done {
+            Ok(r) => (true, String::new(), r),
+            Err(e) => (false, e.0, Vec::new()),
+        };
+        if let Err(e) = zbus::block_on(ShellsService::shell_changed(
+            &emitter, id, ok, error, report,
+        )) {
+            eprintln!("origamid: could not send ShellChanged: {e}");
+        }
+    });
+}
+
+#[interface(name = "io.github.shaddickdev.Origami.Shells1")]
+impl ShellsService {
+    /// The shells Origami offers, as JSON.
+    fn list(&self) -> fdo::Result<String> {
+        let list = modules(|o| Ok(o.shells()))?;
+        serde_json::to_string(&list).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    /// Fetches and builds a shell; `got` names the packages the app just
+    /// installed for it. Returns at once.
+    fn install(
+        &self,
+        id: String,
+        got: Vec<String>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) {
+        let who = id.clone();
+        shell_in_background(emitter, who, move |o| o.shell_install(&id, &got));
+    }
+
+    fn remove(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
+        let who = id.clone();
+        shell_in_background(emitter, who, move |o| o.shell_remove(&id));
+    }
+
+    fn start(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
+        let who = id.clone();
+        shell_in_background(emitter, who, move |o| o.shell_start(&id));
+    }
+
+    fn stop(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
+        let who = id.clone();
+        shell_in_background(emitter, who, move |o| o.shell_stop(&id));
+    }
+
+    fn set_at_login(
+        &self,
+        id: String,
+        on: bool,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) {
+        let who = id.clone();
+        shell_in_background(emitter, who, move |o| o.shell_at_login(&id, on));
+    }
+
+    /// Packages installed for a shell that nothing else needs.
+    fn leftovers(&self, id: String) -> fdo::Result<Vec<String>> {
+        modules(|o| Ok(o.shell_leftover_packages(&id)))
+    }
+
+    #[zbus(signal)]
+    async fn shell_changed(
+        emitter: &SignalEmitter<'_>,
+        id: String,
+        ok: bool,
+        error: String,
+        report: Vec<String>,
+    ) -> zbus::Result<()>;
+}
+
 pub struct ModulesService;
 
 /// Runs module work on its own thread: starting or stopping the bar talks
@@ -267,6 +352,7 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
             .serve_at(PATH, service)
             .serve_at(PATH, DesktopService { desktop })
             .serve_at(PATH, ModulesService)
+            .serve_at(PATH, ShellsService)
             .build()
             .await?;
         // Never wait in the queue for the name: a second origamid exits.

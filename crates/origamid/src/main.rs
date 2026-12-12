@@ -26,6 +26,11 @@ const USAGE: &str = "usage:
   origamid desktop displays          the displays, as JSON
   origamid desktop set-display <name> mode|scale|rotation <value>
   origamid desktop arrange <name>=<x>x<y>...   place displays
+  origamid shell list                the custom shells, as JSON
+  origamid shell install <id> [--got <package>...]   fetch the pinned commit and build it
+  origamid shell start | stop | remove <id>
+  origamid shell at-login <id> on|off
+  origamid shell leftovers <id>      packages installed for it that nothing else needs
   origamid serve [--address <dbus address>]   the D-Bus service
   origamid uninstall [--dry-run]     remove Origami and everything it changed";
 
@@ -142,6 +147,32 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
         )?,
         ["desktop", "arrange", places @ ..] if !places.is_empty() => {
             Desktop::from_env().arrange_displays(&places.join(" "))?
+        }
+        ["shell", "list"] => {
+            let o = open()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&o.shells()).map_err(|e| Error(e.to_string()))?
+            );
+        }
+        ["shell", "install", id, rest @ ..] => {
+            let got: Vec<String> = match rest {
+                [] => Vec::new(),
+                ["--got", list @ ..] => list.iter().map(|s| s.to_string()).collect(),
+                _ => return Ok(false),
+            };
+            print(&open()?.shell_install(id, &got)?, false)
+        }
+        ["shell", "start", id] => print(&open()?.shell_start(id)?, false),
+        ["shell", "stop", id] => print(&open()?.shell_stop(id)?, false),
+        ["shell", "remove", id] => print(&open()?.shell_remove(id)?, false),
+        ["shell", "at-login", id, on @ ("on" | "off")] => {
+            print(&open()?.shell_at_login(id, *on == "on")?, false)
+        }
+        ["shell", "leftovers", id] => {
+            for p in open()?.shell_leftover_packages(id) {
+                println!("{p}");
+            }
         }
         ["uninstall"] => print(&open()?.uninstall(dry_run)?, dry_run),
         _ => return Ok(false),

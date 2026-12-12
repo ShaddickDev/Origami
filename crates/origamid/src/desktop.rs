@@ -369,7 +369,7 @@ fn format_scale(scale: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-fn find_in_path(command: &str) -> Option<PathBuf> {
+pub(crate) fn find_in_path(command: &str) -> Option<PathBuf> {
     env::split_paths(&env::var_os("PATH")?)
         .map(|dir| dir.join(command))
         .find(|p| p.is_file())
@@ -458,7 +458,7 @@ pub const BAR_INTERFACE: &str = "io.github.shaddickdev.Origami.Bar1";
 
 /// With `ORIGAMI_RELOAD_LOG` set (tests), follow-ups are written to that
 /// file instead of reaching the desktop.
-fn logged(what: &str) -> bool {
+pub(crate) fn logged(what: &str) -> bool {
     let Some(log) = env::var_os("ORIGAMI_RELOAD_LOG") else {
         return false;
     };

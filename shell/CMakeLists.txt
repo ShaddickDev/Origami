@@ -17,3 +17,4 @@ set_tests_properties(origami_bar_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=o
 
 install(TARGETS origami-bar origami-spotlight RUNTIME DESTINATION bin)
 install(DIRECTORY ../modules/ DESTINATION share/origami/modules FILES_MATCHING PATTERN "*" PATTERN "README.md" EXCLUDE)
+install(DIRECTORY ../shells/ DESTINATION share/origami/shells)
