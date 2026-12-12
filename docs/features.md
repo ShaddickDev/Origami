@@ -114,3 +114,12 @@
 Coming later: other wallpaper providers and animated wallpapers,
 more theme sources, a frame organiser, lock
 screen and login themes. See [the plan](plan.md).
+
+## Compositors
+
+origamid reads monitors, workspaces and windows, and focuses and moves them,
+on **Hyprland** (its two IPC sockets) and **niri** (its JSON socket,
+`$NIRI_SOCKET`, with niri's event stream for changes). Mango is next: its
+`mmsg` IPC needs its JSON documented first. Frames, Glass and the bar's
+shortcut keys are Hyprland's for now.
+

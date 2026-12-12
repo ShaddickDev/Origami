@@ -6,6 +6,7 @@
 //! addresses, niri's numbers).
 
 pub mod hyprland;
+pub mod niri;
 
 use std::env;
 use std::fmt;
@@ -145,7 +146,7 @@ pub trait Backend: Send + Sync {
 pub fn backend() -> Result<Box<dyn Backend>> {
     match detect() {
         Compositor::Hyprland => Ok(Box::new(hyprland::Hyprland::from_env()?)),
-        Compositor::Niri => fail("niri support is coming in a later wave"),
+        Compositor::Niri => Ok(Box::new(niri::Niri::from_env()?)),
         Compositor::Mango => fail("Mango support is coming in a later wave"),
         Compositor::Unknown => fail("no supported compositor found (Hyprland, niri or Mango)"),
     }
