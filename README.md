@@ -4,11 +4,6 @@ Fold your desktop into shape. A modular desktop app and shell for Linux:
 Omarchy first (as the **Omagami** plugin), and standalone on Hyprland, niri
 and Mango.
 
-> [!NOTE]
-> **0.1.0, the first release, is on its way.** Until it's out, Origami runs
-> from source on Hyprland, niri and Mango; the install below is how it works
-> from 0.1.0 on.
-
 **[Install](#install) · [Keys](#keys) · [What it does](#what-it-does) · [From source](#from-source)**
 
 ![Origami's Home page: a greeting by name, uptime as flip tiles, the theme being worn, and a tile for each part of Origami](docs/images/home.png)
