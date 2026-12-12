@@ -1,0 +1,38 @@
+# What Origami does
+
+- **Every feature is a module.** You can turn a module on, turn it off or
+  remove it. Each one records every change it makes, and removing it puts
+  back exactly what was there before: files, JSON settings, even their
+  formatting. `origamid uninstall` leaves no trace of Origami, and CI checks
+  that on every push.
+- **Home, a quick landing page:** how long the machine has been up, as flip
+  tiles; the theme you're wearing, with *Every theme* and *Surprise me*; a
+  tile for each part of Origami (the bar, Spotlight, frames, glass and themes)
+  saying how it's set, one click from its page; and a live map of your
+  monitors, workspaces and frames. Click a frame to focus it, or drag it onto
+  a workspace to move it.
+- **Themes:** every Omarchy theme, put on with a click or the keyboard.
+  Omarchy applies it just as its own switcher does. Undo, or Ctrl+Z, puts the
+  last one back.
+- **The Prism:** Origami's iridescent mark turns in the corner, and flaps when
+  you point at it, click it or turn the page.
+- **Settings you handle, not toggles:** fold switches you peel or flick, dials
+  with momentum, picture cards that tilt, a bar you drag to any edge, and gaps
+  and corners dragged right on the frames. Previews show just the thing
+  you're shaping. Every change offers an undo, and motion can be Full,
+  Reduced or Off.
+- **Origami's own bar:** the Prism, this screen's workspaces, the focused frame
+  and the clock. It can be a strip, an island or a floating bar, on any edge,
+  and can tuck itself away until you reach for it. On Omarchy, Omarchy's bar
+  steps aside while it's on and comes back when it's off.
+- **Spotlight:** on Super + Period, or Ctrl + K inside the app. Type to find
+  apps, open frames, themes and Origami's pages; a sum is answered as you
+  type. What you pick often rises to the top. On an island bar it drops out
+  of the island. Its key is added to Hyprland only while it runs, and it
+  never takes a key Omarchy uses.
+- **Follows Omarchy:** the theme, the language (right-to-left included) and
+  the frame rounding, all live.
+
+Coming later: glass and real liquid glass, wallpapers (Wallhaven by default),
+more theme sources, a shell manager for custom shells, a frame organiser, lock
+screen and login themes. See [the plan](plan.md).
