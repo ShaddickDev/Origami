@@ -109,7 +109,7 @@ UptimeClock::UptimeClock(OrigamiClient *client, QWidget *parent) : Tactile(paren
     connect(&m_timer, &QTimer::timeout, this, &UptimeClock::tick);
     connect(client, &OrigamiClient::bootTimeChanged, this, &UptimeClock::tick);
     setCursor(Qt::PointingHandCursor);
-    setAccessibleName(tr("Uptime"));
+    setAccessibleName(tr("Awake for"));
 }
 
 QList<int> UptimeClock::now() const {
@@ -165,7 +165,7 @@ void UptimeClock::paintEvent(QPaintEvent *) {
     const qreal rad = qMin<qreal>(st.radius(), 6) + 2;
     p.setPen(st.inkFaint());
     p.setFont(st.font(11, QFont::Bold));
-    p.drawText(QRectF(0, 0, width(), 20), Qt::AlignHCenter | Qt::AlignTop, tr("UP FOR"));
+    p.drawText(QRectF(0, 0, width(), 20), Qt::AlignHCenter | Qt::AlignTop, tr("AWAKE FOR"));
     const QLocale locale;
     for (int i = 0; i < 3; ++i) {
         const QRectF tile(left + i * (tileW + gap), top, tileW, tileH);

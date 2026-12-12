@@ -84,7 +84,7 @@ No setup is needed after installing: turn things on from inside the app.
 - **Modules:** every feature turns on, off or away, and removing one puts
   back exactly what was there.
 - **Home:** a quick landing page. It greets you by name for the time of day
-  ("Up late, Sam?", "Good morning, Sam!") and shows how long you've been up,
+  ("Up late, Sam?", "Good morning, Sam!") and shows how long your machine has been awake,
   the theme you're wearing (*Every theme*, *Surprise me*), and a tile for
   each part of Origami saying how it's set, one click away.
 - **Themes:** every Omarchy theme, one click to put on.

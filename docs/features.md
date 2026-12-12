@@ -7,7 +7,7 @@
   that on every push.
 - **Home, a quick landing page:** a greeting for the time of day, by your
   first name: *Up late, Sam?* until 5, *Up early, Sam?* until 7, then *Good
-  morning*, *Good afternoon* and *Good evening*. Then how long the machine has been up, as flip
+  morning*, *Good afternoon* and *Good evening*. Then how long the machine has been awake ("Awake for"), as flip
   tiles; the theme you're wearing, with *Every theme* and *Surprise me*; a
   tile for each part of Origami (the bar, Spotlight, frames, glass and themes)
   saying how it's set, one click from its page.
