@@ -5,17 +5,13 @@ Omarchy first (as the **Omagami** plugin), and standalone on Hyprland, niri
 and Mango.
 
 > [!NOTE]
-> **Not released yet.** Origami runs on Hyprland today, from source. The
-> install below is how it will work at the first release.
+> **0.1.0, the first release, is on its way.** Until it's out, Origami runs
+> from source on Hyprland, niri and Mango; the install below is how it works
+> from 0.1.0 on.
 
 **[Install](#install) · [Keys](#keys) · [What it does](#what-it-does) · [From source](#from-source)**
 
-<details>
-<summary>📸 Screenshot: Home</summary>
-
 ![Origami's Home page: a greeting by name, uptime as flip tiles, the theme being worn, and a tile for each part of Origami](docs/images/home.png)
-
-</details>
 
 ## Install
 
@@ -135,16 +131,42 @@ No setup is needed after installing: turn things on from inside the app.
 More about each in [docs/features.md](docs/features.md); what's new in
 [CHANGELOG.md](CHANGELOG.md).
 
-<details>
-<summary>📸 Screenshots: the bar, Spotlight and Frames</summary>
+## Screenshots
 
-![Origami's bar as an island](docs/images/bar-island.png)
+**Spotlight**: tap Super, then type. Apps, frames, themes and Origami's
+pages in one list, with each result's actions on Ctrl + K.
 
-![Spotlight: apps, Origami's pages, themes and frames in one list](docs/images/spotlight.png)
+![Spotlight: Origami's pages in one list, with Open in Origami and Actions along the bottom](docs/images/spotlight.png)
 
-![The Frames page: the displays dropped down, then gaps and corners dragged on the frames](docs/images/frames.png)
+**Snap layouts** on Super + Z: arrows and Enter, then your other frames fill
+the rest; G puts your last snap group back together.
 
-</details>
+![The snap layouts: halves, thirds, a wide left, a wide middle, quarters and one side stacked](docs/images/snap.png)
+
+**The flyout picker** on Super + P: themes and wallpapers without opening
+the app.
+
+![The flyout picker: a strip of themes, the one in use outlined](docs/images/flyout.png)
+
+**Origami's bar**: the Prism, this display's workspaces, the focused frame
+and the clock.
+
+![Origami's bar as a strip along the top](docs/images/bar.png)
+
+<table>
+<tr>
+<td width="50%"><a href="docs/images/themes.png"><img src="docs/images/themes.png" alt="Themes: Omarchy's themes as cards, then the community catalog searched by words and colour"></a><br><b>Themes</b>: Omarchy's own and the community's.</td>
+<td width="50%"><a href="docs/images/wallpapers.png"><img src="docs/images/wallpapers.png" alt="Wallpapers: Wallhaven's pictures in a grid, with colours from the wallpaper above"></a><br><b>Wallpapers</b>: Wallhaven, your collections, and colours from the picture.</td>
+</tr>
+<tr>
+<td><a href="docs/images/frames.png"><img src="docs/images/frames.png" alt="Frames: the organiser, the displays, and gaps and corners dragged on a picture of the frames or turned on dials"></a><br><b>Frames</b>: gaps, corners and borders by hand, the organiser, and your displays.</td>
+<td><a href="docs/images/glass.png"><img src="docs/images/glass.png" alt="Glass: Frosted, Liquid or Clear, each shown as a prism, then frost and clarity"></a><br><b>Glass</b>: frosted, clear, or real liquid glass.</td>
+</tr>
+<tr>
+<td><a href="docs/images/bar-page.png"><img src="docs/images/bar-page.png" alt="Bar: Strip, Island or Floating, and the bar dragged to any edge"></a><br><b>Bar</b>: strip, island or floating, on any edge.</td>
+<td></td>
+</tr>
+</table>
 
 ## From source
 
