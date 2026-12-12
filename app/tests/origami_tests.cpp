@@ -16,6 +16,7 @@
 #include "desktopmap.h"
 #include "dial.h"
 #include "displaymanager.h"
+#include "extras.h"
 #include "flyoutview.h"
 #include "foldswitch.h"
 #include "home.h"
@@ -791,6 +792,34 @@ private slots:
         emit card->button("yes")->clicked();
         QCOMPARE(client.calls.last(), QString("changePackages remove cliphist"));
         QVERIFY(card->button("install")->isVisible());
+    }
+
+    void profilesSaveLoadAndForget() {
+        DemoOrigamiClient client;
+        QWidget host;
+        auto *list = new ProfileList(&client, &host);
+        host.resize(800, 500);
+        host.show();
+        QVERIFY(host.findChild<PaperButton *>("load:Evening"));
+        list->name()->setText("  Night Owl ");
+        emit host.findChild<PaperButton *>("saveProfile")->clicked();
+        QCOMPARE(client.calls.last(), QString("saveProfile Night Owl"));
+        QVERIFY(list->name()->text().isEmpty());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        emit host.findChild<PaperButton *>("load:Night Owl")->clicked();
+        QCOMPARE(client.calls.last(), QString("loadProfile Night Owl"));
+        emit host.findChild<PaperButton *>("forget:Evening")->clicked();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!host.findChild<PaperButton *>("load:Evening"));
+    }
+
+    void fontAndIconsGoThroughOmarchy() {
+        DemoOrigamiClient client;
+        AroundTheme around(&client);
+        QCOMPARE(around.font()->current(), QString("JetBrainsMono Nerd Font"));
+        emit around.icons()->picked("Arcade");
+        QCOMPARE(client.calls.last(), QString("setChoice icons Arcade"));
+        QCOMPARE(around.icons()->current(), QString("Arcade"));
     }
 
     void movingWallpapersAskForPexelsKeyAndPlay() {

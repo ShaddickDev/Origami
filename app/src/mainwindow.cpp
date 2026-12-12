@@ -156,7 +156,7 @@ void MainWindow::build() {
         if (e.id == "home")
             w = Pages::home(m_settings, m_client, [this](const QString &id) { ShowPage(id); });
         else if (e.id == "themes")
-            w = Pages::themes(m_client, [this](const QString &message, bool problem) {
+            w = Pages::themes(m_settings, m_client, [this](const QString &message, bool problem) {
                 m_toast->say(message, {}, problem);
             });
         else if (e.id == "bar")
@@ -178,7 +178,9 @@ void MainWindow::build() {
                 m_toast->say(message, {}, problem);
             });
         else if (e.id == "interface")
-            w = Pages::interface(m_settings);
+            w = Pages::interface(m_settings, m_client, [this](const QString &message, bool problem) {
+                m_toast->say(message, {}, problem);
+            });
         else if (e.id == "lock")
             w = Pages::lock(m_settings, m_client);
         else if (e.id == "spotlight")

@@ -115,6 +115,46 @@ fn displays_in_background(
 
 #[interface(name = "io.github.shaddickdev.Origami.Desktop1")]
 impl DesktopService {
+    /// The monospace fonts ("font") or icon sets ("icons") Omarchy has, and
+    /// the one in use, as JSON.
+    fn choice(&self, kind: String) -> fdo::Result<String> {
+        let k = crate::extras::Kind::parse(&kind).map_err(failed)?;
+        to_json(&crate::extras::choice(&self.desktop, k).map_err(failed)?)
+    }
+
+    fn set_choice(&self, kind: String, name: String) -> fdo::Result<()> {
+        let k = crate::extras::Kind::parse(&kind).map_err(failed)?;
+        crate::extras::set(&self.desktop, k, &name).map_err(failed)
+    }
+
+    fn profiles(&self) -> fdo::Result<Vec<String>> {
+        Ok(crate::extras::Profiles::from_env().map_err(failed)?.list())
+    }
+
+    /// Saves the setup in use now as a profile.
+    fn save_profile(&self, name: String) -> fdo::Result<()> {
+        let on = modules(|o| Ok(crate::extras::modules_on(o)))?;
+        crate::extras::Profiles::from_env()
+            .and_then(|p| p.save(&name, on))
+            .map(|_| ())
+            .map_err(failed)
+    }
+
+    /// Puts a profile on: settings, theme, font, icons and modules.
+    fn load_profile(&self, name: String) -> fdo::Result<Vec<String>> {
+        let (p, mut report) = crate::extras::Profiles::from_env()
+            .and_then(|p| p.load(&name))
+            .map_err(failed)?;
+        report.extend(modules(|o| crate::extras::apply_modules(o, &p.modules))?);
+        Ok(report)
+    }
+
+    fn forget_profile(&self, name: String) -> fdo::Result<()> {
+        crate::extras::Profiles::from_env()
+            .and_then(|p| p.forget(&name))
+            .map_err(failed)
+    }
+
     fn uptime(&self) -> fdo::Result<u64> {
         self.desktop.uptime().map_err(failed)
     }
@@ -734,6 +774,11 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
                 let _ = zbus::block_on(ColorsService::colors_changed(&colors, true, String::new()));
             })
         });
+    }
+    // The slideshow and the day and night themes.
+    if let Ok(ctx) = Ctx::from_env() {
+        let d = Desktop::from_env();
+        thread::spawn(move || crate::extras::run(ctx, d));
     }
     // Without Omarchy, a new Hyprland session starts without Origami's
     // glass and frames: give them to it.

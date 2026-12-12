@@ -272,6 +272,32 @@ impl Desktop {
         out
     }
 
+    /// The lines `omarchy <args>` prints, for its list and current commands.
+    pub fn omarchy_lines(&self, args: &[&str]) -> Result<Vec<String>> {
+        let omarchy = self
+            .omarchy
+            .as_ref()
+            .ok_or_else(|| Error("this needs Omarchy".into()))?;
+        let out =
+            run_output(omarchy, args).map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        if !out.status.success() {
+            return Err(Error(format!("omarchy {} failed", args.join(" "))));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect())
+    }
+
+    /// Runs `omarchy <args>` for a change, such as `font set <name>`.
+    pub fn omarchy_do(&self, args: &[&str]) -> Result<()> {
+        if logged(&format!("omarchy {}", args.join(" "))) {
+            return Ok(());
+        }
+        self.omarchy_lines(args).map(|_| ())
+    }
+
     /// Moves Omarchy on to the theme's next background.
     pub fn next_background(&self) -> bool {
         if logged("omarchy theme bg next") {

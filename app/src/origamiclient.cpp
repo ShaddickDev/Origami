@@ -755,6 +755,67 @@ void DBusOrigamiClient::setWallpaper(const QString &id) {
     wallpaperCall("Set", {id}, "set:" + id);
 }
 
+// One call to Desktop1, its answer (or error) handed to `done`.
+static void askDesktop(QObject *owner, const QString &method, const QVariantList &args, int timeout,
+                       std::function<void(const QDBusMessage &reply, const QString &error)> done) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, method);
+    msg.setArguments(args);
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, timeout), owner);
+    QObject::connect(watch, &QDBusPendingCallWatcher::finished, owner, [done](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        done(w->reply(), w->isError() ? w->error().message() : QString());
+    });
+}
+
+void DBusOrigamiClient::refreshChoice(const QString &kind) {
+    askDesktop(this, "Choice", {kind}, 10000, [this, kind](const QDBusMessage &reply, const QString &error) {
+        if (!error.isEmpty() || reply.arguments().isEmpty())
+            return;
+        const QJsonObject o = QJsonDocument::fromJson(reply.arguments().first().toString().toUtf8()).object();
+        Choice c;
+        for (const QJsonValue &v : o["options"].toArray())
+            c.options << v.toString();
+        c.current = o["current"].toString();
+        emit choiceFound(kind, c);
+    });
+}
+
+void DBusOrigamiClient::setChoice(const QString &kind, const QString &name) {
+    askDesktop(this, "SetChoice", {kind, name}, 60000, [this, kind](const QDBusMessage &, const QString &error) {
+        emit choiceDone(kind, error.isEmpty(), error);
+        refreshChoice(kind);
+    });
+}
+
+void DBusOrigamiClient::refreshProfiles() {
+    askDesktop(this, "Profiles", {}, 5000, [this](const QDBusMessage &reply, const QString &error) {
+        if (error.isEmpty() && !reply.arguments().isEmpty())
+            setProfiles(reply.arguments().first().toStringList());
+    });
+}
+
+void DBusOrigamiClient::saveProfile(const QString &name) {
+    askDesktop(this, "SaveProfile", {name}, 20000, [this, name](const QDBusMessage &, const QString &error) {
+        emit profileDone("save", name, error.isEmpty(), error);
+        refreshProfiles();
+    });
+}
+
+void DBusOrigamiClient::loadProfile(const QString &name) {
+    askDesktop(this, "LoadProfile", {name}, 120000, [this, name](const QDBusMessage &, const QString &error) {
+        emit profileDone("load", name, error.isEmpty(), error);
+        refreshModules();
+        refreshThemes();
+    });
+}
+
+void DBusOrigamiClient::forgetProfile(const QString &name) {
+    askDesktop(this, "ForgetProfile", {name}, 5000, [this, name](const QDBusMessage &, const QString &error) {
+        emit profileDone("forget", name, error.isEmpty(), error);
+        refreshProfiles();
+    });
+}
+
 void DBusOrigamiClient::searchMoving(const QString &provider, const QString &query, int page) {
     wallpaperCall("MovingSearch", {provider, query, uint(qMax(1, page))}, page > 1 ? "moving-more" : "moving");
 }
@@ -1540,4 +1601,51 @@ void DemoOrigamiClient::setMoving(const QString &provider, const QString &id) {
 void DemoOrigamiClient::setPexelsKey(const QString &key) {
     calls << QStringLiteral("setPexelsKey");
     setHasPexelsKey(!key.trimmed().isEmpty());
+}
+
+void DemoOrigamiClient::refreshChoice(const QString &kind) {
+    Choice c;
+    if (kind == "font") {
+        c.options = {"Adwaita Mono", "iA Writer Mono S", "JetBrainsMono Nerd Font", "Liberation Mono"};
+        c.current = demoFont;
+    } else {
+        c.options = {"Arcade", "Original", "Papercraft"};
+        c.current = demoIcons;
+    }
+    emit choiceFound(kind, c);
+}
+
+void DemoOrigamiClient::setChoice(const QString &kind, const QString &name) {
+    calls << "setChoice " + kind + " " + name;
+    (kind == "font" ? demoFont : demoIcons) = name;
+    emit choiceDone(kind, true, {});
+    refreshChoice(kind);
+}
+
+void DemoOrigamiClient::refreshProfiles() {
+    if (profiles().isEmpty() && !calls.contains("forgetProfile Evening"))
+        setProfiles({"Evening", "Work Desk"});
+}
+
+void DemoOrigamiClient::saveProfile(const QString &name) {
+    calls << "saveProfile " + name;
+    QStringList p = profiles();
+    if (!p.contains(name))
+        p << name;
+    p.sort();
+    setProfiles(p);
+    emit profileDone("save", name, true, {});
+}
+
+void DemoOrigamiClient::loadProfile(const QString &name) {
+    calls << "loadProfile " + name;
+    emit profileDone("load", name, true, {});
+}
+
+void DemoOrigamiClient::forgetProfile(const QString &name) {
+    calls << "forgetProfile " + name;
+    QStringList p = profiles();
+    p.removeAll(name);
+    setProfiles(p);
+    emit profileDone("forget", name, true, {});
 }

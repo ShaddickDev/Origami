@@ -11,6 +11,7 @@ pub mod compositor;
 pub mod ctx;
 pub mod desktop;
 pub mod error;
+pub mod extras;
 pub mod fsx;
 pub mod host;
 pub mod hypr;

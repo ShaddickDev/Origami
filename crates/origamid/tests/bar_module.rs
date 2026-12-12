@@ -531,3 +531,32 @@ fn moving_wallpapers_pause_by_the_page_and_leave_no_trace() {
     after.retain(|p, _| !p.starts_with(".config/origami"));
     assert_eq!(after, before);
 }
+
+#[test]
+fn a_profile_brings_back_settings_and_modules() {
+    let home = Home::new(true);
+    home.settings(r#"{"lock.style": "paper", "frames.gapsIn": 7}"#);
+    home.run(&["module", "add", "origami.lock"]);
+    home.run(&["profile", "save", "Work Desk"]);
+    assert_eq!(
+        home.run(&["profile", "list"]).trim(),
+        "[\n  \"Work Desk\"\n]"
+    );
+
+    home.settings(r#"{"lock.style": "outline"}"#);
+    home.run(&["module", "disable", "origami.lock"]);
+    home.run(&["module", "add", "origami.organiser"]);
+    home.run(&["profile", "load", "work desk"]);
+    let settings = fs::read_to_string(home.path(".config/origami/settings.json")).unwrap();
+    assert!(
+        settings.contains("\"paper\"") && settings.contains("\"frames.gapsIn\": 7"),
+        "{settings}"
+    );
+    let toml = fs::read_to_string(home.path(".config/omarchy/shell.toml")).unwrap();
+    assert!(toml.contains("background-alpha = 1.0"), "{toml}");
+    assert!(!home
+        .path(".local/state/omarchy/toggles/hypr/origami-organiser.lua")
+        .exists());
+    home.run(&["profile", "forget", "Work Desk"]);
+    assert_eq!(home.run(&["profile", "list"]).trim(), "[]");
+}

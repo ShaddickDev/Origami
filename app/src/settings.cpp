@@ -49,6 +49,14 @@ const QList<Settings::Spec> &Settings::specs() {
         {"motion.pauseCovered", true, 0, 0, {}},
         {"motion.battery", "poster", 0, 0, {"play", "pause", "poster"}},
         {"motion.pauseFor", "", 0, 0, {}},
+        // A day theme and a night theme, and when each starts.
+        {"themes.timeOfDay", false, 0, 0, {}},
+        {"themes.day", "", 0, 0, {}},
+        {"themes.night", "", 0, 0, {}},
+        {"themes.dayStarts", "07:00", 0, 0, {}},
+        {"themes.nightStarts", "19:00", 0, 0, {}},
+        // Minutes between backgrounds; 0 is off.
+        {"wallpapers.slideshow", 0, 0, 1440, {}},
         // Advanced: finding moving wallpapers on MotionBGs and Pexels.
         {"motion.find", false, 0, 0, {}},
         {"interface.bursts", true, 0, 0, {}},
@@ -222,6 +230,17 @@ QString Settings::describe(const QString &key) const {
         return tr("Frost: %1").arg(v.toInt());
     if (key == "motion.pauseCovered")
         return onOff(tr("Moving wallpapers pause under windows"), tr("Moving wallpapers play under windows"));
+    if (key == "themes.timeOfDay")
+        return onOff(tr("Day and night themes on"), tr("Day and night themes off"));
+    if (key == "themes.day" || key == "themes.night")
+        return v.toString().isEmpty() ? (key == "themes.day" ? tr("No day theme") : tr("No night theme"))
+                                      : (key == "themes.day" ? tr("Day theme: %1") : tr("Night theme: %1")).arg(v.toString());
+    if (key == "themes.dayStarts")
+        return tr("Day starts at %1").arg(v.toString());
+    if (key == "themes.nightStarts")
+        return tr("Night starts at %1").arg(v.toString());
+    if (key == "wallpapers.slideshow")
+        return v.toInt() == 0 ? tr("Slideshow off") : tr("A new background every %n minutes", "", v.toInt());
     if (key == "motion.find")
         return onOff(tr("Finding moving wallpapers on"), tr("Finding moving wallpapers off"));
     if (key == "motion.battery")

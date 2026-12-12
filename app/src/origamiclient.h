@@ -79,6 +79,11 @@ public:
         QString id, file, page;
         bool current = false;
     };
+    // Fonts or icon sets Omarchy has, and the one in use.
+    struct Choice {
+        QStringList options;
+        QString current;
+    };
     // A moving wallpaper from MotionBGs or Pexels.
     struct MovingClip {
         QString provider, id, title, page, thumb, saved;
@@ -159,6 +164,15 @@ public:
     // with the id "<provider>-<id>".
     virtual void setMoving(const QString &provider, const QString &id) = 0;
     bool hasPexelsKey() const { return m_hasPexelsKey; }
+    // "font" or "icons": choiceFound answers; setChoice says how it went in choiceDone.
+    virtual void refreshChoice(const QString &kind) = 0;
+    virtual void setChoice(const QString &kind, const QString &name) = 0;
+    // Whole setups, saved and loaded again; profileDone says how each went.
+    const QStringList &profiles() const { return m_profiles; }
+    virtual void refreshProfiles() = 0;
+    virtual void saveProfile(const QString &name) = 0;
+    virtual void loadProfile(const QString &name) = 0;
+    virtual void forgetProfile(const QString &name) = 0;
     virtual void setPexelsKey(const QString &key) = 0;
     virtual void useSavedWallpaper(const QString &file) = 0;
     virtual void forgetWallpaper(const QString &id) = 0;
@@ -254,6 +268,10 @@ signals:
     void movingFound(const QList<OrigamiClient::MovingClip> &clips, bool more);
     void movingProblem(const QString &error);
     void pexelsKeyChanged();
+    void choiceFound(const QString &kind, const OrigamiClient::Choice &choice);
+    void choiceDone(const QString &kind, bool ok, const QString &error);
+    void profilesChanged();
+    void profileDone(const QString &what, const QString &name, bool ok, const QString &error);
     void collectionsChanged();
     void wallhavenAccountChanged();
     void wallpaperSet(const QString &id, bool ok, const QString &error);
@@ -309,6 +327,13 @@ protected:
     LiquidStatus m_liquid;
     bool m_omagamiPending = false;
     bool m_hasPexelsKey = false;
+    QStringList m_profiles;
+    void setProfiles(const QStringList &p) {
+        if (p == m_profiles)
+            return;
+        m_profiles = p;
+        emit profilesChanged();
+    }
     void setHasPexelsKey(bool has) {
         if (has == m_hasPexelsKey)
             return;
@@ -360,6 +385,12 @@ public:
     void searchMoving(const QString &provider, const QString &query, int page) override;
     void setMoving(const QString &provider, const QString &id) override;
     void setPexelsKey(const QString &key) override;
+    void refreshChoice(const QString &kind) override;
+    void setChoice(const QString &kind, const QString &name) override;
+    void refreshProfiles() override;
+    void saveProfile(const QString &name) override;
+    void loadProfile(const QString &name) override;
+    void forgetProfile(const QString &name) override;
     void useSavedWallpaper(const QString &file) override;
     void forgetWallpaper(const QString &id) override;
     void refreshSavedWallpapers() override;
@@ -446,6 +477,12 @@ public:
     void searchMoving(const QString &provider, const QString &query, int page) override;
     void setMoving(const QString &provider, const QString &id) override;
     void setPexelsKey(const QString &key) override;
+    void refreshChoice(const QString &kind) override;
+    void setChoice(const QString &kind, const QString &name) override;
+    void refreshProfiles() override;
+    void saveProfile(const QString &name) override;
+    void loadProfile(const QString &name) override;
+    void forgetProfile(const QString &name) override;
     void useSavedWallpaper(const QString &file) override;
     void forgetWallpaper(const QString &id) override;
     void setWallhavenAccount(const QString &username, const QString &key) override;
@@ -457,6 +494,7 @@ public:
     void rebuildLiquid() override;
     void migrateOmagami() override;
     void setDemoOmagami(bool pending) { setOmagamiPending(pending); }
+    QString demoFont = QStringLiteral("JetBrainsMono Nerd Font"), demoIcons = QStringLiteral("Papercraft");
     // Liquid's state in the demo: ready, missing, stale, restart or unknown.
     void setDemoLiquid(const QString &state, bool canRebuild = true);
     // Whether the demo's rebuild finishes at once (tests) or stays busy.

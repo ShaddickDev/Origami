@@ -50,6 +50,8 @@ const USAGE: &str = "usage:
   origamid theme made | forget <id>  the themes Origami made
   origamid migrate omagami [--dry-run]   bring an old Omagami setup's settings over
   origamid frame move left|right|up|down   move the focused frame through its display's zones
+  origamid extras font|icons [set <name>]   the monospace font and icon set, through Omarchy
+  origamid profile list | save <name> | load <name> | forget <name>   whole setups
   origamid liquid status | rebuild   Origami Liquid against the running Hyprland
   origamid theme catalog [words] [--hue blue] [--page N] [--refresh]   omarchytheme.com's themes
   origamid theme install <slug> [--accept-warnings] | uninstall <slug>   with Omarchy
@@ -259,6 +261,30 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
         ["frame", "move", dir] => {
             let dir = origamid::organiser::Dir::parse(dir)?;
             origamid::organiser::move_focused(&origamid::organiser::saved_settings(), dir)?;
+        }
+        ["extras", kind] => json(&origamid::extras::choice(
+            &origamid::desktop::Desktop::from_env(),
+            origamid::extras::Kind::parse(kind)?,
+        )?)?,
+        ["extras", kind, "set", name @ ..] => origamid::extras::set(
+            &origamid::desktop::Desktop::from_env(),
+            origamid::extras::Kind::parse(kind)?,
+            &name.join(" "),
+        )?,
+        ["profile", "list"] => json(&origamid::extras::Profiles::from_env()?.list())?,
+        ["profile", "save", name @ ..] => {
+            let on = origamid::extras::modules_on(&origamid::module::Origami::open_env()?);
+            let f = origamid::extras::Profiles::from_env()?.save(&name.join(" "), on)?;
+            println!("{}", f.display())
+        }
+        ["profile", "load", name @ ..] => {
+            let (p, mut report) = origamid::extras::Profiles::from_env()?.load(&name.join(" "))?;
+            let mut o = origamid::module::Origami::open_env()?;
+            report.extend(origamid::extras::apply_modules(&mut o, &p.modules)?);
+            print(&report, false)
+        }
+        ["profile", "forget", name @ ..] => {
+            origamid::extras::Profiles::from_env()?.forget(&name.join(" "))?
         }
         ["liquid", "status"] => json(&origamid::liquid::Liquid::from_env()?.status())?,
         ["liquid", "rebuild"] => print(&origamid::liquid::rebuild_and_reapply()?, false),

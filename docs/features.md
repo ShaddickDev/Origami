@@ -172,3 +172,19 @@ wallpaper folder, with the Wallhaven pictures, and Omarchy plays it. From a
 terminal: `origamid wallpaper moving motionbgs|pexels [words]` and
 `origamid wallpaper moving-set <provider> <id>`.
 
+## Around the theme
+
+- **Font and icons** (Themes page): Omarchy's monospace font and app icon
+  set, set through `omarchy font set` and `omarchy icons set`.
+- **Day and night** (Themes page): a day theme and a night theme, each from
+  a time you choose. `origamid serve` turns them over; a theme you pick by
+  hand stays until the next turn.
+- **Slideshow** (Wallpapers page): the theme's next background every 15
+  minutes, hour or day.
+- **Profiles** (Interface page): save the whole setup under a name
+  (Origami's settings and parts, the theme, the font and the icons) and put
+  it on again later. From a terminal: `origamid profile list|save|load|forget`.
+
+Cursor themes aren't offered: Omarchy has no command for them yet, and
+Origami follows Omarchy rather than editing its config around it.
+

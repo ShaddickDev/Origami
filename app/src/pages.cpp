@@ -18,6 +18,7 @@
 #include "displaymanager.h"
 #include "foldswitch.h"
 #include "home.h"
+#include "extras.h"
 #include "movingbrowser.h"
 #include "prismmark.h"
 #include "rail.h"
@@ -394,7 +395,7 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     return page(hello, tr("Here's your desktop at a glance."), body);
 }
 
-QWidget *Pages::themes(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+QWidget *Pages::themes(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
@@ -410,6 +411,10 @@ QWidget *Pages::themes(OrigamiClient *client, const std::function<void(const QSt
     col->addWidget(section(tr("More themes"), catalog,
                            tr("The community's themes, from omarchytheme.com's catalog. Omarchy installs them, just as "
                               "from its own menu, and they stay yours.")));
+    auto *around = new AroundTheme(client);
+    QObject::connect(around, &AroundTheme::said, around, say);
+    col->addWidget(section(tr("Around the theme"), around, tr("Omarchy's monospace font and app icons, kept when the theme changes.")));
+    col->addWidget(section(tr("Day and night"), new DayAndNight(s, client)));
     return page(tr("Themes"), tr("Put on any theme, and Ctrl + Z puts the last one back."), body);
 }
 
@@ -511,6 +516,7 @@ QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::functi
     auto *browser = new WallpaperBrowser(client);
     QObject::connect(browser, &WallpaperBrowser::said, browser, say);
     col->addWidget(browser, 1);
+    col->addWidget(section(tr("Slideshow"), new Slideshow(s), tr("Moves on through the theme's own backgrounds.")));
 
     // Moving wallpapers: Omarchy plays them; Origami says when to rest.
     auto *motion = new QWidget;
@@ -723,7 +729,7 @@ QWidget *Pages::lock(Settings *s, OrigamiClient *client) {
                 tr("Saved as you go, and on your lock screen while the style is on."));
 }
 
-QWidget *Pages::interface(Settings *s) {
+QWidget *Pages::interface(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
@@ -742,7 +748,12 @@ QWidget *Pages::interface(Settings *s) {
     bindFold(bursts->fold(), s, "interface.bursts");
     col->addWidget(bursts);
 
-    return page(tr("Interface"), tr("How Origami itself moves and feels."), body);
+    auto *profiles = new ProfileList(client);
+    QObject::connect(profiles, &ProfileList::said, profiles, say);
+    col->addWidget(section(tr("Profiles"), profiles,
+                           tr("A whole setup under one name: Origami's settings and parts, the theme, the font and the icons.")));
+
+    return page(tr("Interface"), tr("How Origami itself moves and feels, and whole setups to keep."), body);
 }
 
 namespace {
