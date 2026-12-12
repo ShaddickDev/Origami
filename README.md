@@ -1,0 +1,38 @@
+# Origami
+
+A modular desktop app and shell for Linux. It is Omarchy first, where it ships
+as the **Omagami** plugin, and runs standalone on Hyprland, niri and Mango.
+
+> Early days: this repo is the foundation (phase 1 of [the plan](docs/plan.md)).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `app/` | The Origami app (C++, Qt Quick) |
+| `crates/origamid/` | The background service (Rust) |
+| `shell/` | Origami's own surfaces, starting with the native bar (C++, layer-shell) |
+| `plugin/omagami/` | The Omagami plugin for Omarchy |
+| `modules/` | How modules are described, installed and removed |
+| `docs/` | The plan and design notes |
+
+## Building
+
+The app:
+
+```sh
+cmake -S . -B build
+cmake --build build
+./build/app/origami
+```
+
+The service (needs Rust):
+
+```sh
+cargo build
+./target/debug/origamid --detect
+```
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
