@@ -20,7 +20,7 @@ and Mango.
 ## Install
 
 **On Omarchy:** one command, then open Origami from the app launcher
-(Super + Space).
+(Super + Space). It installs as the **omagami** plugin.
 
 ```sh
 omarchy plugin add https://github.com/ShaddickDev/Origami --enable
@@ -32,6 +32,7 @@ omarchy plugin add https://github.com/ShaddickDev/Origami --enable
 
 ```sh
 origamid uninstall
+omarchy plugin remove omagami    # on Omarchy, then the plugin itself
 ```
 
 No setup is needed after installing: turn things on from inside the app.
