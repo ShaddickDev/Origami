@@ -108,9 +108,7 @@ impl Desktop {
                 themes: Vec::new(),
             });
         };
-        let out = Command::new(omarchy)
-            .args(["theme", "list", "--folders"])
-            .output()
+        let out = run_output(omarchy, &["theme", "list", "--folders"])
             .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
         if !out.status.success() {
             return Err(Error(format!(
@@ -172,9 +170,7 @@ impl Desktop {
         if !valid_id(id) || !self.themes()?.themes.iter().any(|t| t.id == id) {
             return Err(Error(format!("there is no theme called {id:?}")));
         }
-        let out = Command::new(omarchy)
-            .args(["theme", "set", id])
-            .output()
+        let out = run_output(omarchy, &["theme", "set", id])
             .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
         if out.status.success() {
             Ok(())
@@ -304,6 +300,23 @@ pub fn run_quiet(command: &str, args: &[&str]) -> bool {
             .status()
             .is_ok_and(|s| s.success())
     })
+}
+
+/// Runs a program for its output. A program written a moment ago can still
+/// be held open for writing by a process another thread is forking, which
+/// makes running it fail with "text file busy"; that passes in a moment, so
+/// try a few times.
+fn run_output(program: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    let mut tries = 0;
+    loop {
+        match Command::new(program).args(args).output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            other => return other,
+        }
+    }
 }
 
 /// One of Origami's own resident programs: the bar, or Spotlight. Each owns
