@@ -14,3 +14,4 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network Svg DBus Test)
 
 enable_testing()
 add_subdirectory(app)
+add_subdirectory(shell)

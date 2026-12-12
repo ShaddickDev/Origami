@@ -1,0 +1,25 @@
+id = "origami.bar"
+name = "Origami bar"
+version = "0.1.0"
+description = "Origami's own bar, shaped on the Bar page; Omarchy's bar steps aside while it's on."
+hosts = ["any"]
+# Omarchy's bar re-reads its flag, and Origami's bar starts or quits.
+reload = ["omarchy-bar", "origami-bar"]
+
+# Before the Bar page is ever touched, Omarchy's bar hides behind Origami's.
+[defaults]
+"bar.hideOmarchyBar" = true
+
+# Starts the bar at login.
+[[file]]
+source = "files/origami-bar.desktop"
+target = "~/.config/autostart/origami-bar.desktop"
+
+# Omarchy's own switch for hiding its bar (what `omarchy toggle bar` sets).
+# Removing the module takes the flag away, or puts back a flag you had.
+[[file]]
+source = "files/bar-off"
+target = "~/.local/state/omarchy/toggles/bar-off"
+hosts = ["omarchy"]
+when = "bar.hideOmarchyBar"
+

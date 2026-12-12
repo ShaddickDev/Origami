@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use origamid::compositor::hyprland::Hyprland;
 use origamid::compositor::{Backend, Topic};
-use origamid::service::{BUS_NAME, COMPOSITOR_INTERFACE, DESKTOP_INTERFACE, PATH};
+use origamid::service::{
+    BUS_NAME, COMPOSITOR_INTERFACE, DESKTOP_INTERFACE, MODULES_INTERFACE, PATH,
+};
 use serde_json::Value;
 
 const SIG: &str = "testsig_0_0";
@@ -417,6 +419,16 @@ fn dbus_desktop_themes_and_uptime() {
             .env("OMARCHY_PATH", h.join("none"))
             .env("ORIGAMI_OMARCHY", &omarchy)
             .env("ORIGAMI_UPTIME_FILE", h.join("uptime"))
+            .env(
+                "ORIGAMI_MODULES",
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules"),
+            )
+            .env("ORIGAMI_RELOAD_LOG", h.join("reloads"))
+            .env("ORIGAMI_HOST", "omarchy")
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CACHE_HOME")
             .env_remove("NIRI_SOCKET")
             .spawn()
             .unwrap(),
@@ -463,6 +475,20 @@ fn dbus_desktop_themes_and_uptime() {
             let msg = next(&mut applied).await;
             let (_, ok, error): (String, bool, String) = msg.body().deserialize().unwrap();
             tx.send(format!("{ok} {error}")).unwrap();
+
+            let mods = zbus::Proxy::new(&conn, BUS_NAME, PATH, MODULES_INTERFACE)
+                .await
+                .unwrap();
+            let list: String = mods.call("List", &()).await.unwrap();
+            tx.send(list).unwrap();
+            let mut changed = mods.receive_signal("ModulesChanged").await.unwrap();
+            let added: Vec<String> = mods.call("Add", &("origami.bar",)).await.unwrap();
+            next(&mut changed).await;
+            tx.send(added.join("|")).unwrap();
+            let bad = mods.call::<_, _, Vec<String>>("Add", &("../../etc",)).await;
+            tx.send(format!("bad={}", bad.is_err())).unwrap();
+            let removed: Vec<String> = mods.call("Remove", &("origami.bar",)).await.unwrap();
+            tx.send(removed.join("|")).unwrap();
         })
     });
 

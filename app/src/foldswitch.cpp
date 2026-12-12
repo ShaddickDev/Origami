@@ -67,6 +67,8 @@ void FoldSwitch::paintEvent(QPaintEvent *) {
     const Style &st = Style::get();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
+    // Faded while it can't be folded (waiting on origamid).
+    p.setOpacity(isEnabled() ? 1 : 0.4);
     const QRectF sq = square();
     const qreal s = sq.width();
     const qreal t = m_fold.value();

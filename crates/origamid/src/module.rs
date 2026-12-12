@@ -3,6 +3,7 @@
 //! its changes through the change log; turning it off or removing it undoes
 //! exactly those changes.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::path::{Component, Path, PathBuf};
 
@@ -34,6 +35,38 @@ pub struct Manifest {
     pub files: Vec<FileAction>,
     #[serde(default, rename = "json")]
     pub json: Vec<JsonAction>,
+    /// The value a `when` setting has before the user ever changes it.
+    #[serde(default)]
+    pub defaults: BTreeMap<String, bool>,
+    /// What to tell after the module's changes land or are undone. Only these
+    /// known names, never a command: see [`Reload`].
+    #[serde(default)]
+    pub reload: Vec<Reload>,
+}
+
+/// Follow-ups a module can ask for. Each is a fixed, harmless action, so a
+/// module can never run a command of its own choosing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Reload {
+    /// Omarchy's bar re-reads its `bar-off` flag.
+    OmarchyBar,
+    /// Origami's own bar starts when the module is on, and quits when off.
+    OrigamiBar,
+}
+
+/// When a part of a module applies: only on some hosts, and only while a
+/// setting is on.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Condition {
+    /// A setting in ~/.config/origami/settings.json, such as
+    /// "bar.hideOmarchyBar". The part applies while it is true.
+    #[serde(default)]
+    pub when: Option<String>,
+    /// Like the module's `hosts`, for this part alone.
+    #[serde(default)]
+    pub hosts: Vec<String>,
 }
 
 /// Puts a file from the module folder at `target`.
@@ -44,6 +77,8 @@ pub struct FileAction {
     pub target: String,
     #[serde(default)]
     pub mode: Option<u32>,
+    #[serde(flatten)]
+    pub only: Condition,
 }
 
 /// Sets one setting in a JSON file, such as Omarchy's shell.json.
@@ -53,6 +88,8 @@ pub struct JsonAction {
     pub file: String,
     pub pointer: String,
     pub value: Value,
+    #[serde(flatten)]
+    pub only: Condition,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -116,6 +153,30 @@ impl Manifest {
     }
 }
 
+/// Runs a module's follow-ups after its changes land (`on`) or are undone.
+/// Best effort: a desktop that isn't running is no error.
+fn reload(what: &[Reload], on: bool, report: &mut Vec<String>) {
+    for r in what {
+        match r {
+            Reload::OmarchyBar => {
+                if crate::desktop::run_quiet("omarchy-shell", &["-q", "omarchy.bar", "syncHidden"])
+                {
+                    report.push("told Omarchy's bar".into());
+                }
+            }
+            Reload::OrigamiBar => {
+                if on {
+                    if crate::desktop::start_bar() {
+                        report.push("started Origami's bar".into());
+                    }
+                } else if crate::desktop::stop_bar() {
+                    report.push("stopped Origami's bar".into());
+                }
+            }
+        }
+    }
+}
+
 /// The session a module would run in.
 #[derive(Debug, Clone, Copy)]
 pub struct Session {
@@ -145,6 +206,9 @@ pub struct Installed {
     pub name: String,
     pub version: String,
     pub enabled: bool,
+    /// The `when` settings that were on when its changes were applied.
+    #[serde(default)]
+    pub on: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -267,6 +331,7 @@ impl Origami {
             name: m.name.clone(),
             version: m.version.clone(),
             enabled: false,
+            on: Vec::new(),
         });
         self.save_reg()?;
         let mut report = vec![format!("installed {} {}", m.name, m.version)];
@@ -290,19 +355,103 @@ impl Origami {
         let m = Manifest::load(&dir)?;
         m.validate(&dir, &self.ctx)?;
         let mut report = Vec::new();
-        if let Err(e) = self.apply(&m, &dir, &mut report) {
+        let on = self.settings_on(&m);
+        if let Err(e) = self.apply(&m, &dir, &on, &mut report) {
             let _ = self.store.undo_module(id, false);
             return fail(format!(
                 "{id} could not be turned on, and nothing was changed: {e}"
             ));
         }
         self.reg.modules[i].enabled = true;
+        self.reg.modules[i].on = on.into_iter().collect();
         self.save_reg()?;
+        reload(&m.reload, true, &mut report);
         Ok(report)
     }
 
-    fn apply(&mut self, m: &Manifest, dir: &Path, report: &mut Vec<String>) -> Result<()> {
-        for f in &m.files {
+    /// The `when` settings of a module that are on now.
+    fn settings_on(&self, m: &Manifest) -> BTreeSet<String> {
+        let saved: serde_json::Map<String, Value> =
+            fsx::read_opt(&self.ctx.config.join("settings.json"))
+                .ok()
+                .flatten()
+                .and_then(|(bytes, _)| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+        let keys = m
+            .files
+            .iter()
+            .map(|f| &f.only)
+            .chain(m.json.iter().map(|j| &j.only))
+            .filter_map(|c| c.when.clone());
+        keys.filter(|k| {
+            saved
+                .get(k)
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| m.defaults.get(k).copied().unwrap_or(false))
+        })
+        .collect()
+    }
+
+    fn applies(session: Session, c: &Condition, on: &BTreeSet<String>) -> bool {
+        session.allows(&c.hosts) && c.when.as_ref().is_none_or(|k| on.contains(k))
+    }
+
+    /// Brings modules in line with the settings: a module whose `when`
+    /// settings changed has its changes undone and applied again. Modules
+    /// whose settings didn't change are left alone.
+    pub fn sync(&mut self, only: Option<&str>) -> Result<Vec<String>> {
+        self.begin()?;
+        let ids: Vec<String> = self
+            .reg
+            .modules
+            .iter()
+            .filter(|m| m.enabled && only.is_none_or(|o| o == m.id))
+            .map(|m| m.id.clone())
+            .collect();
+        if let Some(o) = only {
+            self.find(o)?;
+        }
+        let mut report = Vec::new();
+        for id in ids {
+            let dir = self.module_dir(&id);
+            let m = Manifest::load(&dir)?;
+            let on = self.settings_on(&m);
+            let i = self.find(&id)?;
+            let was: BTreeSet<String> = self.reg.modules[i].on.iter().cloned().collect();
+            if on == was {
+                continue;
+            }
+            report.extend(self.store.undo_module(&id, false)?);
+            if let Err(e) = self.apply(&m, &dir, &on, &mut report) {
+                let _ = self.store.undo_module(&id, false);
+                self.reg.modules[i].enabled = false;
+                self.reg.modules[i].on.clear();
+                self.save_reg()?;
+                reload(&m.reload, false, &mut report);
+                return fail(format!(
+                    "{id} was turned off, because its new settings couldn't be applied: {e}"
+                ));
+            }
+            self.reg.modules[i].on = on.into_iter().collect();
+            self.save_reg()?;
+            reload(&m.reload, true, &mut report);
+        }
+        Ok(report)
+    }
+
+    fn apply(
+        &mut self,
+        m: &Manifest,
+        dir: &Path,
+        on: &BTreeSet<String>,
+        report: &mut Vec<String>,
+    ) -> Result<()> {
+        let session = self.session;
+        for f in m
+            .files
+            .iter()
+            .filter(|f| Self::applies(session, &f.only, on))
+        {
             let target = self.ctx.expand(&f.target)?;
             let src = dir.join(&f.source);
             let bytes = fs::read(&src).at(&src)?;
@@ -310,7 +459,11 @@ impl Origami {
                 .write_file(&m.id, &target, &bytes, f.mode.unwrap_or(0o644))?;
             report.push(format!("wrote {}", self.ctx.show(&target)));
         }
-        for j in &m.json {
+        for j in m
+            .json
+            .iter()
+            .filter(|j| Self::applies(session, &j.only, on))
+        {
             let file = self.ctx.expand(&j.file)?;
             self.store
                 .json_set(&m.id, &file, &j.pointer, j.value.clone())?;
@@ -327,9 +480,13 @@ impl Origami {
         }
         self.begin()?;
         let i = self.find(id)?;
-        let report = self.store.undo_module(id, false)?;
+        let mut report = self.store.undo_module(id, false)?;
         self.reg.modules[i].enabled = false;
+        self.reg.modules[i].on.clear();
         self.save_reg()?;
+        if let Ok(m) = Manifest::load(&self.module_dir(id)) {
+            reload(&m.reload, false, &mut report);
+        }
         Ok(report)
     }
 
@@ -344,6 +501,9 @@ impl Origami {
         self.begin()?;
         let mut report = self.store.undo_module(id, false)?;
         let dir = self.module_dir(id);
+        if let Ok(m) = Manifest::load(&dir) {
+            reload(&m.reload, false, &mut report);
+        }
         if dir.exists() {
             fs::remove_dir_all(&dir).at(&dir)?;
         }
@@ -399,5 +559,105 @@ impl Origami {
         }
         fsx::remove_empty_dirs(&own_dirs);
         Ok(report)
+    }
+}
+
+/// Folders holding the modules Origami ships: `ORIGAMI_MODULES` (a list
+/// like PATH), or installed beside origamid, or this checkout's modules/.
+pub fn shipped_dirs() -> Vec<PathBuf> {
+    if let Some(list) = std::env::var_os("ORIGAMI_MODULES") {
+        return std::env::split_paths(&list).collect();
+    }
+    let mut dirs = Vec::new();
+    if let Some(bin) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    {
+        dirs.push(bin.join("../share/origami/modules"));
+        dirs.push(bin.join("../../modules"));
+    }
+    dirs.push(PathBuf::from("/usr/share/origami/modules"));
+    dirs
+}
+
+/// A module Origami ships, and whether it's installed and on.
+#[derive(Debug, Clone, Serialize)]
+pub struct Offered {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub advanced: bool,
+    /// False when it doesn't run on this desktop.
+    pub fits: bool,
+    pub installed: bool,
+    pub enabled: bool,
+}
+
+/// Every module in the shipped folders, the first folder winning a tie.
+pub fn shipped() -> Vec<(Manifest, PathBuf)> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for dir in shipped_dirs() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        paths.sort();
+        for p in paths {
+            if let Ok(m) = Manifest::load(&p) {
+                if seen.insert(m.id.clone()) {
+                    out.push((m, p));
+                }
+            }
+        }
+    }
+    out
+}
+
+impl Origami {
+    /// What can be installed, and what is.
+    pub fn offered(&self) -> Vec<Offered> {
+        let mut out: Vec<Offered> = shipped()
+            .into_iter()
+            .map(|(m, _)| {
+                let mine = self.reg.modules.iter().find(|i| i.id == m.id);
+                Offered {
+                    fits: self.session.allows(&m.hosts),
+                    installed: mine.is_some(),
+                    enabled: mine.is_some_and(|i| i.enabled),
+                    id: m.id,
+                    name: m.name,
+                    description: m.description,
+                    version: m.version,
+                    advanced: m.advanced,
+                }
+            })
+            .collect();
+        for i in &self.reg.modules {
+            if !out.iter().any(|o| o.id == i.id) {
+                out.push(Offered {
+                    id: i.id.clone(),
+                    name: i.name.clone(),
+                    description: String::new(),
+                    version: i.version.clone(),
+                    advanced: false,
+                    fits: true,
+                    installed: true,
+                    enabled: i.enabled,
+                });
+            }
+        }
+        out
+    }
+
+    /// Installs a module Origami ships, by id.
+    pub fn add(&mut self, id: &str) -> Result<Vec<String>> {
+        let dir = shipped()
+            .into_iter()
+            .find(|(m, _)| m.id == id)
+            .map(|(_, d)| d)
+            .ok_or_else(|| Error(format!("Origami doesn't ship a module called {id}")))?;
+        self.install(&dir)
     }
 }

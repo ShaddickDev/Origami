@@ -13,7 +13,7 @@ as the **Omagami** plugin, and runs standalone on Hyprland, niri and Mango.
 |---|---|
 | `app/` | The Origami app (C++ only: Qt Widgets, every control drawn by hand) |
 | `crates/origamid/` | The background service (Rust) |
-| `shell/` | Origami's own surfaces, starting with the native bar (C++, layer-shell) |
+| `shell/` | Origami's own surfaces: `origami-bar`, the native bar (C++, layer-shell) |
 | `plugin/omagami/` | The Omagami plugin for Omarchy |
 | `modules/` | How modules are described, installed and removed |
 | `data/` | Files installed with Origami (D-Bus activation) |
@@ -29,6 +29,10 @@ bin/test           # the app's tests, offscreen
 ./build/app/origami
 ORIGAMI_DEMO=1 ./build/app/origami   # a made-up desktop instead of yours
 ```
+
+The bar: turn on "Origami's bar" on the app's Bar page, or
+`origamid module add origami.bar`. `./build/shell/origami-bar --preview`
+shows it in a window (`1` `2` `3` shape, arrows edge, `A` tuck away, `G` glass).
 
 The app reads your desktop from `origamid serve` over D-Bus, and offers to
 start it when it isn't running. Its settings live in

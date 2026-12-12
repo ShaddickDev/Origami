@@ -10,6 +10,14 @@
 //!   Bursts of compositor events arrive as one signal.
 //! - Properties `Name` (hyprland, niri, mango) and `Version`.
 //!
+//! `Modules1`:
+//! - `List() -> s`: the modules Origami ships and has installed, as JSON.
+//! - `Add(s id) -> as`, `Remove(s id) -> as`: install a shipped module (and
+//!   turn it on), or remove one and undo everything it changed. The lines
+//!   say what was done.
+//! - `Sync() -> as`: bring modules in line with ~/.config/origami/settings.json.
+//! - `ModulesChanged()`: after any of those changed something.
+//!
 //! `Desktop1`:
 //! - `Uptime() -> t`: seconds since the machine started.
 //! - `Themes() -> s`: Omarchy's themes as JSON (see [`crate::desktop::Themes`]).
@@ -28,11 +36,14 @@ use zbus::{connection, fdo, interface};
 use crate::compositor::{Backend, Topic};
 use crate::desktop::Desktop;
 use crate::error::{Error, Result};
+use crate::module::{Origami, Session};
+use crate::Ctx;
 
 pub const BUS_NAME: &str = "io.github.shaddickdev.Origami";
 pub const PATH: &str = "/io/github/shaddickdev/Origami";
 pub const COMPOSITOR_INTERFACE: &str = "io.github.shaddickdev.Origami.Compositor1";
 pub const DESKTOP_INTERFACE: &str = "io.github.shaddickdev.Origami.Desktop1";
+pub const MODULES_INTERFACE: &str = "io.github.shaddickdev.Origami.Modules1";
 
 pub struct CompositorService {
     backend: Arc<dyn Backend>,
@@ -122,6 +133,64 @@ impl DesktopService {
     ) -> zbus::Result<()>;
 }
 
+pub struct ModulesService;
+
+/// Runs module work on its own thread: starting or stopping the bar talks
+/// D-Bus itself, which must not happen on the thread serving this call.
+fn modules<T: Send>(work: impl FnOnce(&mut Origami) -> Result<T> + Send) -> fdo::Result<T> {
+    thread::scope(|s| {
+        s.spawn(|| {
+            let mut o = Origami::open(Ctx::from_env()?, Session::detect())?;
+            work(&mut o)
+        })
+        .join()
+        .unwrap_or_else(|_| Err(Error("module work failed".into())))
+    })
+    .map_err(failed)
+}
+
+#[interface(name = "io.github.shaddickdev.Origami.Modules1")]
+impl ModulesService {
+    fn list(&self) -> fdo::Result<String> {
+        let list = modules(|o| Ok(o.offered()))?;
+        serde_json::to_string(&list).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    async fn add(
+        &self,
+        id: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<Vec<String>> {
+        let report = modules(|o| o.add(&id))?;
+        let _ = ModulesService::modules_changed(&emitter).await;
+        Ok(report)
+    }
+
+    async fn remove(
+        &self,
+        id: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<Vec<String>> {
+        let report = modules(|o| o.remove(&id, false))?;
+        let _ = ModulesService::modules_changed(&emitter).await;
+        Ok(report)
+    }
+
+    async fn sync(
+        &self,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<Vec<String>> {
+        let report = modules(|o| o.sync(None))?;
+        if !report.is_empty() {
+            let _ = ModulesService::modules_changed(&emitter).await;
+        }
+        Ok(report)
+    }
+
+    #[zbus(signal)]
+    async fn modules_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+}
+
 /// Serves on the session bus, or on `address` when given (used by tests).
 /// Runs until the compositor goes away.
 ///
@@ -141,6 +210,7 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
         let conn = builder
             .serve_at(PATH, service)
             .serve_at(PATH, DesktopService { desktop })
+            .serve_at(PATH, ModulesService)
             .build()
             .await?;
         // Never wait in the queue for the name: a second origamid exits.

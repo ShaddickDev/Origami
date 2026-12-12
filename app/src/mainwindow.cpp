@@ -67,6 +67,16 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
             m_toast->say(m_settings->problem(), {}, true);
     });
     connect(&Style::get(), &Style::changed, this, &MainWindow::applyPalette);
+    // Saved settings reach the desktop through the modules that use them.
+    connect(m_settings, &Settings::saved, m_client, &OrigamiClient::syncModules);
+    connect(m_client, &OrigamiClient::moduleDone, this, [this](const QString &id, bool on, bool ok, const QString &error) {
+        const QString name = m_client->module(id).name.isEmpty() ? id : m_client->module(id).name;
+        if (!ok)
+            m_toast->say(on ? tr("Couldn't turn on %1: %2").arg(name, error) : tr("Couldn't remove %1: %2").arg(name, error), {}, true);
+        else
+            m_toast->say(on ? tr("%1 is on").arg(name) : tr("%1 is off, and everything it changed is back").arg(name),
+                         [this, id, on] { m_client->setModule(id, !on); });
+    });
     connect(m_client, &OrigamiClient::themeApplied, this,
             [this](const QString &id, const QString &previous, bool ok, const QString &error) {
                 QString name = id;
@@ -136,7 +146,7 @@ void MainWindow::build() {
         if (e.id == "home")
             w = Pages::home(m_client);
         else if (e.id == "bar")
-            w = Pages::bar(m_settings);
+            w = Pages::bar(m_settings, m_client);
         else if (e.id == "windows")
             w = Pages::windows(m_settings);
         else if (e.id == "glass")

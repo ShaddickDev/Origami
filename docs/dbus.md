@@ -49,6 +49,22 @@ before it reaches the compositor.
 `omarchy` is false (and `themes` empty) when there is no Omarchy. Themes come
 in the order `omarchy theme list` gives, without one made for other hardware.
 
+## io.github.shaddickdev.Origami.Modules1
+
+| Member | Kind | What |
+|---|---|---|
+| `List()` → `s` | method | Modules Origami ships and has installed, as JSON: `id`, `name`, `description`, `version`, `advanced`, `fits` (runs here), `installed`, `enabled` |
+| `Add(s id)` → `as` | method | Install a shipped module and turn it on; lines say what changed |
+| `Remove(s id)` → `as` | method | Remove a module and undo everything it changed |
+| `Sync()` → `as` | method | Follow changed settings (the app calls it after saving) |
+| `ModulesChanged()` | signal | After any of those changed something |
+
+## Origami's bar
+
+While it runs, `origami-bar` owns `io.github.shaddickdev.Origami.Bar` with
+`/io/github/shaddickdev/Origami/Bar`, interface
+`io.github.shaddickdev.Origami.Bar1`: `Quit()`. A second bar exits at once.
+
 ## State
 
 ```json

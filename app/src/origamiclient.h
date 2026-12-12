@@ -51,6 +51,10 @@ public:
         QString current;
         QList<Theme> list;
     };
+    struct Module {
+        QString id, name, description;
+        bool fits = true, installed = false, enabled = false;
+    };
     enum class Status { Connecting, Ready, Missing };
 
     explicit OrigamiClient(QObject *parent = nullptr) : QObject(parent) {}
@@ -61,6 +65,11 @@ public:
     static Themes parseThemes(const QByteArray &json, bool *ok = nullptr);
 
     const Themes &themes() const { return m_themes; }
+    const QList<Module> &modules() const { return m_modules; }
+    Module module(const QString &id) const;
+    // A module being added or removed, until origamid answers.
+    QString busyModule() const { return m_busyModule; }
+    static QList<Module> parseModules(const QByteArray &json, bool *ok = nullptr);
     // Which theme is being put on, until Omarchy says it's done.
     QString applying() const { return m_applying; }
     // When the machine started, or invalid until origamid has said.
@@ -78,12 +87,19 @@ public:
     // Asks Omarchy, through origamid, to put a theme on.
     virtual void setTheme(const QString &id) = 0;
     virtual void refreshThemes() {}
+    // Installs a module Origami ships and turns it on, or removes one.
+    virtual void setModule(const QString &id, bool on) = 0;
+    // Asks origamid to bring modules in line with the saved settings.
+    virtual void syncModules() {}
 
 signals:
     void stateChanged();
     void statusChanged();
     void themesChanged();
     void bootTimeChanged();
+    void modulesChanged();
+    // A module was added or removed (ok), or couldn't be.
+    void moduleDone(const QString &id, bool on, bool ok, const QString &error);
     // A theme went on (ok) or didn't; previous is what was on before.
     void themeApplied(const QString &id, const QString &previous, bool ok, const QString &error);
 
@@ -92,11 +108,14 @@ protected:
     void setStatus(Status status, const QString &problem = {});
     void setThemes(const Themes &themes);
     void setUptime(qint64 seconds);
+    void setModules(const QList<Module> &modules);
 
     State m_state;
     Themes m_themes;
     QString m_applying, m_applyingFrom;
     QDateTime m_boot;
+    QList<Module> m_modules;
+    QString m_busyModule;
     Status m_status = Status::Connecting;
     QString m_problem;
 };
@@ -113,14 +132,18 @@ public:
     bool start() override;
     void setTheme(const QString &id) override;
     void refreshThemes() override;
+    void setModule(const QString &id, bool on) override;
+    void syncModules() override;
 
 private slots:
     void onChanged(const QStringList &topics);
     void onThemeApplied(const QString &id, bool ok, const QString &error);
+    void refreshModulesSlot();
 
 private:
     void refresh();
     void connected();
+    void refreshModules();
     void call(const QString &method, const QVariantList &args);
 
     QDBusServiceWatcher m_watcher;
@@ -136,6 +159,8 @@ public:
     void focusWorkspace(const QString &id) override;
     void moveWindow(const QString &window, const QString &workspace) override;
     void setTheme(const QString &id) override;
+    void setModule(const QString &id, bool on) override;
+    void syncModules() override { calls << "syncModules"; }
     // When false, setTheme fails the way Omarchy might.
     bool themesWork = true;
     QStringList calls;

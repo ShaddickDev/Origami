@@ -13,7 +13,7 @@ class Pages : public QObject {
 
 public:
     static QWidget *home(OrigamiClient *client);
-    static QWidget *bar(Settings *settings);
+    static QWidget *bar(Settings *settings, OrigamiClient *client);
     static QWidget *windows(Settings *settings);
     static QWidget *glass(Settings *settings);
     static QWidget *interface(Settings *settings);

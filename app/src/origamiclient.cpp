@@ -18,6 +18,7 @@ static const QString kService = QStringLiteral("io.github.shaddickdev.Origami");
 static const QString kPath = QStringLiteral("/io/github/shaddickdev/Origami");
 static const QString kInterface = QStringLiteral("io.github.shaddickdev.Origami.Compositor1");
 static const QString kDesktop = QStringLiteral("io.github.shaddickdev.Origami.Desktop1");
+static const QString kModules = QStringLiteral("io.github.shaddickdev.Origami.Modules1");
 
 OrigamiClient::State OrigamiClient::parse(const QByteArray &json, bool *ok) {
     State s;
@@ -78,6 +79,31 @@ OrigamiClient::Themes OrigamiClient::parseThemes(const QByteArray &json, bool *o
     return t;
 }
 
+QList<OrigamiClient::Module> OrigamiClient::parseModules(const QByteArray &json, bool *ok) {
+    QList<Module> out;
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
+    if (ok)
+        *ok = doc.isArray();
+    for (const QJsonValue &v : doc.array()) {
+        const QJsonObject o = v.toObject();
+        out.append({o.value("id").toString(), o.value("name").toString(), o.value("description").toString(),
+                    o.value("fits").toBool(true), o.value("installed").toBool(), o.value("enabled").toBool()});
+    }
+    return out;
+}
+
+OrigamiClient::Module OrigamiClient::module(const QString &id) const {
+    for (const Module &m : m_modules)
+        if (m.id == id)
+            return m;
+    return {};
+}
+
+void OrigamiClient::setModules(const QList<Module> &modules) {
+    m_modules = modules;
+    emit modulesChanged();
+}
+
 void OrigamiClient::setThemes(const Themes &themes) {
     m_themes = themes;
     emit themesChanged();
@@ -112,6 +138,7 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     }
     bus.connect(kService, kPath, kInterface, "Changed", this, SLOT(onChanged(QStringList)));
     bus.connect(kService, kPath, kDesktop, "ThemeApplied", this, SLOT(onThemeApplied(QString, bool, QString)));
+    bus.connect(kService, kPath, kModules, "ModulesChanged", this, SLOT(refreshModulesSlot()));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
                 if (owner.isEmpty())
@@ -149,6 +176,7 @@ void DBusOrigamiClient::refresh() {
 void DBusOrigamiClient::connected() {
     refresh();
     refreshThemes();
+    refreshModules();
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Uptime");
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
@@ -202,6 +230,51 @@ void DBusOrigamiClient::onThemeApplied(const QString &id, bool ok, const QString
 }
 
 void DBusOrigamiClient::onChanged(const QStringList &) { refresh(); }
+
+void DBusOrigamiClient::refreshModulesSlot() { refreshModules(); }
+
+void DBusOrigamiClient::refreshModules() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kModules, "List");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        bool ok = false;
+        if (!reply.isError()) {
+            const QList<Module> list = parseModules(reply.value().toUtf8(), &ok);
+            if (ok)
+                setModules(list);
+        }
+    });
+}
+
+void DBusOrigamiClient::setModule(const QString &id, bool on) {
+    if (!m_busyModule.isEmpty())
+        return;
+    m_busyModule = id;
+    emit modulesChanged();
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kModules, on ? "Add" : "Remove");
+    msg.setArguments({id});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 20000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, id, on](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        m_busyModule.clear();
+        emit moduleDone(id, on, !w->isError(), w->isError() ? w->error().message() : QString());
+        refreshModules();
+    });
+}
+
+void DBusOrigamiClient::syncModules() {
+    if (m_status != Status::Ready)
+        return;
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kModules, "Sync");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 20000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (w->isError())
+            setStatus(m_status, w->error().message());
+    });
+}
 
 void DBusOrigamiClient::call(const QString &method, const QVariantList &args) {
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kInterface, method);
@@ -275,8 +348,19 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
               theme("sandstone", "Sandstone", true, {"#efe6d6", "#433a2e", "#d97b38", "#c2412d", "#c79a2e", "#6f8f3a", "#3f6fa8", "#a1557a"})};
     t.list[0].current = true;
     setThemes(t);
+    setModules({{"origami.bar", "Origami bar", "Origami's own bar.", true, false, false}});
     setUptime(3 * 86400 + 4 * 3600 + 17 * 60);
     setStatus(Status::Ready);
+}
+
+void DemoOrigamiClient::setModule(const QString &id, bool on) {
+    calls << QStringLiteral("setModule %1 %2").arg(id, on ? "on" : "off");
+    QList<Module> list = m_modules;
+    for (Module &m : list)
+        if (m.id == id)
+            m.installed = m.enabled = on;
+    setModules(list);
+    emit moduleDone(id, on, true, {});
 }
 
 void DemoOrigamiClient::setTheme(const QString &id) {

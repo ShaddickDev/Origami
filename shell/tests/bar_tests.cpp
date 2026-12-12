@@ -1,0 +1,113 @@
+#include <QMouseEvent>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "barview.h"
+#include "settings.h"
+#include "style.h"
+#include "theme.h"
+
+namespace {
+void click(QWidget *w, QPointF at) {
+    QMouseEvent move(QEvent::MouseMove, at, w->mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &move);
+    QMouseEvent press(QEvent::MouseButtonPress, at, w->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, at, w->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(w, &release);
+}
+} // namespace
+
+class BarTests : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    Theme *m_theme = nullptr;
+    Settings *m_settings = nullptr;
+
+    BarView *bar(DemoOrigamiClient *client, const QSize &screen = {1920, 1080}) {
+        auto *b = new BarView(client, m_settings, "DP-1");
+        b->resize(b->wanted(screen));
+        return b;
+    }
+
+private slots:
+    void initTestCase() {
+        m_theme = new Theme(m_dir.filePath("theme"), this);
+        Style::get().install(m_theme, nullptr);
+    }
+
+    void init() {
+        delete m_settings;
+        QFile::remove(m_dir.filePath("settings.json"));
+        m_settings = new Settings(m_dir.filePath("settings.json"), this);
+        m_settings->set("interface.motion", "off");
+        Style::get().install(m_theme, m_settings);
+    }
+
+    void shapesFitTheScreen() {
+        DemoOrigamiClient client;
+        std::unique_ptr<BarView> b(bar(&client));
+        QCOMPARE(b->wanted({1920, 1080}), QSize(1920, 36));
+        m_settings->set("bar.style", "island");
+        const QSize island = b->wanted({1920, 1080});
+        QVERIFY(island.width() < 900 && island.width() > 150);
+        QCOMPARE(island.height(), 36 + 6);
+        m_settings->set("bar.position", "left");
+        QVERIFY(b->vertical());
+        QCOMPARE(b->wanted({1920, 1080}).width(), 36 + 6);
+        QVERIFY(b->title().isEmpty());
+    }
+
+    void settingsReshapeTheBar() {
+        DemoOrigamiClient client;
+        std::unique_ptr<BarView> b(bar(&client));
+        QSignalSpy shape(b.get(), &BarView::shapeChanged);
+        m_settings->set("bar.position", "bottom");
+        m_settings->set("bar.style", "floating");
+        QCOMPARE(shape.count(), 2);
+        b->resize(b->wanted({1920, 1080}));
+        // Floating: off the edge, and in from the sides.
+        QCOMPARE(b->panel().bottom(), qreal(b->height() - 6));
+        QCOMPARE(b->panel().left(), qreal(6));
+    }
+
+    void workspacesAndThePrismAnswerClicks() {
+        DemoOrigamiClient client;
+        std::unique_ptr<BarView> b(bar(&client));
+        // Only this screen's workspaces.
+        QVERIFY(!b->chipRect("1").isEmpty());
+        QVERIFY(b->chipRect("6").isEmpty());
+        click(b.get(), b->chipRect("3").center());
+        QCOMPARE(client.calls.last(), QString("focusWorkspace 3"));
+        QSignalSpy open(b.get(), &BarView::openApp);
+        click(b.get(), b->prismRect().center());
+        QCOMPARE(open.count(), 1);
+        QCOMPARE(b->title(), QString("Notes"));
+    }
+
+    void scrollingWalksTheWorkspaces() {
+        DemoOrigamiClient client;
+        std::unique_ptr<BarView> b(bar(&client));
+        QWheelEvent down(QPointF(50, 10), QPointF(50, 10), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                         Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(b.get(), &down);
+        QCOMPARE(client.calls.last(), QString("focusWorkspace 3"));
+    }
+
+    void autohideTucksItAway() {
+        m_settings->set("bar.autohide", true);
+        DemoOrigamiClient client;
+        std::unique_ptr<BarView> b(bar(&client));
+        QVERIFY(b->tucked());
+        // Off screen but for the sliver at the edge.
+        QVERIFY(b->panel().bottom() < 6);
+        m_settings->set("bar.autohide", false);
+        QVERIFY(!b->tucked());
+        QCOMPARE(b->panel().top(), qreal(0));
+    }
+};
+
+QTEST_MAIN(BarTests)
+#include "bar_tests.moc"

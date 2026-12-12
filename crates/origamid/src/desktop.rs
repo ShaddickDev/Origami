@@ -272,6 +272,114 @@ fn preview(dir: &Path) -> Option<PathBuf> {
     backgrounds.into_iter().next()
 }
 
+/// Bus name and object of Origami's bar while it runs.
+pub const BAR_NAME: &str = "io.github.shaddickdev.Origami.Bar";
+pub const BAR_PATH: &str = "/io/github/shaddickdev/Origami/Bar";
+pub const BAR_INTERFACE: &str = "io.github.shaddickdev.Origami.Bar1";
+
+/// With `ORIGAMI_RELOAD_LOG` set (tests), follow-ups are written to that
+/// file instead of reaching the desktop.
+fn logged(what: &str) -> bool {
+    let Some(log) = env::var_os("ORIGAMI_RELOAD_LOG") else {
+        return false;
+    };
+    use std::io::Write;
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(log) {
+        let _ = writeln!(f, "{what}");
+    }
+    true
+}
+
+/// Runs a desktop command, quietly; true when it ran and succeeded.
+pub fn run_quiet(command: &str, args: &[&str]) -> bool {
+    if logged(&format!("{command} {}", args.join(" "))) {
+        return true;
+    }
+    find_in_path(command).is_some_and(|exe| {
+        Command::new(exe)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
+}
+
+/// Where `origami-bar` is: `ORIGAMI_BAR`, installed, or built beside this
+/// checkout's origamid.
+fn bar_exe() -> Option<PathBuf> {
+    if let Some(p) = env::var_os("ORIGAMI_BAR") {
+        return Some(PathBuf::from(p));
+    }
+    if let Some(p) = find_in_path("origami-bar") {
+        return Some(p);
+    }
+    let here = env::current_exe().ok()?;
+    let dir = here.parent()?;
+    [
+        "origami-bar",
+        "../../build/shell/origami-bar",
+        "../../../build/shell/origami-bar",
+    ]
+    .iter()
+    .map(|rel| dir.join(rel))
+    .find(|p| p.is_file())
+}
+
+fn bar_running() -> bool {
+    zbus::block_on(async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let dbus = zbus::fdo::DBusProxy::new(&conn).await.ok()?;
+        dbus.name_has_owner(BAR_NAME.try_into().ok()?).await.ok()
+    })
+    .unwrap_or(false)
+}
+
+/// Starts Origami's bar unless it is already running.
+pub fn start_bar() -> bool {
+    if logged("start origami-bar") {
+        return true;
+    }
+    if bar_running() {
+        return false;
+    }
+    let Some(exe) = bar_exe() else {
+        eprintln!("origamid: origami-bar isn't installed, so the bar starts at next login");
+        return false;
+    };
+    match Command::new(&exe)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        // Reaped on its own thread, so a long-lived origamid leaves no zombie.
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+            true
+        }
+        Err(e) => {
+            eprintln!("origamid: could not start {}: {e}", exe.display());
+            false
+        }
+    }
+}
+
+/// Asks Origami's bar to quit, over D-Bus.
+pub fn stop_bar() -> bool {
+    if logged("stop origami-bar") {
+        return true;
+    }
+    zbus::block_on(async {
+        let conn = zbus::Connection::session().await.ok()?;
+        conn.call_method(Some(BAR_NAME), BAR_PATH, Some(BAR_INTERFACE), "Quit", &())
+            .await
+            .ok()
+    })
+    .is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

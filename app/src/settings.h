@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QFileSystemWatcher>
 #include <QHash>
 #include <QList>
 #include <QObject>
@@ -53,10 +54,15 @@ public:
     QString problem() const { return m_problem; }
     // Writes now instead of after the short pause that batches a drag.
     bool flush();
+    // For a reader such as the bar: follow the file as the app saves it,
+    // never writing it. Changes arrive as changed(), with no undo steps.
+    void follow();
 
 signals:
     void changed(const QString &key);
     void problemChanged();
+    // The file was written: origamid can bring modules in line with it.
+    void saved();
 
 private:
     struct Step {
@@ -67,6 +73,7 @@ private:
     QVariant normalise(const Spec &spec, const QVariant &value, bool *ok) const;
     void apply(const QString &key, const QVariant &value);
     void load();
+    void reread();
     void setProblem(const QString &problem);
 
     QString m_path;
@@ -75,4 +82,6 @@ private:
     QElapsedTimer m_lastStep;
     QTimer m_save;
     QString m_problem;
+    QFileSystemWatcher *m_watcher = nullptr;
+    QTimer m_reread;
 };

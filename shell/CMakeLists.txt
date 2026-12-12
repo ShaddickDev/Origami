@@ -1,0 +1,16 @@
+find_package(LayerShellQt REQUIRED)
+
+add_library(origami_bar_core STATIC src/barview.cpp src/barview.h)
+target_include_directories(origami_bar_core PUBLIC src)
+target_link_libraries(origami_bar_core PUBLIC origami_core)
+
+add_executable(origami-bar src/main.cpp src/barwindows.cpp src/barwindows.h ../app/src/resources.qrc)
+target_link_libraries(origami-bar PRIVATE origami_bar_core LayerShellQt::Interface)
+
+add_executable(origami_bar_tests tests/bar_tests.cpp ../app/src/resources.qrc)
+target_link_libraries(origami_bar_tests PRIVATE origami_bar_core Qt6::Test)
+add_test(NAME origami_bar_tests COMMAND origami_bar_tests)
+set_tests_properties(origami_bar_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
+
+install(TARGETS origami-bar RUNTIME DESTINATION bin)
+install(DIRECTORY ../modules/ DESTINATION share/origami/modules FILES_MATCHING PATTERN "*" PATTERN "README.md" EXCLUDE)

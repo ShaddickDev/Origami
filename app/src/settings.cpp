@@ -208,7 +208,44 @@ bool Settings::flush() {
         return false;
     }
     setProblem({});
+    emit saved();
     return true;
+}
+
+void Settings::follow() {
+    if (m_watcher)
+        return;
+    m_watcher = new QFileSystemWatcher(this);
+    // The app saves by renaming a new file into place, which ends a watch on
+    // the file itself, so the folder is watched too, and both re-armed.
+    const auto arm = [this] {
+        const QString dir = QFileInfo(m_path).absolutePath();
+        QDir().mkpath(dir);
+        if (!m_watcher->directories().contains(dir))
+            m_watcher->addPath(dir);
+        if (QFile::exists(m_path) && !m_watcher->files().contains(m_path))
+            m_watcher->addPath(m_path);
+    };
+    arm();
+    m_reread.setSingleShot(true);
+    m_reread.setInterval(60);
+    connect(&m_reread, &QTimer::timeout, this, [this, arm] {
+        arm();
+        reread();
+    });
+    connect(m_watcher, &QFileSystemWatcher::fileChanged, &m_reread, qOverload<>(&QTimer::start));
+    connect(m_watcher, &QFileSystemWatcher::directoryChanged, &m_reread, qOverload<>(&QTimer::start));
+}
+
+void Settings::reread() {
+    const QHash<QString, QVariant> before = m_values;
+    for (const Spec &s : specs())
+        m_values.insert(s.key, s.fallback);
+    setProblem({});
+    load();
+    for (const Spec &s : specs())
+        if (before.value(s.key) != m_values.value(s.key))
+            emit changed(s.key);
 }
 
 void Settings::setProblem(const QString &problem) {

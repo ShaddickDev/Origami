@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Origami bar
+Comment=Origami's own bar, started by the Origami bar module
+Exec=origami-bar
+Icon=origami
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

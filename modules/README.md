@@ -30,9 +30,42 @@ pointer = "/bar/position"     # a JSON pointer
 value = "bottom"
 ```
 
+A part can apply only sometimes:
+
+```toml
+[[file]]
+source = "files/bar-off"
+target = "~/.local/state/omarchy/toggles/bar-off"
+hosts = ["omarchy"]           # only on these hosts
+when = "bar.hideOmarchyBar"   # only while this setting is on
+
+# What a `when` setting is before it was ever changed in the app.
+[defaults]
+"bar.hideOmarchyBar" = true
+```
+
+`when` names a setting in `~/.config/origami/settings.json`. When the app
+saves a change, `origamid module sync` undoes the module's changes and applies
+them again with the new settings; a module whose settings didn't change is
+left alone.
+
+`reload` (a top-level key, so before any table) asks for follow-ups after the
+module's changes land or are undone. Only known names, never a command:
+
+| Name | Does |
+|---|---|
+| `omarchy-bar` | Omarchy's bar re-reads its `bar-off` flag |
+| `origami-bar` | Origami's bar starts when the module is on, and quits when it's off |
+
 Targets must be inside the home folder, outside Origami's own folders, and
 never through a link. System files (login and boot themes) come in a later
 wave, with admin rights. Packages, keybindings and commands are later waves too.
+
+## Shipped modules
+
+| Module | What |
+|---|---|
+| `origami.bar` (`bar/`) | Origami's own bar (`origami-bar`), started at login and when turned on. On Omarchy it hides Omarchy's bar with Omarchy's own `bar-off` flag while "Hide Omarchy's bar" is on; a flag you had set yourself is kept. |
 
 ## The change log
 
@@ -52,6 +85,9 @@ Every change goes through `origamid`'s change log (`crates/origamid/src/ledger.r
 ## Commands
 
 ```sh
+origamid module available          # the modules Origami ships
+origamid module add <id>           # install a shipped module and turn it on
+origamid module sync [<id>]        # follow changed settings
 origamid module install <folder>
 origamid module list
 origamid module enable <id>

@@ -177,8 +177,19 @@ theme.
   palette and picture) and `SetTheme`, which only passes on a theme Omarchy
   lists and reports back with `ThemeApplied`. Theme pictures load off the UI
   thread at card size.
-- **Next:** the native bar as the first real module, applying the Bar page's
-  settings, then the windows and glass modules behind their pages.
+- **Wave 5 (done):** Origami's own bar, `origami-bar` (C++, layer-shell, one
+  per screen): the Prism (opens the app), this screen's workspaces with a
+  sliding accent tab (click, or scroll to walk them), the focused window and
+  the clock. Strip, island or floating, on any edge, tucked away until
+  reached for, glass from the Glass page, all following the settings live.
+  It is the first real module, `origami.bar`: modules gain parts that apply
+  only on some hosts or while a setting is on, and safe follow-ups
+  (`reload`), and `origamid module sync` follows the settings the app saves.
+  On Omarchy, Omarchy's bar steps aside through its own `bar-off` flag, which
+  removal puts back exactly. The Bar page's first switch adds or removes the
+  module through `Modules1` on D-Bus.
+- **Next:** blur behind Origami's bar and the glass module (Hyprland layer
+  rules), then the windows module behind the Windows page.
 
 ## Open decisions
 

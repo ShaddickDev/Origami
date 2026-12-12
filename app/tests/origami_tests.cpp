@@ -681,6 +681,20 @@ private slots:
             QVERIFY(window.toast()->text().startsWith("Couldn't put on Lilac"));
             QCOMPARE(client.themes().current, QString("ember"));
 
+            // Origami's bar is a module: the Bar page's switch adds it, and
+            // saved settings ask origamid to bring modules in line.
+            window.goTo(1);
+            auto *barSwitch = window.pages()->page(1)->findChild<FoldRow *>();
+            QVERIFY(barSwitch);
+            QVERIFY(barSwitch->isEnabled());
+            barSwitch->fold()->flip();
+            QCOMPARE(client.calls.last(), QString("setModule origami.bar on"));
+            QVERIFY(client.module("origami.bar").enabled);
+            QCOMPARE(window.toast()->text(), QString("Origami bar is on"));
+            settings.set("bar.autohide", true);
+            QVERIFY(settings.flush());
+            QCOMPARE(client.calls.last(), QString("syncModules"));
+
             // Every page draws.
             for (int i = 0; i < window.pageCount(); ++i) {
                 window.goTo(i);

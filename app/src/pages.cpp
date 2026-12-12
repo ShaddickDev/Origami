@@ -238,11 +238,24 @@ QWidget *Pages::home(OrigamiClient *client) {
     return page(tr("Your desktop"), tr("Everything Origami can see, live. Fold it into the shape you want."), body);
 }
 
-QWidget *Pages::bar(Settings *s) {
+QWidget *Pages::bar(Settings *s, OrigamiClient *client) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
+
+    // The bar module itself: on puts Origami's bar on the desktop.
+    auto *use = new FoldRow(tr("Origami's bar"), tr("Put Origami's bar on your desktop. Turning it off removes it and puts back everything it changed."));
+    const auto showModule = [use, client] {
+        const auto m = client->module("origami.bar");
+        use->fold()->setChecked(m.enabled);
+        use->setEnabled(client->status() == OrigamiClient::Status::Ready && client->busyModule().isEmpty() && m.fits);
+    };
+    showModule();
+    QObject::connect(client, &OrigamiClient::modulesChanged, use, showModule);
+    QObject::connect(client, &OrigamiClient::statusChanged, use, showModule);
+    QObject::connect(use->fold(), &FoldSwitch::toggled, client, [client](bool on) { client->setModule("origami.bar", on); });
+    col->addWidget(use);
 
     auto *style = new SpecimenPicker;
     style->setAccessibleName(tr("Bar style"));
@@ -275,7 +288,7 @@ QWidget *Pages::bar(Settings *s) {
     col->addWidget(autohide);
 
     return page(tr("Bar"), tr("Shape it, then put it where you want it."), body,
-                tr("Saved now; the bar module will apply it to your desktop when it lands."));
+                tr("Changes reach Origami's bar as you make them."));
 }
 
 QWidget *Pages::windows(Settings *s) {
