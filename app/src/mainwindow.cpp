@@ -133,8 +133,8 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
         connect(s, &QShortcut::activated, this, slot);
         return s;
     };
-    for (int i = 0; i < 10; ++i)
-        key(QKeySequence(QString::number((i + 1) % 10)), [this, i] { goTo(i); });
+    for (int i = 0; i < 9; ++i)
+        key(QKeySequence(QString::number(i + 1)), [this, i] { goTo(i); });
     key(QKeySequence(Qt::CTRL | Qt::Key_PageDown), [this] { goTo(qMin(page() + 1, pageCount() - 1)); });
     key(QKeySequence(Qt::CTRL | Qt::Key_PageUp), [this] { goTo(qMax(page() - 1, 0)); });
     key(QKeySequence(QKeySequence::Undo), [this] { undo(); });
@@ -161,69 +161,42 @@ void MainWindow::build() {
     struct Entry {
         QString id, label;
         bool soon;
-        QString promise;
+        QString section;
     };
     const QList<Entry> entries = {
         {"home", tr("Home"), false, {}},
-        {"bar", tr("Bar"), false, {}},
-        {"frames", tr("Frames"), false, {}},
-        {"glass", tr("Glass"), false, {}},
-        {"interface", tr("Interface"), false, {}},
-        {"spotlight", tr("Spotlight"), false, {}},
-        {"themes", tr("Themes"), false, {}},
+        {"appearance", tr("Appearance"), false, tr("Look & feel")},
         {"wallpapers", tr("Wallpapers"), false, {}},
-        {"shells", tr("Shells"), false, {}},
-        {"lock", tr("Lock screen"), false, {}},
+        {"desktop", tr("Desktop"), false, tr("Workspace")},
         {"shortcuts", tr("Shortcuts"), false, {}},
+        {"lock", tr("Lock & Login"), false, tr("System")},
+        {"general", tr("General"), false, {}},
     };
+    const auto say = [this](const QString &message, bool problem) { m_toast->say(message, {}, problem); };
     QList<Rail::Entry> rail;
     m_ids.clear();
     for (const Entry &e : entries) {
-        rail.append({e.id, e.label, e.soon});
+        rail.append({e.id, e.label, e.soon, e.section});
         m_ids.append(e.id);
         QWidget *w = nullptr;
         if (e.id == "home")
             w = Pages::home(m_settings, m_client, [this](const QString &id) { ShowPage(id); });
-        else if (e.id == "themes")
-            w = Pages::themes(m_settings, m_client, [this](const QString &message, bool problem) {
-                m_toast->say(message, {}, problem);
-            });
-        else if (e.id == "bar")
-            w = Pages::bar(m_settings, m_client);
-        else if (e.id == "frames")
-            w = Pages::frames(m_settings, m_client, [this](const QString &message, bool problem) {
-                m_toast->say(message, {}, problem);
-            });
+        else if (e.id == "appearance")
+            w = Pages::appearance(m_settings, m_client, say);
         else if (e.id == "wallpapers")
-            w = Pages::wallpapers(m_settings, m_client, [this](const QString &message, bool problem) {
-                m_toast->say(message, {}, problem);
-            });
-        else if (e.id == "shells")
-            w = Pages::shells(m_client, [this](const QString &message, bool problem) {
-                m_toast->say(message, {}, problem);
-            });
-        else if (e.id == "glass")
-            w = Pages::glass(m_settings, m_client, [this](const QString &message, bool problem) {
-                m_toast->say(message, {}, problem);
-            });
-        else if (e.id == "interface")
-            w = Pages::interface(m_settings, m_client, [this](const QString &message, bool problem) {
-                m_toast->say(message, {}, problem);
-            });
+            w = Pages::wallpapers(m_settings, m_client, say);
+        else if (e.id == "desktop")
+            w = Pages::desktop(m_settings, m_client, say, [this] { spotlight()->setOpen(true); });
+        else if (e.id == "shortcuts")
+            w = Pages::shortcuts(m_settings, m_client, say);
         else if (e.id == "lock")
             w = Pages::lock(m_settings, m_client);
-        else if (e.id == "spotlight")
-            w = Pages::spotlight(m_settings, m_client, [this] { spotlight()->setOpen(true); });
-        else if (e.id == "shortcuts")
-            w = Pages::shortcuts(m_settings, m_client, [this](const QString &message, bool problem) {
-                m_toast->say(message, {}, problem);
-            });
-        else
-            w = Pages::soon(e.id, e.label, e.promise);
+        else if (e.id == "general")
+            w = Pages::general(m_settings, m_client, say);
         m_pages->addPage(w);
     }
     m_rail->setEntries(rail);
-    if (was > 0) {
+    if (was > 0 && was < m_ids.size()) {
         m_rail->setCurrent(was);
         m_pages->setCurrent(was);
     }
@@ -237,6 +210,7 @@ void MainWindow::retranslate() {
 int MainWindow::page() const { return m_rail->current(); }
 int MainWindow::pageCount() const { return m_rail->count(); }
 QString MainWindow::pageId(int index) const { return m_ids.value(index); }
+QString MainWindow::currentTab() const { return Pages::currentTab(m_pages->page(page())); }
 
 void MainWindow::goTo(int index) {
     if (index >= 0 && index < pageCount())
@@ -335,12 +309,36 @@ SpotlightOverlay *MainWindow::spotlight() {
 }
 
 void MainWindow::ShowPage(const QString &id) {
-    // "displays" is the Frames page with its display manager dropped open.
-    const int i = int(m_ids.indexOf(id == "displays" ? QStringLiteral("frames") : id));
-    if (i >= 0)
+    // Route both top-level category ids and specific feature/tab ids cleanly.
+    QString target = id;
+    QString tab;
+    if (id == "themes" || id == "colours" || id == "glass") {
+        target = QStringLiteral("appearance");
+        tab = id;
+    } else if (id == "pictures" || id == "motion") {
+        target = QStringLiteral("wallpapers");
+        tab = id;
+    } else if (id == "frames" || id == "displays") {
+        target = QStringLiteral("desktop");
+        tab = QStringLiteral("frames");
+    } else if (id == "bar" || id == "spotlight") {
+        target = QStringLiteral("desktop");
+        tab = id;
+    } else if (id == "profiles" || id == "shells") {
+        target = QStringLiteral("general");
+        tab = id;
+    } else if (id == "interface" || id == "preferences") {
+        target = QStringLiteral("general");
+        tab = QStringLiteral("preferences");
+    }
+    const int i = int(m_ids.indexOf(target));
+    if (i >= 0) {
         goTo(i);
+        if (!tab.isEmpty())
+            Pages::selectTab(m_pages->page(i), tab);
+    }
     if (id == "displays")
-        if (auto *d = findChild<DisplayManager *>(); d && !d->isOpen())
+        if (auto *d = m_pages->page(page())->findChild<DisplayManager *>(); d && !d->isOpen())
             d->setOpen(true);
     if (!isActiveWindow()) {
         show();

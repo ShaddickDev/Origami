@@ -301,7 +301,7 @@ void HelpOverlay::paintEvent(QPaintEvent *) {
     const qreal t = qBound<qreal>(0, m_fade.value(), 1);
     p.fillRect(rect(), Style::alpha(st.ground(), 0.72 * t));
     const QList<QPair<QString, QString>> keys = {
-        {tr("1 – 9, 0"), tr("Go to a page")},
+        {tr("1 – 7"), tr("Go to a page")},
         {tr("Ctrl + Page Up / Down"), tr("Previous or next page")},
         {tr("Tab"), tr("Move between controls")},
         {tr("Space or Enter"), tr("Fold a switch, press a button")},

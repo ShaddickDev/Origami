@@ -6,7 +6,7 @@
 # cargo fetches origamid's crates while building, so build with network
 # (rpmbuild, or mock with --enable-network).
 Name:           origami
-Version:        0.1.1
+Version:        0.1.2
 Release:        1%{?dist}
 Summary:        A paper-folded desktop for Hyprland and niri: themes, wallpapers, glass, frames, bar and Spotlight
 

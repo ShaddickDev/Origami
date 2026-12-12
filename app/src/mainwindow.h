@@ -25,6 +25,7 @@ public:
     int page() const;
     void goTo(int index);
     QString pageId(int index) const;
+    QString currentTab() const;
     int pageCount() const;
     Toast *toast() const { return m_toast; }
     HelpOverlay *help() const { return m_help; }

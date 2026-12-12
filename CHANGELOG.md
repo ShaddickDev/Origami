@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.2 — Organized system navigation & real theme previews
+
+- **Grouped system navigation:** Reorganized the 11 flat sidebar items into 7
+  concise system categories under **Look & feel** (Appearance, Wallpapers),
+  **Workspace** (Desktop, Shortcuts), and **System** (Lock & Login, General),
+  with clean tabbed sub-views inside each category and full deep-linking from
+  Home tiles, Spotlight search, and `--page`.
+- **Updated README screenshots:** Hero Wearing card, Themes shelf, and Flyout
+  picker now showcase real Omarchy themes and preview artwork, plus a new
+  Shortcuts gallery screenshot.
+
 ## 0.1.1 — Shortcuts keybind picker & stability fixes
 
 - **Shortcuts page (keybind picker):** Inspect every shortcut on your desktop

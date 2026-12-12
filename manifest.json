@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "omagami",
   "name": "Omagami",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": "ShaddickDev",
   "license": "GPL-3.0",
   "description": "Origami on Omarchy: the Origami app, its bar, Spotlight and display manager, kept in step with Omarchy and removed without a trace.",

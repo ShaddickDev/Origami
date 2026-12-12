@@ -8,7 +8,18 @@
 
 #include "style.h"
 
-static const qreal kRow = 40, kTop = 4;
+static const qreal kRow = 40, kTop = 4, kSectionH = 24, kSectionGap = 12;
+
+static qreal entryTop(const QList<Rail::Entry> &entries, int index) {
+    qreal y = kTop;
+    for (int i = 0; i <= index && i < entries.size(); ++i) {
+        if (!entries[i].section.isEmpty())
+            y += (i > 0 ? kSectionGap : 0) + kSectionH;
+        if (i < index)
+            y += kRow;
+    }
+    return y;
+}
 
 Rail::Rail(QWidget *parent) : Tactile(parent) {
     follow(&m_crease);
@@ -25,14 +36,18 @@ void Rail::setEntries(const QList<Entry> &entries) {
         follow(m_lean.back().get());
     }
     m_current = qBound(0, m_current, int(entries.size()) - 1);
-    m_crease.snap(m_current);
+    m_crease.snap(entries.isEmpty() ? kTop : entryTop(m_entries, m_current));
     updateGeometry();
     update();
 }
 
-QSize Rail::sizeHint() const { return {210, int(kTop + m_entries.size() * kRow + 8)}; }
+QSize Rail::sizeHint() const {
+    if (m_entries.isEmpty())
+        return {210, int(kTop + 8)};
+    return {210, int(entryTop(m_entries, int(m_entries.size()) - 1) + kRow + 8)};
+}
 
-QRectF Rail::entryRect(int index) const { return QRectF(10, kTop + index * kRow, width() - 20, kRow - 4); }
+QRectF Rail::entryRect(int index) const { return QRectF(10, entryTop(m_entries, index), width() - 20, kRow - 4); }
 
 int Rail::indexAt(QPointF pos) const {
     for (int i = 0; i < m_entries.size(); ++i)
@@ -45,7 +60,7 @@ void Rail::setCurrent(int index) {
     if (index < 0 || index >= m_entries.size() || index == m_current)
         return;
     m_current = index;
-    m_crease.setTarget(index);
+    m_crease.setTarget(entryTop(m_entries, index));
     update();
     emit currentChanged(index);
 }
@@ -68,7 +83,7 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
     } else if (id == "bar") {
         p.drawRoundedRect(QRectF(P(0.1, 0.18), P(0.9, 0.82)), 2, 2);
         p.drawLine(P(0.1, 0.34), P(0.9, 0.34));
-    } else if (id == "frames") {
+    } else if (id == "frames" || id == "desktop") {
         p.drawRoundedRect(QRectF(P(0.1, 0.18), P(0.52, 0.82)), 1.5, 1.5);
         p.drawRoundedRect(QRectF(P(0.6, 0.18), P(0.9, 0.46)), 1.5, 1.5);
         p.drawRoundedRect(QRectF(P(0.6, 0.54), P(0.9, 0.82)), 1.5, 1.5);
@@ -80,7 +95,7 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
         p.drawPolygon(QPolygonF({P(0.5, 0.1), P(0.88, 0.42), P(0.5, 0.9), P(0.12, 0.42)}));
         p.drawLine(P(0.12, 0.42), P(0.88, 0.42));
         p.drawLine(P(0.5, 0.1), P(0.5, 0.9));
-    } else if (id == "themes") {
+    } else if (id == "themes" || id == "appearance" || id == "colours") {
         p.drawEllipse(QRectF(P(0.12, 0.12), P(0.88, 0.88)));
         p.drawEllipse(P(0.38, 0.36), w * 0.06, w * 0.06);
         p.drawEllipse(P(0.62, 0.36), w * 0.06, w * 0.06);
@@ -132,9 +147,9 @@ void Rail::paintEvent(QPaintEvent *) {
         return rtl ? QRectF(width() - r.right(), r.top(), r.width(), r.height()) : r;
     };
 
-    // The pulled-out tab, sliding between rows.
-    const qreal pos = m_crease.value();
-    const QRectF tab = entryRect(0).translated(0, pos * kRow);
+    // The pulled-out tab, sliding smoothly across rows and section headers.
+    const qreal y = m_crease.value();
+    const QRectF tab(10, y, width() - 20, kRow - 4);
     st.shadow(p, tab, rad, 0.25);
     p.setPen(Qt::NoPen);
     p.setBrush(st.paperHi());
@@ -151,6 +166,12 @@ void Rail::paintEvent(QPaintEvent *) {
         const Entry &e = m_entries[i];
         const qreal lean = m_lean[i]->value();
         const QRectF r = entryRect(i).translated(lean * 5, 0);
+        if (!e.section.isEmpty()) {
+            const QRectF hdr = at(QRectF(24, entryRect(i).top() - kSectionH, width() - 40, kSectionH - 2));
+            p.setPen(st.inkFaint());
+            p.setFont(st.font(10, QFont::Bold));
+            p.drawText(hdr, Qt::AlignVCenter | Qt::AlignLeft, e.section.toUpper());
+        }
         const bool on = i == m_current;
         const QColor ink = on ? st.ink() : e.soon ? st.inkFaint() : st.inkSoft();
         glyph(p, e.id, at(QRectF(r.left() + 14, r.center().y() - 9, 18, 18)), on ? st.accent() : ink);

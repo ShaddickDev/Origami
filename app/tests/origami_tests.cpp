@@ -1658,9 +1658,10 @@ private slots:
             QTest::keyClick(&window, Qt::Key_3);
             QCOMPARE(window.page(), 2);
             QCOMPARE(window.pages()->current(), 2);
-            QCOMPARE(window.pageId(2), QString("frames"));
+            QCOMPARE(window.pageId(2), QString("wallpapers"));
             QTest::keyClick(&window, Qt::Key_PageDown, Qt::ControlModifier);
             QCOMPARE(window.page(), 3);
+            QCOMPARE(window.pageId(3), QString("desktop"));
 
             QTest::keyClick(&window, Qt::Key_Question, Qt::ShiftModifier);
             QVERIFY(window.help()->isOpen());
@@ -1688,10 +1689,14 @@ private slots:
             QVERIFY(window.toast()->text().startsWith("Couldn't put on Lilac"));
             QCOMPARE(client.themes().current, QString("ember"));
 
-            // Origami's bar is a module: the Bar page's switch adds it, and
-            // saved settings ask origamid to bring modules in line.
-            window.goTo(1);
-            auto *barSwitch = window.pages()->page(1)->findChild<FoldRow *>();
+            // Origami's bar is a module under Desktop -> Bar: its switch adds it,
+            // and saved settings ask origamid to bring modules in line.
+            window.ShowPage("bar");
+            QCOMPARE(window.pageId(window.page()), QString("desktop"));
+            QCOMPARE(window.currentTab(), QString("bar"));
+            auto *barPane = Pages::activeTabWidget(window.pages()->page(window.page()));
+            QVERIFY(barPane);
+            auto *barSwitch = barPane->findChild<FoldRow *>();
             QVERIFY(barSwitch);
             QVERIFY(barSwitch->isEnabled());
             barSwitch->fold()->flip();
@@ -1702,7 +1707,8 @@ private slots:
             QVERIFY(settings.flush());
             QCOMPARE(client.calls.last(), QString("syncModules"));
 
-            // Ctrl+K opens Spotlight over the app; a page result turns the page.
+            // Ctrl+K opens Spotlight over the app; a page result turns to the
+            // right category and sub-tab.
             QTemporaryDir apps;
             Catalog catalog({apps.path()}, apps.path());
             Search search(&catalog, &client, &settings, apps.filePath("history.json"));
@@ -1718,7 +1724,8 @@ private slots:
             QCOMPARE(window.spotlight()->view()->hits().first().kind, Hit::Page);
             QTest::keyClick(window.spotlight()->view()->field(), Qt::Key_Return);
             QVERIFY(!window.spotlight()->isOpen());
-            QCOMPARE(window.pageId(window.page()), QString("glass"));
+            QCOMPARE(window.pageId(window.page()), QString("appearance"));
+            QCOMPARE(window.currentTab(), QString("glass"));
             // motion.pauseFor persists and Settings::reload() picks up external edits.
             QVERIFY(settings.set("motion.pauseFor", "mpv obs"));
             QCOMPARE(settings.text("motion.pauseFor"), QString("mpv obs"));
@@ -1732,27 +1739,39 @@ private slots:
             QCOMPARE(settings.text("motion.pauseFor"), QString("vlc"));
             QCOMPARE(settings.intValue("frames.gapsIn"), 12);
             window.ShowPage("spotlight");
-            QCOMPARE(window.pageId(window.page()), QString("spotlight"));
-            auto *spotSwitch = window.pages()->page(window.page())->findChild<FoldRow *>();
+            QCOMPARE(window.pageId(window.page()), QString("desktop"));
+            QCOMPARE(window.currentTab(), QString("spotlight"));
+            auto *spotSwitch = Pages::activeTabWidget(window.pages()->page(window.page()))->findChild<FoldRow *>();
             QVERIFY(spotSwitch);
             spotSwitch->fold()->flip();
             QCOMPARE(client.calls.last(), QString("setModule origami.spotlight on"));
 
-            // Frames and Glass each turn their module on from the top of the page.
+            // Frames and Glass each turn their module on from the top of their tab.
             for (const QString &id : {QStringLiteral("frames"), QStringLiteral("glass")}) {
                 window.ShowPage(id);
-                auto *row = window.pages()->page(window.page())->findChild<FoldRow *>();
+                auto *row = Pages::activeTabWidget(window.pages()->page(window.page()))->findChild<FoldRow *>();
                 QVERIFY(row);
                 QVERIFY(row->isEnabled());
                 row->fold()->flip();
                 QCOMPARE(client.calls.last(), QString("setModule origami.%1 on").arg(id));
             }
 
+            // General sub-tabs and Lock & Login deep-link cleanly.
+            window.ShowPage("shells");
+            QCOMPARE(window.pageId(window.page()), QString("general"));
+            QCOMPARE(window.currentTab(), QString("shells"));
+            window.ShowPage("interface");
+            QCOMPARE(window.pageId(window.page()), QString("general"));
+            QCOMPARE(window.currentTab(), QString("preferences"));
+            window.ShowPage("lock");
+            QCOMPARE(window.pageId(window.page()), QString("lock"));
+
             // Home is a landing page: no map of the frames on it.
             QVERIFY(!window.pages()->page(0)->findChild<DesktopMap *>());
-            // "displays" turns to Frames with the display manager dropped.
+            // "displays" turns to Desktop -> Windows & Displays with the display manager dropped.
             window.ShowPage("displays");
-            QCOMPARE(window.pageId(window.page()), QString("frames"));
+            QCOMPARE(window.pageId(window.page()), QString("desktop"));
+            QCOMPARE(window.currentTab(), QString("frames"));
             auto *displays = window.pages()->page(window.page())->findChild<DisplayManager *>();
             QVERIFY(displays);
             QVERIFY(displays->isOpen());

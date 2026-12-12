@@ -16,6 +16,7 @@ public:
         QString id;
         QString label;
         bool soon = false;
+        QString section;
     };
 
     explicit Rail(QWidget *parent = nullptr);

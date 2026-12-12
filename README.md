@@ -45,7 +45,7 @@ No setup is needed after installing: turn things on from inside the app.
 | Key | Does |
 |---|---|
 | `Ctrl` + `K` or `/` | Spotlight |
-| `1` … `9`, `0` | Go to a page |
+| `1` … `7` | Go to a category |
 | `Ctrl` + `PgUp` / `PgDn` | Previous or next page |
 | `Tab`, arrows, `Space` | Move between controls, turn, pick and fold them |
 | `Ctrl` + `Z` | Undo (a setting, or the last theme put on) |

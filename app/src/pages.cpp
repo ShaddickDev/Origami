@@ -55,6 +55,66 @@ FoldRow *moduleRow(OrigamiClient *client, const QString &id, const QString &titl
     return use;
 }
 
+// A tabbed category body: a ChipRow tab strip above a set of content panes,
+// only the active pane visible so scroll height fits the current tab cleanly.
+class TabDeck : public QWidget {
+public:
+    struct Tab {
+        QString id, label;
+        QWidget *body;
+    };
+
+    explicit TabDeck(const QList<Tab> &tabs, QScrollArea *scroll = nullptr, QWidget *parent = nullptr)
+        : QWidget(parent), m_scroll(scroll) {
+        setObjectName(QStringLiteral("tabDeck"));
+        auto *col = new QVBoxLayout(this);
+        col->setContentsMargins(0, 0, 0, 0);
+        col->setSpacing(16);
+        m_bar = new ChipRow;
+        m_bar->setObjectName(QStringLiteral("categoryTabs"));
+        QList<ChipRow::Chip> chips;
+        for (const Tab &t : tabs) {
+            chips.append({t.id, t.label});
+            m_tabs.append(t);
+            t.body->setVisible(false);
+        }
+        m_bar->setChips(chips);
+        col->addWidget(m_bar, 0, Qt::AlignLeft);
+        for (const Tab &t : m_tabs)
+            col->addWidget(t.body);
+        connect(m_bar, &ChipRow::picked, this, [this](const QString &id) { select(id); });
+        if (!m_tabs.isEmpty())
+            select(m_tabs.first().id);
+    }
+
+    bool select(const QString &id) {
+        QWidget *chosen = nullptr;
+        for (const Tab &t : m_tabs)
+            if (t.id == id)
+                chosen = t.body;
+        if (!chosen)
+            return false;
+        m_current = id;
+        m_active = chosen;
+        m_bar->setCurrent(id);
+        for (const Tab &t : m_tabs)
+            t.body->setVisible(t.body == chosen);
+        if (m_scroll && m_scroll->verticalScrollBar())
+            m_scroll->verticalScrollBar()->setValue(0);
+        return true;
+    }
+
+    QString current() const { return m_current; }
+    QWidget *activeWidget() const { return m_active; }
+
+private:
+    ChipRow *m_bar = nullptr;
+    QScrollArea *m_scroll = nullptr;
+    QList<Tab> m_tabs;
+    QString m_current;
+    QWidget *m_active = nullptr;
+};
+
 // A page: a title, a line about it, and its content, scrolling when tall.
 QWidget *page(const QString &title, const QString &subtitle, QWidget *content, const QString &note = {}) {
     auto *inner = new QWidget;
@@ -75,6 +135,33 @@ QWidget *page(const QString &title, const QString &subtitle, QWidget *content, c
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(inner);
+    scroll->viewport()->setAutoFillBackground(false);
+    inner->setAutoFillBackground(false);
+    return scroll;
+}
+
+QWidget *tabbedPage(const QString &title, const QString &subtitle, const QList<TabDeck::Tab> &tabs, const QString &note = {}) {
+    auto *scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+    auto *inner = new QWidget;
+    auto *col = new QVBoxLayout(inner);
+    col->setContentsMargins(40, 34, 40, 40);
+    col->setSpacing(6);
+    col->addWidget(new Ink(title, 30, QFont::Bold));
+    col->addWidget(new Ink(subtitle, 15, QFont::Normal, Ink::Soft));
+    if (!note.isEmpty()) {
+        col->addSpacing(2);
+        col->addWidget(new Ink(note, 12, QFont::Normal, Ink::Faint));
+    }
+    col->addSpacing(16);
+    auto *deck = new TabDeck(tabs, scroll);
+    col->addWidget(deck);
+    col->addStretch(1);
+
     scroll->setWidget(inner);
     scroll->viewport()->setAutoFillBackground(false);
     inner->setAutoFillBackground(false);
@@ -442,24 +529,25 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     return page(hello, tr("Here's your desktop at a glance."), body);
 }
 
-QWidget *Pages::themes(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+namespace {
+QWidget *themesTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
-    col->addWidget(moduleRow(client, "origami.flyout", tr("Flyout picker on Super + P"),
-                             tr("Pick a theme or a downloaded wallpaper from a strip along the bottom of the screen, "
-                                "without opening Origami. Its key is added only while it's on.")));
+    col->addWidget(moduleRow(client, "origami.flyout", Pages::tr("Flyout picker on Super + P"),
+                             Pages::tr("Pick a theme or a downloaded wallpaper from a strip along the bottom of the screen, "
+                                       "without opening Origami. Its key is added only while it's on.")));
     auto *shelf = new ThemeShelf(client);
-    col->addWidget(section(tr("Omarchy's themes"), shelf,
-                           tr("Click a theme to put it on. Omarchy applies it, just as from its own switcher.")));
+    col->addWidget(section(Pages::tr("Omarchy's themes"), shelf,
+                           Pages::tr("Click a theme to put it on. Omarchy applies it, just as from its own switcher.")));
     auto *more = new QWidget;
     auto *moreCol = new QVBoxLayout(more);
     moreCol->setContentsMargins(0, 0, 0, 0);
     moreCol->setSpacing(12);
-    auto *palettes = new FoldRow(tr("Palettes too (Advanced)"),
-                                 tr("Browse Tinted Theming's base16 schemes and Noctalia's community palettes beside the "
-                                    "catalog. Each one you pick becomes an Omarchy theme of yours, crediting where it came from."));
+    auto *palettes = new FoldRow(Pages::tr("Palettes too (Advanced)"),
+                                 Pages::tr("Browse Tinted Theming's base16 schemes and Noctalia's community palettes beside the "
+                                           "catalog. Each one you pick becomes an Omarchy theme of yours, crediting where it came from."));
     palettes->setObjectName("palettesRow");
     bindFold(palettes->fold(), s, "themes.palettes");
     moreCol->addWidget(palettes);
@@ -471,13 +559,351 @@ QWidget *Pages::themes(Settings *s, OrigamiClient *client, const std::function<v
         if (k == "themes.palettes")
             catalog->setSourcesShown(s->boolValue("themes.palettes"));
     });
-    col->addWidget(section(tr("More themes"), more,
-                           tr("The community's themes, from omarchytheme.com's catalog. Omarchy installs them, just as "
-                              "from its own menu, and they stay yours.")));
+    col->addWidget(section(Pages::tr("More themes"), more,
+                           Pages::tr("The community's themes, from omarchytheme.com's catalog. Omarchy installs them, just as "
+                                     "from its own menu, and they stay yours.")));
+    col->addWidget(section(Pages::tr("Day and night"), new DayAndNight(s, client)));
+    return body;
+}
+
+QWidget *coloursTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+    col->addWidget(Pages::appColours(s, client));
+    auto *around = new AroundTheme(client);
+    QObject::connect(around, &AroundTheme::said, around, say);
+    col->addWidget(section(Pages::tr("Fonts and icons"), around,
+                           Pages::tr("Omarchy's monospace font and app icons, kept when the theme changes.")));
+    return body;
+}
+
+QWidget *barTabBody(Settings *s, OrigamiClient *client) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+
+    // The bar module itself: on puts Origami's bar on the desktop.
+    col->addWidget(moduleRow(client, "origami.bar", Pages::tr("Origami's bar"),
+                             Pages::tr("Put Origami's bar on your desktop. Turning it off removes it and puts back everything it changed.")));
+
+    auto *style = new SpecimenPicker;
+    style->setAccessibleName(Pages::tr("Bar style"));
+    style->setMinimumHeight(170);
+    style->setOptions({{"strip", Pages::tr("Strip"), [](QPainter &p, const QRectF &r, bool c) { paintBarStyle(p, r, c, "strip"); }},
+                       {"island", Pages::tr("Island"), [](QPainter &p, const QRectF &r, bool c) { paintBarStyle(p, r, c, "island"); }},
+                       {"floating", Pages::tr("Floating"), [](QPainter &p, const QRectF &r, bool c) { paintBarStyle(p, r, c, "floating"); }}});
+    bindPicker(style, s, "bar.style");
+    col->addWidget(section(Pages::tr("Style"), style, Pages::tr("Pick the bar's shape.")));
+
+    auto *placer = new BarPlacer;
+    placer->setAccessibleName(Pages::tr("Bar position"));
+    placer->setMinimumHeight(240);
+    placer->setEdge(s->text("bar.position"));
+    placer->setBarStyle(s->text("bar.style"));
+    QObject::connect(placer, &BarPlacer::placed, s, [s](const QString &edge) { s->set("bar.position", edge); });
+    QObject::connect(s, &Settings::changed, placer, [placer, s](const QString &k) {
+        if (k == "bar.position")
+            placer->setEdge(s->text(k));
+        if (k == "bar.style")
+            placer->setBarStyle(s->text(k));
+    });
+    col->addWidget(section(Pages::tr("Position"), placer, Pages::tr("Grab the bar and drop it on any edge.")));
+
+    auto *hide = new FoldRow(Pages::tr("Hide Omarchy's bar"), Pages::tr("While Origami's bar is showing. Omarchy's comes back when Origami's goes."));
+    bindFold(hide->fold(), s, "bar.hideOmarchyBar");
+    col->addWidget(hide);
+    auto *autohide = new FoldRow(Pages::tr("Tuck the bar away"), Pages::tr("It slides out of sight until the pointer reaches its edge."));
+    bindFold(autohide->fold(), s, "bar.autohide");
+    col->addWidget(autohide);
+    return body;
+}
+
+QWidget *spotlightTabBody(Settings *s, OrigamiClient *client, const std::function<void()> &tryIt) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+
+    // The module: Spotlight waiting in the background, on its key.
+    col->addWidget(moduleRow(client, "origami.spotlight", Pages::tr("Spotlight on Super, or Super + Period"),
+                             Pages::tr("Search from anywhere: tap the left Super key on its own, or press Super + Period. The keys are "
+                                       "added while Spotlight runs and never written into Hyprland's files; a key something else "
+                                       "already uses is left alone.")));
+
+    auto *tryRow = new QWidget;
+    auto *tr_ = new QHBoxLayout(tryRow);
+    tr_->setContentsMargins(0, 0, 0, 0);
+    auto *tryButton = new PaperButton(Pages::tr("Try it here"), true);
+    QObject::connect(tryButton, &PaperButton::clicked, tryRow, tryIt);
+    tr_->addWidget(tryButton);
+    tr_->addSpacing(12);
+    tr_->addWidget(new Ink(Pages::tr("or press Ctrl + K anywhere in Origami. Type to find apps, open frames, themes and Origami's "
+                                     "pages; a sum is answered as you type it."),
+                           13, QFont::Normal, Ink::Soft),
+                   1);
+    col->addWidget(section(Pages::tr("Search"), tryRow));
+
+    auto *keys = new PrefixKeys(s, {{"spotlight.prefix.commands", Pages::tr("Omarchy")},
+                                    {"spotlight.prefix.files", Pages::tr("Files")},
+                                    {"spotlight.prefix.calc", Pages::tr("Sums")},
+                                    {"spotlight.prefix.themes", Pages::tr("Themes")},
+                                    {"spotlight.prefix.frames", Pages::tr("Frames")}});
+    keys->setAccessibleName(Pages::tr("Spotlight prefixes"));
+    col->addWidget(section(Pages::tr("Prefixes"), keys,
+                           Pages::tr("Start a search with one of these to look for just that. Click a key, then type the symbol "
+                                     "you want on it. Tab in Spotlight steps through them.")));
+
+    auto *place = new SpecimenPicker;
+    place->setAccessibleName(Pages::tr("Where Spotlight opens"));
+    place->setMinimumHeight(170);
+    place->setOptions({{"auto", Pages::tr("From the island"), [](QPainter &p, const QRectF &r, bool c) { paintSpotlightPlace(p, r, c, "auto"); }},
+                       {"centre", Pages::tr("In the middle"), [](QPainter &p, const QRectF &r, bool c) { paintSpotlightPlace(p, r, c, "centre"); }}});
+    bindPicker(place, s, "spotlight.place");
+    col->addWidget(section(Pages::tr("Where it opens"), place,
+                           Pages::tr("With Origami's bar as an island at the top, Spotlight can drop out of it. Otherwise it opens in the middle.")));
+    return body;
+}
+
+QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+
+    col->addWidget(moduleRow(client, "origami.frames", Pages::tr("Frames on your desktop"),
+                             Pages::tr("Use these gaps, corners and borders. Turning it off puts back Omarchy's own.")));
+    col->addWidget(moduleRow(client, "origami.organiser", Pages::tr("Frame organiser on Super + Ctrl + Alt + arrows"),
+                             Pages::tr("Snap the focused frame to half the display, then a quarter, or all of it. Down from "
+                                       "the whole display puts it back in the middle; Super + T tiles it again. Super + Z "
+                                       "shows snap layouts, then offers your other frames to fill the rest; G there puts "
+                                       "the frames you last snapped together back together. On niri the arrows "
+                                       "make the focused column narrower, wider, the whole display or half of it.")));
+
+    // The displays the frames sit on, dropping down from one line.
+    auto *displays = new DisplayManager(client);
+    QObject::connect(displays, &DisplayManager::said, displays, say);
+    col->addWidget(displays);
+
+    auto *stageCard = new QWidget;
+    auto *row = new QHBoxLayout(stageCard);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(18);
+    auto *stage = new Stage;
+    stage->setMinimumHeight(300);
+    row->addWidget(stage, 3);
+    auto *dials = new QGridLayout;
+    dials->setSpacing(10);
+    struct D {
+        const char *key;
+        QString title;
+    };
+    const QList<D> list = {{"frames.gapsIn", Pages::tr("Between")}, {"frames.gapsOut", Pages::tr("Edges")},
+                           {"frames.rounding", Pages::tr("Corners")}, {"frames.border", Pages::tr("Border")}};
+    for (int i = 0; i < list.size(); ++i) {
+        auto *d = new DialCard(list[i].title);
+        bindDial(d->dial(), s, list[i].key, Pages::tr("px"));
+        dials->addWidget(d, i / 2, i % 2);
+    }
+    row->addLayout(dials, 2);
+
+    // The stage and the dials are two views of the same settings.
+    stage->setGapsIn(s->intValue("frames.gapsIn"));
+    stage->setGapsOut(s->intValue("frames.gapsOut"));
+    stage->setRounding(s->intValue("frames.rounding"));
+    stage->setBorder(s->intValue("frames.border"));
+    QObject::connect(stage, &Stage::gapsInChanged, s, [s](int v) { s->set("frames.gapsIn", v); });
+    QObject::connect(stage, &Stage::gapsOutChanged, s, [s](int v) { s->set("frames.gapsOut", v); });
+    QObject::connect(stage, &Stage::roundingChanged, s, [s](int v) { s->set("frames.rounding", v); });
+    QObject::connect(s, &Settings::changed, stage, [stage, s](const QString &k) {
+        if (k == "frames.gapsIn")
+            stage->setGapsIn(s->intValue(k));
+        else if (k == "frames.gapsOut")
+            stage->setGapsOut(s->intValue(k));
+        else if (k == "frames.rounding")
+            stage->setRounding(s->intValue(k));
+        else if (k == "frames.border")
+            stage->setBorder(s->intValue(k));
+    });
+    col->addWidget(section(Pages::tr("Layout"), stageCard, Pages::tr("Drag the gaps and corners right on the picture, or turn the dials.")));
+
+    auto *own = new OwnLayouts(client);
+    own->setObjectName(QStringLiteral("ownLayouts"));
+    QObject::connect(own, &OwnLayouts::said, own, say);
+    col->addWidget(own);
+    return body;
+}
+
+QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+
+    col->addWidget(moduleRow(client, "origami.glass", Pages::tr("Glass on your desktop"),
+                             Pages::tr("Blur behind Origami's bar and Spotlight, and see-through frames. Turning it off puts back "
+                                       "everything it changed.")));
+
+    auto *on = new FoldRow(Pages::tr("See-through"), Pages::tr("Bars, panels and frames let the wallpaper glow through. Off, everything is solid."));
+    bindFold(on->fold(), s, "glass.enabled");
+    col->addWidget(on);
+
+    auto *style = new SpecimenPicker;
+    style->setAccessibleName(Pages::tr("Glass style"));
+    style->setMinimumHeight(170);
+    style->setOptions({{"frosted", Pages::tr("Frosted"), [](QPainter &p, const QRectF &r, bool c) { paintGlassStyle(p, r, c, "frosted"); }},
+                       {"liquid", Pages::tr("Liquid"), [](QPainter &p, const QRectF &r, bool c) { paintGlassStyle(p, r, c, "liquid"); }},
+                       {"clear", Pages::tr("Clear"), [](QPainter &p, const QRectF &r, bool c) { paintGlassStyle(p, r, c, "clear"); }}});
+    bindPicker(style, s, "glass.style");
+    col->addWidget(section(Pages::tr("Kind of glass"), style, Pages::tr("Liquid glass bends the light at its edges; it costs a little more GPU.")));
+    auto *liquid = new LiquidCard(client);
+    QObject::connect(liquid, &LiquidCard::said, liquid, say);
+    col->addWidget(liquid);
+
+    auto *tune = new QWidget;
+    auto *row = new QHBoxLayout(tune);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(18);
+    auto *preview = new GlassPreview;
+    preview->setMinimumHeight(250);
+    row->addWidget(preview, 3);
+    auto *dials = new QVBoxLayout;
+    auto *frost = new DialCard(Pages::tr("Frost"));
+    bindDial(frost->dial(), s, "glass.blur", QString());
+    auto *clarity = new DialCard(Pages::tr("Clarity"));
+    bindDial(clarity->dial(), s, "glass.opacity", Pages::tr("%"));
+    dials->addWidget(frost);
+    dials->addWidget(clarity);
+    row->addLayout(dials, 1);
+    const auto refresh = [preview, s] {
+        preview->setGlass(s->boolValue("glass.enabled"), s->text("glass.style"), s->intValue("glass.blur"),
+                          s->intValue("glass.opacity"));
+    };
+    refresh();
+    QObject::connect(s, &Settings::changed, preview, [refresh](const QString &k) {
+        if (k.startsWith("glass."))
+            refresh();
+    });
+    col->addWidget(section(Pages::tr("Frost and clarity"), tune, Pages::tr("More frost blurs what's behind; more clarity keeps text readable.")));
+
+    // Apps that stay solid: games and video by kind, others by class.
+    auto *solid = new QWidget;
+    auto *solidCol = new QVBoxLayout(solid);
+    solidCol->setContentsMargins(0, 0, 0, 0);
+    solidCol->setSpacing(10);
+    auto *games = new FoldRow(Pages::tr("Games"), Pages::tr("Every game Omarchy knows as one stays solid, with no glass to draw."));
+    bindFold(games->fold(), s, "glass.solidGames");
+    solidCol->addWidget(games);
+    auto *video = new FoldRow(Pages::tr("Video"), Pages::tr("Windows showing video say so, and stay solid while they play."));
+    bindFold(video->fold(), s, "glass.solidVideo");
+    solidCol->addWidget(video);
+    solidCol->addWidget(new SolidApps(s, client));
+    col->addWidget(section(Pages::tr("Apps that stay solid"), solid,
+                           Pages::tr("Fully opaque, and never liquid, whatever the clarity says.")));
+    return body;
+}
+
+QWidget *preferencesTabBody(Settings *s) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+
+    auto *motion = new SpecimenPicker;
+    motion->setAccessibleName(Pages::tr("Motion"));
+    motion->setMinimumHeight(150);
+    motion->setOptions({{"full", Pages::tr("Full"), [](QPainter &p, const QRectF &r, bool c) { paintMotion(p, r, c, "full"); }},
+                        {"reduced", Pages::tr("Reduced"), [](QPainter &p, const QRectF &r, bool c) { paintMotion(p, r, c, "reduced"); }},
+                        {"off", Pages::tr("Off"), [](QPainter &p, const QRectF &r, bool c) { paintMotion(p, r, c, "off"); }}});
+    bindPicker(motion, s, "interface.motion");
+    col->addWidget(section(Pages::tr("Motion"), motion, Pages::tr("Full springs and folds; Reduced glides without overshoot; Off jumps straight there.")));
+
+    auto *bursts = new FoldRow(Pages::tr("Paper bursts"), Pages::tr("A flutter of paper when you fold something on. Only with Full motion."));
+    bindFold(bursts->fold(), s, "interface.bursts");
+    col->addWidget(bursts);
+    return body;
+}
+
+QWidget *profilesTabBody(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+    auto *profiles = new ProfileList(client);
+    QObject::connect(profiles, &ProfileList::said, profiles, say);
+    col->addWidget(section(Pages::tr("Profiles"), profiles,
+                           Pages::tr("A whole setup under one name: Origami's settings and parts, the theme, the font and the icons.")));
+    return body;
+}
+} // namespace
+
+bool Pages::selectTab(QWidget *pageWidget, const QString &tabId) {
+    if (!pageWidget)
+        return false;
+    if (auto *deck = dynamic_cast<TabDeck *>(pageWidget->findChild<QWidget *>(QStringLiteral("tabDeck"))))
+        return deck->select(tabId);
+    return false;
+}
+
+QString Pages::currentTab(QWidget *pageWidget) {
+    if (!pageWidget)
+        return {};
+    if (auto *deck = dynamic_cast<TabDeck *>(pageWidget->findChild<QWidget *>(QStringLiteral("tabDeck"))))
+        return deck->current();
+    return {};
+}
+
+QWidget *Pages::activeTabWidget(QWidget *pageWidget) {
+    if (!pageWidget)
+        return nullptr;
+    if (auto *deck = dynamic_cast<TabDeck *>(pageWidget->findChild<QWidget *>(QStringLiteral("tabDeck"))))
+        return deck->activeWidget();
+    return pageWidget;
+}
+
+QWidget *Pages::appearance(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    return tabbedPage(tr("Appearance"),
+                      tr("Themes, app colours, fonts and glass across your desktop."),
+                      {{"themes", tr("Themes"), themesTabBody(s, client, say)},
+                       {"colours", tr("Colours & Fonts"), coloursTabBody(s, client, say)},
+                       {"glass", tr("Glass"), glassTabBody(s, client, say)}},
+                      tr("Changes apply live, and Ctrl + Z takes the last one back."));
+}
+
+QWidget *Pages::desktop(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say,
+                        const std::function<void()> &trySpotlight) {
+    return tabbedPage(tr("Desktop"),
+                      tr("Windows, displays, Origami's bar and Spotlight."),
+                      {{"frames", tr("Windows & Displays"), framesTabBody(s, client, say)},
+                       {"bar", tr("Bar"), barTabBody(s, client)},
+                       {"spotlight", tr("Spotlight"), spotlightTabBody(s, client, trySpotlight)}},
+                      tr("Each part turns on or off cleanly and restores everything when removed."));
+}
+
+QWidget *Pages::general(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *shellsList = new ShellList(client);
+    QObject::connect(shellsList, &ShellList::said, shellsList, say);
+    auto *shellsBody = new QWidget;
+    auto *shellsCol = new QVBoxLayout(shellsBody);
+    shellsCol->setContentsMargins(0, 0, 0, 0);
+    shellsCol->setSpacing(14);
+    shellsCol->addWidget(section(tr("Custom shells"), shellsList,
+                                 tr("Custom shells from GitHub, each pinned to one exact commit. Built into Origami's own folder.")));
+    return tabbedPage(tr("General"),
+                      tr("Saved setups, custom shells and how Origami itself moves."),
+                      {{"profiles", tr("Profiles"), profilesTabBody(client, say)},
+                       {"shells", tr("Shells"), shellsBody},
+                       {"preferences", tr("Interface"), preferencesTabBody(s)}});
+}
+
+QWidget *Pages::themes(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *body = themesTabBody(s, client, say);
+    auto *col = qobject_cast<QVBoxLayout *>(body->layout());
     auto *around = new AroundTheme(client);
     QObject::connect(around, &AroundTheme::said, around, say);
     col->addWidget(section(tr("Around the theme"), around, tr("Omarchy's monospace font and app icons, kept when the theme changes.")));
-    col->addWidget(section(tr("Day and night"), new DayAndNight(s, client)));
     col->addWidget(appColours(s, client));
     return page(tr("Themes"), tr("Put on any theme, and Ctrl + Z puts the last one back."), body);
 }
@@ -542,104 +968,22 @@ QWidget *Pages::appColours(Settings *s, OrigamiClient *client) {
 }
 
 QWidget *Pages::bar(Settings *s, OrigamiClient *client) {
-    auto *body = new QWidget;
-    auto *col = new QVBoxLayout(body);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(14);
-
-    // The bar module itself: on puts Origami's bar on the desktop.
-    col->addWidget(moduleRow(client, "origami.bar", tr("Origami's bar"),
-                             tr("Put Origami's bar on your desktop. Turning it off removes it and puts back everything it changed.")));
-
-    auto *style = new SpecimenPicker;
-    style->setAccessibleName(tr("Bar style"));
-    style->setMinimumHeight(170);
-    style->setOptions({{"strip", tr("Strip"), [](QPainter &p, const QRectF &r, bool c) { paintBarStyle(p, r, c, "strip"); }},
-                       {"island", tr("Island"), [](QPainter &p, const QRectF &r, bool c) { paintBarStyle(p, r, c, "island"); }},
-                       {"floating", tr("Floating"), [](QPainter &p, const QRectF &r, bool c) { paintBarStyle(p, r, c, "floating"); }}});
-    bindPicker(style, s, "bar.style");
-    col->addWidget(section(tr("Style"), style, tr("Pick the bar's shape.")));
-
-    auto *placer = new BarPlacer;
-    placer->setAccessibleName(tr("Bar position"));
-    placer->setMinimumHeight(240);
-    placer->setEdge(s->text("bar.position"));
-    placer->setBarStyle(s->text("bar.style"));
-    QObject::connect(placer, &BarPlacer::placed, s, [s](const QString &edge) { s->set("bar.position", edge); });
-    QObject::connect(s, &Settings::changed, placer, [placer, s](const QString &k) {
-        if (k == "bar.position")
-            placer->setEdge(s->text(k));
-        if (k == "bar.style")
-            placer->setBarStyle(s->text(k));
-    });
-    col->addWidget(section(tr("Position"), placer, tr("Grab the bar and drop it on any edge.")));
-
-    auto *hide = new FoldRow(tr("Hide Omarchy's bar"), tr("While Origami's bar is showing. Omarchy's comes back when Origami's goes."));
-    bindFold(hide->fold(), s, "bar.hideOmarchyBar");
-    col->addWidget(hide);
-    auto *autohide = new FoldRow(tr("Tuck the bar away"), tr("It slides out of sight until the pointer reaches its edge."));
-    bindFold(autohide->fold(), s, "bar.autohide");
-    col->addWidget(autohide);
-
-    return page(tr("Bar"), tr("Shape it, then put it where you want it."), body,
+    return page(tr("Bar"), tr("Shape it, then put it where you want it."), barTabBody(s, client),
                 tr("Changes reach Origami's bar as you make them."));
 }
 
 QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::function<void()> &tryIt) {
-    auto *body = new QWidget;
-    auto *col = new QVBoxLayout(body);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(14);
-
-    // The module: Spotlight waiting in the background, on its key.
-    col->addWidget(moduleRow(client, "origami.spotlight", tr("Spotlight on Super, or Super + Period"),
-                             tr("Search from anywhere: tap the left Super key on its own, or press Super + Period. The keys are "
-                                "added while Spotlight runs and never written into Hyprland's files; a key something else "
-                                "already uses is left alone.")));
-
-    auto *tryRow = new QWidget;
-    auto *tr_ = new QHBoxLayout(tryRow);
-    tr_->setContentsMargins(0, 0, 0, 0);
-    auto *tryButton = new PaperButton(tr("Try it here"), true);
-    QObject::connect(tryButton, &PaperButton::clicked, tryRow, tryIt);
-    tr_->addWidget(tryButton);
-    tr_->addSpacing(12);
-    tr_->addWidget(new Ink(tr("or press Ctrl + K anywhere in Origami. Type to find apps, open frames, themes and Origami's "
-                              "pages; a sum is answered as you type it."),
-                           13, QFont::Normal, Ink::Soft),
-                   1);
-    col->addWidget(section(tr("Search"), tryRow));
-
-    auto *keys = new PrefixKeys(s, {{"spotlight.prefix.commands", tr("Omarchy")},
-                                    {"spotlight.prefix.files", tr("Files")},
-                                    {"spotlight.prefix.calc", tr("Sums")},
-                                    {"spotlight.prefix.themes", tr("Themes")},
-                                    {"spotlight.prefix.frames", tr("Frames")}});
-    keys->setAccessibleName(tr("Spotlight prefixes"));
-    col->addWidget(section(tr("Prefixes"), keys,
-                           tr("Start a search with one of these to look for just that. Click a key, then type the symbol "
-                              "you want on it. Tab in Spotlight steps through them.")));
-
-    auto *place = new SpecimenPicker;
-    place->setAccessibleName(tr("Where Spotlight opens"));
-    place->setMinimumHeight(170);
-    place->setOptions({{"auto", tr("From the island"), [](QPainter &p, const QRectF &r, bool c) { paintSpotlightPlace(p, r, c, "auto"); }},
-                       {"centre", tr("In the middle"), [](QPainter &p, const QRectF &r, bool c) { paintSpotlightPlace(p, r, c, "centre"); }}});
-    bindPicker(place, s, "spotlight.place");
-    col->addWidget(section(tr("Where it opens"), place,
-                           tr("With Origami's bar as an island at the top, Spotlight can drop out of it. Otherwise it opens in the middle.")));
-
-    return page(tr("Spotlight"), tr("One search for your whole desktop."), body);
+    return page(tr("Spotlight"), tr("One search for your whole desktop."), spotlightTabBody(s, client, tryIt));
 }
 
 QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
-    auto *body = new QWidget;
-    auto *col = new QVBoxLayout(body);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(14);
+    auto *pictures = new QWidget;
+    auto *picCol = new QVBoxLayout(pictures);
+    picCol->setContentsMargins(0, 0, 0, 0);
+    picCol->setSpacing(14);
     auto *browser = new WallpaperBrowser(client);
     QObject::connect(browser, &WallpaperBrowser::said, browser, say);
-    col->addWidget(browser, 1);
+    picCol->addWidget(browser, 1);
 
     // Beyond Wallhaven (Advanced): Openverse, or Pexels Photos with a key.
     auto *more = new QWidget;
@@ -659,8 +1003,13 @@ QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::functi
         if (k == "wallpapers.more")
             stills->setVisible(s->boolValue("wallpapers.more"));
     });
-    col->addWidget(section(tr("More places"), more, tr("Each picture keeps a link to where it came from, under Downloaded.")));
-    col->addWidget(section(tr("Slideshow"), new Slideshow(s), tr("Moves on through the theme's own backgrounds.")));
+    picCol->addWidget(section(tr("More places"), more, tr("Each picture keeps a link to where it came from, under Downloaded.")));
+
+    auto *motionPage = new QWidget;
+    auto *motionPageCol = new QVBoxLayout(motionPage);
+    motionPageCol->setContentsMargins(0, 0, 0, 0);
+    motionPageCol->setSpacing(14);
+    motionPageCol->addWidget(section(tr("Slideshow"), new Slideshow(s), tr("Moves on through the theme's own backgrounds.")));
 
     // Moving wallpapers: Omarchy plays them; Origami says when to rest.
     auto *motion = new QWidget;
@@ -692,11 +1041,14 @@ QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::functi
         if (k == "motion.find")
             moving->setVisible(s->boolValue("motion.find"));
     });
-    col->addWidget(section(tr("Moving wallpapers"), motion, tr("On battery, a still picture lasts longest.")));
+    motionPageCol->addWidget(section(tr("Moving wallpapers"), motion, tr("On battery, a still picture lasts longest.")));
 
-    return page(tr("Wallpapers"), tr("Safe-for-work pictures from Wallhaven. Pick one and it's your background."), body,
-                tr("Picked pictures are downloaded into Origami's own folder. A theme switch brings the theme's own "
-                   "background back."));
+    return tabbedPage(tr("Wallpapers"),
+                      tr("Safe-for-work pictures, slideshows and moving wallpapers."),
+                      {{"pictures", tr("Pictures"), pictures},
+                       {"motion", tr("Slideshow & Motion"), motionPage}},
+                      tr("Picked pictures are downloaded into Origami's own folder. A theme switch brings the theme's own "
+                         "background back."));
 }
 
 QWidget *Pages::shells(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
@@ -707,144 +1059,12 @@ QWidget *Pages::shells(OrigamiClient *client, const std::function<void(const QSt
 }
 
 QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
-    auto *body = new QWidget;
-    auto *col = new QVBoxLayout(body);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(14);
-
-    col->addWidget(moduleRow(client, "origami.frames", tr("Frames on your desktop"),
-                             tr("Use these gaps, corners and borders. Turning it off puts back Omarchy's own.")));
-    col->addWidget(moduleRow(client, "origami.organiser", tr("Frame organiser on Super + Ctrl + Alt + arrows"),
-                             tr("Snap the focused frame to half the display, then a quarter, or all of it. Down from "
-                                "the whole display puts it back in the middle; Super + T tiles it again. Super + Z "
-                                "shows snap layouts, then offers your other frames to fill the rest; G there puts "
-                                "the frames you last snapped together back together. On niri the arrows "
-                                "make the focused column narrower, wider, the whole display or half of it.")));
-
-    // The displays the frames sit on, dropping down from one line.
-    auto *displays = new DisplayManager(client);
-    QObject::connect(displays, &DisplayManager::said, displays, say);
-    col->addWidget(displays);
-
-    auto *stageCard = new QWidget;
-    auto *row = new QHBoxLayout(stageCard);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(18);
-    auto *stage = new Stage;
-    stage->setMinimumHeight(300);
-    row->addWidget(stage, 3);
-    auto *dials = new QGridLayout;
-    dials->setSpacing(10);
-    struct D {
-        const char *key;
-        QString title;
-    };
-    const QList<D> list = {{"frames.gapsIn", tr("Between")}, {"frames.gapsOut", tr("Edges")},
-                           {"frames.rounding", tr("Corners")}, {"frames.border", tr("Border")}};
-    for (int i = 0; i < list.size(); ++i) {
-        auto *d = new DialCard(list[i].title);
-        bindDial(d->dial(), s, list[i].key, tr("px"));
-        dials->addWidget(d, i / 2, i % 2);
-    }
-    row->addLayout(dials, 2);
-
-    // The stage and the dials are two views of the same settings.
-    stage->setGapsIn(s->intValue("frames.gapsIn"));
-    stage->setGapsOut(s->intValue("frames.gapsOut"));
-    stage->setRounding(s->intValue("frames.rounding"));
-    stage->setBorder(s->intValue("frames.border"));
-    QObject::connect(stage, &Stage::gapsInChanged, s, [s](int v) { s->set("frames.gapsIn", v); });
-    QObject::connect(stage, &Stage::gapsOutChanged, s, [s](int v) { s->set("frames.gapsOut", v); });
-    QObject::connect(stage, &Stage::roundingChanged, s, [s](int v) { s->set("frames.rounding", v); });
-    QObject::connect(s, &Settings::changed, stage, [stage, s](const QString &k) {
-        if (k == "frames.gapsIn")
-            stage->setGapsIn(s->intValue(k));
-        else if (k == "frames.gapsOut")
-            stage->setGapsOut(s->intValue(k));
-        else if (k == "frames.rounding")
-            stage->setRounding(s->intValue(k));
-        else if (k == "frames.border")
-            stage->setBorder(s->intValue(k));
-    });
-    col->addWidget(section(tr("Layout"), stageCard, tr("Drag the gaps and corners right on the picture, or turn the dials.")));
-
-    auto *own = new OwnLayouts(client);
-    own->setObjectName(QStringLiteral("ownLayouts"));
-    QObject::connect(own, &OwnLayouts::said, own, say);
-    col->addWidget(own);
-
-    return page(tr("Frames"), tr("Gaps, corners and borders, shaped by hand."), body,
+    return page(tr("Frames"), tr("Gaps, corners and borders, shaped by hand."), framesTabBody(s, client, say),
                 tr("Saved as you go, and on your desktop while Frames on your desktop is on."));
 }
 
 QWidget *Pages::glass(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
-    auto *body = new QWidget;
-    auto *col = new QVBoxLayout(body);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(14);
-
-    col->addWidget(moduleRow(client, "origami.glass", tr("Glass on your desktop"),
-                             tr("Blur behind Origami's bar and Spotlight, and see-through frames. Turning it off puts back "
-                                "everything it changed.")));
-
-    auto *on = new FoldRow(tr("See-through"), tr("Bars, panels and frames let the wallpaper glow through. Off, everything is solid."));
-    bindFold(on->fold(), s, "glass.enabled");
-    col->addWidget(on);
-
-    auto *style = new SpecimenPicker;
-    style->setAccessibleName(tr("Glass style"));
-    style->setMinimumHeight(170);
-    style->setOptions({{"frosted", tr("Frosted"), [](QPainter &p, const QRectF &r, bool c) { paintGlassStyle(p, r, c, "frosted"); }},
-                       {"liquid", tr("Liquid"), [](QPainter &p, const QRectF &r, bool c) { paintGlassStyle(p, r, c, "liquid"); }},
-                       {"clear", tr("Clear"), [](QPainter &p, const QRectF &r, bool c) { paintGlassStyle(p, r, c, "clear"); }}});
-    bindPicker(style, s, "glass.style");
-    col->addWidget(section(tr("Kind of glass"), style, tr("Liquid glass bends the light at its edges; it costs a little more GPU.")));
-    auto *liquid = new LiquidCard(client);
-    QObject::connect(liquid, &LiquidCard::said, liquid, say);
-    col->addWidget(liquid);
-
-    auto *tune = new QWidget;
-    auto *row = new QHBoxLayout(tune);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(18);
-    auto *preview = new GlassPreview;
-    preview->setMinimumHeight(250);
-    row->addWidget(preview, 3);
-    auto *dials = new QVBoxLayout;
-    auto *frost = new DialCard(tr("Frost"));
-    bindDial(frost->dial(), s, "glass.blur", QString());
-    auto *clarity = new DialCard(tr("Clarity"));
-    bindDial(clarity->dial(), s, "glass.opacity", tr("%"));
-    dials->addWidget(frost);
-    dials->addWidget(clarity);
-    row->addLayout(dials, 1);
-    const auto refresh = [preview, s] {
-        preview->setGlass(s->boolValue("glass.enabled"), s->text("glass.style"), s->intValue("glass.blur"),
-                          s->intValue("glass.opacity"));
-    };
-    refresh();
-    QObject::connect(s, &Settings::changed, preview, [refresh](const QString &k) {
-        if (k.startsWith("glass."))
-            refresh();
-    });
-    col->addWidget(section(tr("Frost and clarity"), tune, tr("More frost blurs what's behind; more clarity keeps text readable.")));
-
-    // Apps that stay solid: games and video by kind, others by class.
-    auto *solid = new QWidget;
-    auto *solidCol = new QVBoxLayout(solid);
-    solidCol->setContentsMargins(0, 0, 0, 0);
-    solidCol->setSpacing(10);
-    auto *games = new FoldRow(tr("Games"), tr("Every game Omarchy knows as one stays solid, with no glass to draw."));
-    bindFold(games->fold(), s, "glass.solidGames");
-    solidCol->addWidget(games);
-    auto *video = new FoldRow(tr("Video"), tr("Windows showing video say so, and stay solid while they play."));
-    bindFold(video->fold(), s, "glass.solidVideo");
-    solidCol->addWidget(video);
-    solidCol->addWidget(new SolidApps(s, client));
-    col->addWidget(section(tr("Apps that stay solid"), solid,
-                           tr("Fully opaque, and never liquid, whatever the clarity says.")));
-
-    return page(tr("Glass"), tr("How much of the wallpaper shows through, and how it bends."), body,
+    return page(tr("Glass"), tr("How much of the wallpaper shows through, and how it bends."), glassTabBody(s, client, say),
                 tr("Saved as you go, and on your desktop while Glass on your desktop is on."));
 }
 
@@ -897,29 +1117,13 @@ QWidget *Pages::lock(Settings *s, OrigamiClient *client) {
     QObject::connect(client, &OrigamiClient::loginChanged, loginRow, refreshLogin);
     QObject::connect(loginRow->fold(), &FoldSwitch::toggled, client, [client](bool on) { client->setLogin(on); });
 
-    return page(tr("Lock screen"), tr("How the lock screen looks while it waits for you."), body,
+    return page(tr("Lock & Login"), tr("How the lock and login screens look while they wait for you."), body,
                 tr("Saved as you go, and on your lock screen while the style is on."));
 }
 
 QWidget *Pages::interface(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
-    auto *body = new QWidget;
-    auto *col = new QVBoxLayout(body);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(14);
-
-    auto *motion = new SpecimenPicker;
-    motion->setAccessibleName(tr("Motion"));
-    motion->setMinimumHeight(150);
-    motion->setOptions({{"full", tr("Full"), [](QPainter &p, const QRectF &r, bool c) { paintMotion(p, r, c, "full"); }},
-                        {"reduced", tr("Reduced"), [](QPainter &p, const QRectF &r, bool c) { paintMotion(p, r, c, "reduced"); }},
-                        {"off", tr("Off"), [](QPainter &p, const QRectF &r, bool c) { paintMotion(p, r, c, "off"); }}});
-    bindPicker(motion, s, "interface.motion");
-    col->addWidget(section(tr("Motion"), motion, tr("Full springs and folds; Reduced glides without overshoot; Off jumps straight there.")));
-
-    auto *bursts = new FoldRow(tr("Paper bursts"), tr("A flutter of paper when you fold something on. Only with Full motion."));
-    bindFold(bursts->fold(), s, "interface.bursts");
-    col->addWidget(bursts);
-
+    auto *body = preferencesTabBody(s);
+    auto *col = qobject_cast<QVBoxLayout *>(body->layout());
     auto *profiles = new ProfileList(client);
     QObject::connect(profiles, &ProfileList::said, profiles, say);
     col->addWidget(section(tr("Profiles"), profiles,
