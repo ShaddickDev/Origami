@@ -384,6 +384,16 @@ void DBusOrigamiClient::connected() {
     refreshWallhavenAccount();
     refreshColors();
     refreshLiquid();
+    {
+        QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kModules, "OmagamiPending");
+        auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+        connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+            w->deleteLater();
+            QDBusPendingReply<bool> reply = *w;
+            if (!reply.isError())
+                setOmagamiPending(reply.value());
+        });
+    }
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Uptime");
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
@@ -551,6 +561,22 @@ void DBusOrigamiClient::onShellChanged(const QString &id, bool ok, const QString
         setBusyShell({});
     emit shellDone(id, ok, error, report);
     refreshShells();
+}
+
+void DBusOrigamiClient::migrateOmagami() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kModules, "MigrateOmagami");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 60000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QStringList> reply = *w;
+        if (reply.isError()) {
+            emit omagamiMigrated(false, {}, reply.error().message());
+            return;
+        }
+        setOmagamiPending(false);
+        emit omagamiMigrated(true, reply.value(), {});
+        refreshModules();
+    });
 }
 
 void DBusOrigamiClient::refreshLiquid() {
@@ -932,6 +958,8 @@ bool DBusOrigamiClient::start() {
 DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
     // ORIGAMI_DEMO_LIQUID picks Liquid's state, to look at each.
     setDemoLiquid(qEnvironmentVariable("ORIGAMI_DEMO_LIQUID", QStringLiteral("ready")));
+    // ORIGAMI_DEMO_OMAGAMI=1 shows the card that brings an Omagami setup over.
+    setOmagamiPending(qEnvironmentVariableIntValue("ORIGAMI_DEMO_OMAGAMI") == 1);
     State s;
     s.compositor = "hyprland";
     s.monitors = {{"DP-1", QRect(0, 0, 2560, 1440), true, "2"}, {"HDMI-A-1", QRect(2560, 180, 1920, 1080), false, "6"}};
@@ -1426,4 +1454,10 @@ void DemoOrigamiClient::rebuildLiquid() {
         setLiquid(s);
         emit liquidRebuilt(true, {});
     }
+}
+
+void DemoOrigamiClient::migrateOmagami() {
+    calls << QStringLiteral("migrateOmagami");
+    setOmagamiPending(false);
+    emit omagamiMigrated(true, {QStringLiteral("brought over glass on"), QStringLiteral("brought over blur 50 → frost 20")}, {});
 }

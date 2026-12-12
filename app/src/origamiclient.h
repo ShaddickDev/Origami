@@ -128,6 +128,10 @@ public:
     // omarchytheme.com's themes: a page of a search, answered as catalogFound
     // or catalogProblem.
     const LiquidStatus &liquid() const { return m_liquid; }
+    // An old Omagami setup waiting to be brought over.
+    bool omagamiPending() const { return m_omagamiPending; }
+    // Brings it over; omagamiMigrated says what came across.
+    virtual void migrateOmagami() = 0;
     virtual void refreshLiquid() {}
     // Builds Liquid again for the installed Hyprland; liquidChanged follows,
     // and liquidRebuilt says how it went.
@@ -241,6 +245,8 @@ signals:
     void wallpaperSet(const QString &id, bool ok, const QString &error);
     void themeMade(const QString &id, bool ok, const QString &error);
     void liquidChanged();
+    void omagamiPendingChanged();
+    void omagamiMigrated(bool ok, const QStringList &report, const QString &error);
     void liquidRebuilt(bool ok, const QString &error);
     void catalogFound(const OrigamiClient::CatalogPage &page, bool more);
     void catalogProblem(const QString &error);
@@ -287,6 +293,13 @@ protected:
     bool m_wallhavenKey = false;
     bool m_makingTheme = false;
     LiquidStatus m_liquid;
+    bool m_omagamiPending = false;
+    void setOmagamiPending(bool pending) {
+        if (pending == m_omagamiPending)
+            return;
+        m_omagamiPending = pending;
+        emit omagamiPendingChanged();
+    }
     void setLiquid(const LiquidStatus &s) {
         m_liquid = s;
         emit liquidChanged();
@@ -326,6 +339,7 @@ public:
     void useSavedWallpaper(const QString &file) override;
     void forgetWallpaper(const QString &id) override;
     void refreshSavedWallpapers() override;
+    void migrateOmagami() override;
     void refreshLiquid() override;
     void rebuildLiquid() override;
     void searchCatalog(const QString &query, const QString &hue, int page, bool refresh) override;
@@ -414,6 +428,8 @@ public:
     void removeCatalogTheme(const QString &slug) override;
     QList<CatalogTheme> demoCatalog;
     void rebuildLiquid() override;
+    void migrateOmagami() override;
+    void setDemoOmagami(bool pending) { setOmagamiPending(pending); }
     // Liquid's state in the demo: ready, missing, stale, restart or unknown.
     void setDemoLiquid(const QString &state, bool canRebuild = true);
     // Whether the demo's rebuild finishes at once (tests) or stays busy.

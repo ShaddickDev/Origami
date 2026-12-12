@@ -123,3 +123,12 @@ on **Hyprland** (its two IPC sockets) and **niri** (its JSON socket,
 `mmsg` IPC needs its JSON documented first. Frames, Glass and the bar's
 shortcut keys are Hyprland's for now.
 
+## Coming from Omagami
+
+When an old Omagami setup is found (`~/.config/omagami`), Home offers to
+bring it over: glass on or off, its opacity as clarity, its blur as frost,
+corners, borders and Spotlight's prefixes. Whatever you've already set in
+Origami stays. Omagami's own files are only read, never changed; retire it
+with `omarchy plugin remove omagami` when you're ready. From a terminal:
+`origamid migrate omagami [--dry-run]`.
+

@@ -280,6 +280,35 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     top->addWidget(nowCard, 3);
     col->addLayout(top);
 
+    // An old Omagami setup, offered once, until it's brought over.
+    auto *omagami = new Card;
+    auto *omRow = new QHBoxLayout(omagami);
+    omRow->setContentsMargins(18, 14, 18, 14);
+    omRow->setSpacing(16);
+    auto *omText = new QVBoxLayout;
+    omText->setSpacing(4);
+    omText->addWidget(new Ink(tr("Your Omagami setup can come along"), 14, QFont::DemiBold));
+    auto *omAbout = new Ink(tr("Glass, frost, corners, borders and Spotlight's prefixes, from your old Omagami. "
+                               "Anything you've already set in Origami stays as it is, and Omagami's own files "
+                               "aren't touched."),
+                            13, QFont::Normal, Ink::Soft);
+    omAbout->setWordWrap(true);
+    omText->addWidget(omAbout);
+    omRow->addLayout(omText, 1);
+    auto *omGo = new PaperButton(tr("Bring it over"), true, omagami);
+    omGo->setObjectName("bringOmagami");
+    omRow->addWidget(omGo, 0, Qt::AlignVCenter);
+    omagami->setVisible(client->omagamiPending());
+    QObject::connect(client, &OrigamiClient::omagamiPendingChanged, omagami,
+                     [omagami, client] { omagami->setVisible(client->omagamiPending()); });
+    QObject::connect(omGo, &PaperButton::clicked, client, [client] { client->migrateOmagami(); });
+    QObject::connect(client, &OrigamiClient::omagamiMigrated, omAbout,
+                     [omAbout](bool ok, const QStringList &, const QString &error) {
+                         if (!ok)
+                             omAbout->setText(QObject::tr("It couldn't be brought over: %1").arg(error));
+                     });
+    col->addWidget(omagami);
+
     // A tile for each part of Origami, saying how it is.
     auto *tiles = new QuickTiles(s, client);
     tiles->setAccessibleName(tr("Jump to"));

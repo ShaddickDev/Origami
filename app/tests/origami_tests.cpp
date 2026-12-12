@@ -20,6 +20,7 @@
 #include "foldswitch.h"
 #include "home.h"
 #include "liquidcard.h"
+#include "pages.h"
 #include "prismmark.h"
 #include "mainwindow.h"
 #include "motion.h"
@@ -889,6 +890,23 @@ private slots:
         QCOMPARE(client.calls.last(), QString("changePackages remove matugen"));
         QVERIFY(card.swatches().isEmpty());
         QVERIFY(said.isEmpty());
+    }
+
+    void anOmagamiSetupIsOfferedOnce() {
+        QTemporaryDir dir;
+        Settings s(dir.filePath("settings.json"));
+        DemoOrigamiClient client;
+        QWidget *home = Pages::home(&s, &client, [](const QString &) {});
+        home->show();
+        auto *go = home->findChild<PaperButton *>("bringOmagami");
+        QVERIFY(go);
+        QVERIFY(!go->isVisibleTo(home));
+        client.setDemoOmagami(true);
+        QVERIFY(go->isVisibleTo(home));
+        emit go->clicked();
+        QCOMPARE(client.calls.last(), QString("migrateOmagami"));
+        QVERIFY(!go->isVisibleTo(home));
+        delete home;
     }
 
     void someAppsStaySolid() {

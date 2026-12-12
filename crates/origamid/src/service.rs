@@ -569,6 +569,25 @@ impl ModulesService {
         Ok(report)
     }
 
+    /// An old Omagami setup is there and hasn't been brought over yet.
+    fn omagami_pending(&self) -> bool {
+        crate::migrate::Migration::from_env().is_ok_and(|m| m.pending())
+    }
+
+    /// Brings Omagami's settings over (Origami's own choices win), then
+    /// applies them. Returns what it did.
+    async fn migrate_omagami(
+        &self,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<Vec<String>> {
+        let mut report = crate::migrate::Migration::from_env()
+            .and_then(|m| m.run(false))
+            .map_err(failed)?;
+        report.extend(modules(|o| o.sync(None))?);
+        let _ = ModulesService::modules_changed(&emitter).await;
+        Ok(report)
+    }
+
     #[zbus(signal)]
     async fn modules_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
