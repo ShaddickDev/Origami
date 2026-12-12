@@ -66,6 +66,13 @@ impl Home {
         .unwrap();
     }
 
+    /// Saves the app's settings as given.
+    fn settings(&self, json: &str) {
+        let dir = self.path(".config/origami");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("settings.json"), json).unwrap();
+    }
+
     fn reloads(&self) -> Vec<String> {
         let r = fs::read_to_string(self.path("reloads")).unwrap_or_default();
         let _ = fs::remove_file(self.path("reloads"));
@@ -187,4 +194,99 @@ fn spotlight_starts_at_login_and_leaves_no_trace() {
     assert_eq!(home.reloads(), ["stop origami-spotlight"]);
     home.run(&["uninstall"]);
     assert_eq!(home.snapshot(), before);
+}
+
+#[test]
+fn frames_follow_the_page_through_omarchys_toggles() {
+    let home = Home::new(true);
+    // Omarchy's own toggles folder already holds one of its flags.
+    let toggles = home.path(".local/state/omarchy/toggles/hypr");
+    fs::create_dir_all(&toggles).unwrap();
+    fs::write(toggles.join("flags.lua"), "-- Omarchy's\n").unwrap();
+    let before = home.snapshot();
+
+    home.settings(r#"{"frames.gapsIn": 7, "frames.rounding": 12}"#);
+    home.run(&["module", "add", "origami.frames"]);
+    let lua = fs::read_to_string(toggles.join("origami-frames.lua")).unwrap();
+    assert!(lua.contains("gaps_in = 7,"), "{lua}");
+    assert!(lua.contains("rounding = 12,"), "{lua}");
+    assert_eq!(home.reloads(), ["hyprctl reload"]);
+    // Nothing of the user's Hyprland config is touched.
+    assert!(!home.path(".config/hypr").exists());
+
+    // A gap changed on the page is applied by a sync; an unrelated setting isn't.
+    home.settings(r#"{"frames.gapsIn": 20, "frames.rounding": 12}"#);
+    home.run(&["module", "sync"]);
+    let lua = fs::read_to_string(toggles.join("origami-frames.lua")).unwrap();
+    assert!(lua.contains("gaps_in = 20,"), "{lua}");
+    assert_eq!(home.reloads(), ["hyprctl reload"]);
+    home.settings(r#"{"frames.gapsIn": 20, "frames.rounding": 12, "bar.style": "island"}"#);
+    home.run(&["module", "sync"]);
+    assert!(home.reloads().is_empty());
+
+    home.run(&["module", "remove", "origami.frames"]);
+    assert!(!toggles.join("origami-frames.lua").exists());
+    assert_eq!(
+        fs::read_to_string(toggles.join("flags.lua")).unwrap(),
+        "-- Omarchy's\n"
+    );
+    assert_eq!(home.reloads(), ["hyprctl reload"]);
+    home.settings(r#"{"frames.gapsIn": 7, "frames.rounding": 12}"#);
+    home.run(&["uninstall"]);
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    let mut want = before;
+    want.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, want);
+}
+
+#[test]
+fn glass_comes_and_goes_with_its_switch() {
+    let home = Home::new(true);
+    let before = home.snapshot();
+    let file = home.path(".local/state/omarchy/toggles/hypr/origami-glass.lua");
+
+    // On by default.
+    home.run(&["module", "add", "origami.glass"]);
+    let lua = fs::read_to_string(&file).unwrap();
+    assert!(lua.contains("origami-bar|origami-spotlight"), "{lua}");
+    assert!(lua.contains("opacity = \"0.85 0.85\""), "{lua}");
+    assert_eq!(home.reloads(), ["hyprctl reload"]);
+
+    home.settings(r#"{"glass.enabled": false}"#);
+    home.run(&["module", "sync"]);
+    assert!(!file.exists());
+    assert_eq!(home.reloads(), ["hyprctl reload"]);
+
+    home.settings(r#"{"glass.enabled": true, "glass.style": "clear", "glass.opacity": 70}"#);
+    home.run(&["module", "sync"]);
+    let lua = fs::read_to_string(&file).unwrap();
+    assert!(!lua.contains("hl.config"), "{lua}");
+    assert!(lua.contains("0.70 0.70"), "{lua}");
+
+    home.run(&["uninstall"]);
+    assert!(!file.exists());
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn hyprland_modules_need_omarchy() {
+    let home = Home::new(false);
+    let out = home.run(&["module", "available"]);
+    assert!(out.contains("origami.frames"), "{out}");
+    let res = Command::new(env!("CARGO_BIN_EXE_origamid"))
+        .args(["module", "add", "origami.frames"])
+        .env("HOME", home.dir.path())
+        .env(
+            "ORIGAMI_MODULES",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules"),
+        )
+        .env("ORIGAMI_RELOAD_LOG", home.path("reloads"))
+        .env("ORIGAMI_HOST", "plain")
+        .output()
+        .unwrap();
+    assert!(!res.status.success());
+    assert!(home.reloads().is_empty());
 }

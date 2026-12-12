@@ -14,6 +14,12 @@
 - **Themes:** every Omarchy theme, put on with a click or the keyboard.
   Omarchy applies it just as its own switcher does. Undo, or Ctrl+Z, puts the
   last one back.
+- **Frames and Glass on your desktop:** each page has a switch at the top
+  that puts it on your desktop. Frames sets Hyprland's gaps, borders and
+  corners; Glass blurs what's behind Origami's bar and Spotlight and makes
+  frames see-through at the page's clarity (frosted, liquid or clear).
+  Origami never edits your Hyprland files: it adds one file of its own to
+  Omarchy's toggles folder, and turning the switch off deletes it.
 - **Displays, on the Frames page:** a card that drops down from one line
   (how many displays, and the one you're on) to your monitors drawn where they
   sit. Drag one and it snaps edge to edge against the others; pick one to set

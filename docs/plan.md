@@ -216,14 +216,24 @@ theme.
 - **Home, Frames and the Prism (done):** windows are called frames everywhere
   in Origami (the Windows page is now Frames, and its settings are
   `frames.*`). Home is a quick landing page: uptime, the theme being worn,
-  a tile per part of Origami saying how it's set, and the desktop map; the
+  a tile per part of Origami saying how it's set; the
   theme shelf moved to the Themes page. Previews show just the thing being
   shaped, with no pretend desktop: glass shows over the Prism's light. The
   Prism turns again as Omagami's did (colour drift, sheen, sparkles, and a
   flap on hover, click and page turns), only while showing and with motion
   Full.
-- **Next:** blur behind Origami's bar and the glass module (Hyprland layer
-  rules), then the frames module behind the Frames page.
+- **Wave 6, Frames and Glass on the desktop (in progress):** modules gain
+  `[[hyprland]]` parts: a Lua file built by `origamid` from the settings
+  (numbers clamped, fixed words only) into Omarchy's
+  `toggles/hypr` folder, loaded after the user's own config and deleted on
+  removal, then `hyprctl reload`. A changed gap or blur re-applies on the
+  next sync. `origami.frames` puts the Frames page's gaps, borders and
+  corners on the desktop; `origami.glass` the Glass page's blur, see-through
+  frames and blur behind Origami's bar and Spotlight. Both pages have the
+  module's switch at the top. Checked against Hyprland's own
+  `--verify-config` with the user's real config.
+- **Next in wave 6:** Glass on niri and Mango and plain Hyprland (no Omarchy
+  toggles folder there), real liquid glass, and a per-app glass list.
 
 ## Open decisions
 

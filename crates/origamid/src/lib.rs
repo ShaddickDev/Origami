@@ -12,6 +12,7 @@ pub mod desktop;
 pub mod error;
 pub mod fsx;
 pub mod host;
+pub mod hypr;
 pub mod jsonptr;
 pub mod ledger;
 pub mod module;

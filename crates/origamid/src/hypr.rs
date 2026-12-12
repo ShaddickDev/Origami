@@ -1,0 +1,169 @@
+//! Hyprland settings a module asks for, written as a small Lua file into
+//! Omarchy's `toggles/hypr` folder, which Omarchy loads after the user's own
+//! config. Each file is built here from Origami's settings, never from text a
+//! module supplies: every value is a number clamped to its range or one of a
+//! few fixed words, so nothing else can reach Hyprland's config.
+
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+/// What a `[[hyprland]]` part writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Generator {
+    /// Gaps, borders and corners from the Frames page.
+    Frames,
+    /// Blur, see-through frames and Origami's glassy surfaces from the Glass page.
+    Glass,
+}
+
+/// Where Omarchy picks the file up; the name says it is Origami's.
+pub const FOLDER: &str = "~/.local/state/omarchy/toggles/hypr";
+
+impl Generator {
+    pub fn name(self) -> &'static str {
+        match self {
+            Generator::Frames => "frames",
+            Generator::Glass => "glass",
+        }
+    }
+
+    pub fn target(self) -> String {
+        format!("{FOLDER}/origami-{}.lua", self.name())
+    }
+
+    /// The file's contents for these settings.
+    pub fn render(self, settings: &Map<String, Value>) -> String {
+        match self {
+            Generator::Frames => frames(settings),
+            Generator::Glass => glass(settings),
+        }
+    }
+}
+
+/// An integer setting, as the app's own defaults and limits have it.
+fn int(settings: &Map<String, Value>, key: &str, default: i64, lo: i64, hi: i64) -> i64 {
+    settings
+        .get(key)
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)))
+        .unwrap_or(default)
+        .clamp(lo, hi)
+}
+
+fn word<'a>(
+    settings: &Map<String, Value>,
+    key: &str,
+    default: &'a str,
+    allowed: &[&'a str],
+) -> &'a str {
+    let v = settings.get(key).and_then(Value::as_str).unwrap_or(default);
+    allowed.iter().copied().find(|a| *a == v).unwrap_or(default)
+}
+
+const HEAD: &str = "-- Written by Origami from its settings; turning the module off or removing\n\
+                    -- it deletes this file and puts Hyprland back as it was.\n";
+
+fn frames(s: &Map<String, Value>) -> String {
+    let gaps_in = int(s, "frames.gapsIn", 5, 0, 40);
+    let gaps_out = int(s, "frames.gapsOut", 10, 0, 60);
+    let rounding = int(s, "frames.rounding", 0, 0, 30);
+    let border = int(s, "frames.border", 2, 0, 8);
+    format!(
+        "{HEAD}-- Frames: gaps, borders and corners from the Frames page.\n\
+         hl.config({{\n  general = {{\n    gaps_in = {gaps_in},\n    gaps_out = {gaps_out},\n    border_size = {border},\n  }},\n  \
+         decoration = {{\n    rounding = {rounding},\n  }},\n}})\n"
+    )
+}
+
+fn glass(s: &Map<String, Value>) -> String {
+    let style = word(s, "glass.style", "frosted", &["frosted", "liquid", "clear"]);
+    let frost = int(s, "glass.blur", 12, 0, 40);
+    let clarity = int(s, "glass.opacity", 85, 40, 100);
+    let mut out = format!(
+        "{HEAD}-- Glass: {style}, frost {frost}, clarity {clarity}% from the Glass page.\n"
+    );
+    let blurred = style != "clear" && frost > 0;
+    if blurred {
+        // Frost sets how far the blur reaches; more of it takes another pass.
+        let size = (frost / 2).max(1);
+        let passes = 2 + frost / 20;
+        // Liquid glass bends more light at its edges: brighter, more vivid.
+        let (vibrancy, brightness) = if style == "liquid" {
+            ("0.5", "0.85")
+        } else {
+            ("0.35", "0.75")
+        };
+        // Blur costs every frame when the session draws on the CPU, so it is
+        // left as it is there, as Omarchy's own glass does.
+        out += &format!(
+            "if not (o.software_rendering_defaults and o.software_rendering_defaults()) then\n  \
+             hl.config({{\n    decoration = {{\n      blur = {{\n        enabled = true,\n        size = {size},\n        passes = {passes},\n        \
+             new_optimizations = true,\n        xray = false,\n        brightness = {brightness},\n        noise = 0.01,\n        \
+             vibrancy = {vibrancy},\n        vibrancy_darkness = 0.35,\n        popups = true,\n      }},\n    }},\n  }})\nend\n"
+        );
+    }
+    if clarity < 100 {
+        // Frames stay see-through while in use too, so the glass is there to see.
+        let a = clarity as f64 / 100.0;
+        out += &format!("o.window(\".*\", {{ opacity = \"{a:.2} {a:.2}\" }})\n");
+    }
+    out += &format!(
+        "hl.layer_rule({{\n  match = {{ namespace = \"^(origami-bar|origami-spotlight)$\" }},\n  blur = {blurred},\n  ignore_alpha = 0.3,\n}})\n"
+    );
+    out
+}
+
+/// A short, stable fingerprint of a file's contents, so a module is applied
+/// again when what it would write changes.
+pub fn fingerprint(text: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in text.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn map(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn frames_follow_the_page_within_limits() {
+        let lua = Generator::Frames.render(&map(
+            json!({"frames.gapsIn": 8, "frames.gapsOut": 999, "frames.rounding": -3}),
+        ));
+        assert!(lua.contains("gaps_in = 8,"));
+        assert!(lua.contains("gaps_out = 60,"));
+        assert!(lua.contains("rounding = 0,"));
+        assert!(lua.contains("border_size = 2,"));
+    }
+
+    #[test]
+    fn glass_kinds() {
+        let frosted = Generator::Glass.render(&map(json!({})));
+        assert!(frosted.contains("size = 6,"));
+        assert!(frosted.contains("opacity = \"0.85 0.85\""));
+        assert!(frosted.contains("blur = true,"));
+        let clear =
+            Generator::Glass.render(&map(json!({"glass.style": "clear", "glass.opacity": 100})));
+        assert!(!clear.contains("hl.config"));
+        assert!(!clear.contains("o.window"));
+        assert!(clear.contains("blur = false,"));
+        // Anything but the known words is the default.
+        let odd = Generator::Glass.render(&map(json!({"glass.style": "\"}) os.execute(\"x"})));
+        assert!(!odd.contains("os.execute"));
+        assert!(odd.contains("Glass: frosted"));
+    }
+
+    #[test]
+    fn fingerprints_follow_contents() {
+        assert_eq!(fingerprint("a"), fingerprint("a"));
+        assert_ne!(fingerprint("a"), fingerprint("b"));
+    }
+}

@@ -1,0 +1,14 @@
+id = "origami.glass"
+name = "Glass"
+version = "0.1.0"
+description = "Frosted or clear glass from the Glass page: see-through frames, and blur behind Origami's bar and Spotlight."
+hosts = ["omarchy"]
+reload = ["hyprland"]
+
+[defaults]
+"glass.enabled" = true
+
+# Only while the Glass page's main switch is on.
+[[hyprland]]
+generator = "glass"
+when = "glass.enabled"

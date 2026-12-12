@@ -28,6 +28,23 @@
 
 namespace {
 
+// A module's own switch: on applies it to the desktop through origamid, off
+// puts back everything it changed. Greyed while origamid isn't there, while
+// another module is changing, or when the module doesn't fit this desktop.
+FoldRow *moduleRow(OrigamiClient *client, const QString &id, const QString &title, const QString &about) {
+    auto *use = new FoldRow(title, about);
+    const auto show = [use, client, id] {
+        const auto m = client->module(id);
+        use->fold()->setChecked(m.enabled);
+        use->setEnabled(client->status() == OrigamiClient::Status::Ready && client->busyModule().isEmpty() && m.fits);
+    };
+    show();
+    QObject::connect(client, &OrigamiClient::modulesChanged, use, show);
+    QObject::connect(client, &OrigamiClient::statusChanged, use, show);
+    QObject::connect(use->fold(), &FoldSwitch::toggled, client, [client, id](bool on) { client->setModule(id, on); });
+    return use;
+}
+
 // A page: a title, a line about it, and its content, scrolling when tall.
 QWidget *page(const QString &title, const QString &subtitle, QWidget *content, const QString &note = {}) {
     auto *inner = new QWidget;
@@ -295,17 +312,8 @@ QWidget *Pages::bar(Settings *s, OrigamiClient *client) {
     col->setSpacing(14);
 
     // The bar module itself: on puts Origami's bar on the desktop.
-    auto *use = new FoldRow(tr("Origami's bar"), tr("Put Origami's bar on your desktop. Turning it off removes it and puts back everything it changed."));
-    const auto showModule = [use, client] {
-        const auto m = client->module("origami.bar");
-        use->fold()->setChecked(m.enabled);
-        use->setEnabled(client->status() == OrigamiClient::Status::Ready && client->busyModule().isEmpty() && m.fits);
-    };
-    showModule();
-    QObject::connect(client, &OrigamiClient::modulesChanged, use, showModule);
-    QObject::connect(client, &OrigamiClient::statusChanged, use, showModule);
-    QObject::connect(use->fold(), &FoldSwitch::toggled, client, [client](bool on) { client->setModule("origami.bar", on); });
-    col->addWidget(use);
+    col->addWidget(moduleRow(client, "origami.bar", tr("Origami's bar"),
+                             tr("Put Origami's bar on your desktop. Turning it off removes it and puts back everything it changed.")));
 
     auto *style = new SpecimenPicker;
     style->setAccessibleName(tr("Bar style"));
@@ -348,19 +356,9 @@ QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::functio
     col->setSpacing(14);
 
     // The module: Spotlight waiting in the background, on its key.
-    auto *use = new FoldRow(tr("Spotlight on Super + Period"),
-                            tr("Search from anywhere. The key is added while Spotlight runs and never written into Hyprland's "
-                               "files; if Omarchy ever takes Super + Period, Spotlight leaves it alone."));
-    const auto showModule = [use, client] {
-        const auto m = client->module("origami.spotlight");
-        use->fold()->setChecked(m.enabled);
-        use->setEnabled(client->status() == OrigamiClient::Status::Ready && client->busyModule().isEmpty() && m.fits);
-    };
-    showModule();
-    QObject::connect(client, &OrigamiClient::modulesChanged, use, showModule);
-    QObject::connect(client, &OrigamiClient::statusChanged, use, showModule);
-    QObject::connect(use->fold(), &FoldSwitch::toggled, client, [client](bool on) { client->setModule("origami.spotlight", on); });
-    col->addWidget(use);
+    col->addWidget(moduleRow(client, "origami.spotlight", tr("Spotlight on Super + Period"),
+                             tr("Search from anywhere. The key is added while Spotlight runs and never written into Hyprland's "
+                                "files; if Omarchy ever takes Super + Period, Spotlight leaves it alone.")));
 
     auto *tryRow = new QWidget;
     auto *tr_ = new QHBoxLayout(tryRow);
@@ -402,6 +400,9 @@ QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<v
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
+
+    col->addWidget(moduleRow(client, "origami.frames", tr("Frames on your desktop"),
+                             tr("Use these gaps, corners and borders. Turning it off puts back Omarchy's own.")));
 
     // The displays the frames sit on, dropping down from one line.
     auto *displays = new DisplayManager(client);
@@ -451,16 +452,20 @@ QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<v
     col->addWidget(section(tr("Layout"), stageCard, tr("Drag the gaps and corners right on the picture, or turn the dials.")));
 
     return page(tr("Frames"), tr("Gaps, corners and borders, shaped by hand."), body,
-                tr("Saved now; the frames module will apply it to your desktop when it lands."));
+                tr("Saved as you go, and on your desktop while Frames on your desktop is on."));
 }
 
-QWidget *Pages::glass(Settings *s) {
+QWidget *Pages::glass(Settings *s, OrigamiClient *client) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
 
-    auto *on = new FoldRow(tr("Glass"), tr("Bars, panels and frames let the wallpaper glow through."));
+    col->addWidget(moduleRow(client, "origami.glass", tr("Glass on your desktop"),
+                             tr("Blur behind Origami's bar and Spotlight, and see-through frames. Turning it off puts back "
+                                "everything it changed.")));
+
+    auto *on = new FoldRow(tr("See-through"), tr("Bars, panels and frames let the wallpaper glow through. Off, everything is solid."));
     bindFold(on->fold(), s, "glass.enabled");
     col->addWidget(on);
 
@@ -500,7 +505,7 @@ QWidget *Pages::glass(Settings *s) {
     col->addWidget(section(tr("Frost and clarity"), tune, tr("More frost blurs what's behind; more clarity keeps text readable.")));
 
     return page(tr("Glass"), tr("How much of the wallpaper shows through, and how it bends."), body,
-                tr("Saved now; the glass module will apply it to your desktop when it lands."));
+                tr("Saved as you go, and on your desktop while Glass on your desktop is on."));
 }
 
 QWidget *Pages::interface(Settings *s) {

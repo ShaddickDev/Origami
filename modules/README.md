@@ -30,6 +30,19 @@ pointer = "/bar/position"     # a JSON pointer
 value = "bottom"
 ```
 
+Set Hyprland settings, built by Origami from its own settings (on Omarchy):
+
+```toml
+[[hyprland]]
+generator = "frames"          # "frames" or "glass"; never text of the module's own
+```
+
+The file lands in `~/.local/state/omarchy/toggles/hypr/origami-<generator>.lua`,
+which Omarchy loads after your own Hyprland config, so `~/.config/hypr` is
+never edited. Every value in it is a number clamped to its range or one of a
+few fixed words. When a setting it's built from changes, `origamid module
+sync` writes it again.
+
 A part can apply only sometimes:
 
 ```toml
@@ -57,6 +70,7 @@ module's changes land or are undone. Only known names, never a command:
 | `omarchy-bar` | Omarchy's bar re-reads its `bar-off` flag |
 | `origami-bar` | Origami's bar starts when the module is on, and quits when it's off |
 | `origami-spotlight` | Spotlight starts when the module is on, and quits when it's off |
+| `hyprland` | Hyprland reads its config again (`hyprctl reload`), when it's running |
 
 Targets must be inside the home folder, outside Origami's own folders, and
 never through a link. System files (login and boot themes) come in a later
@@ -67,6 +81,8 @@ wave, with admin rights. Packages, keybindings and commands are later waves too.
 | Module | What |
 |---|---|
 | `origami.bar` (`bar/`) | Origami's own bar (`origami-bar`), started at login and when turned on. On Omarchy it hides Omarchy's bar with Omarchy's own `bar-off` flag while "Hide Omarchy's bar" is on; a flag you had set yourself is kept. |
+| `origami.frames` (`frames/`) | The Frames page's gaps, borders and corners, on Omarchy. Off puts Omarchy's own back. |
+| `origami.glass` (`glass/`) | The Glass page on Omarchy: blur (frosted or liquid), see-through frames at the page's clarity, and blur behind Origami's bar and Spotlight. Only while *See-through* is on; skips blur when the session draws on the CPU, as Omarchy's own glass does. |
 | `origami.spotlight` (`spotlight/`) | Spotlight (`origami-spotlight`), started at login and when turned on. Its key, Super + Period, is added to Hyprland at run time and never written to a file; it's skipped if anything else has the key. |
 
 ## The change log

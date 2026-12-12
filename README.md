@@ -90,9 +90,12 @@ No setup is needed after installing: turn things on from inside the app.
 - **Themes:** every Omarchy theme, one click to put on.
 - **Origami's bar:** strip, island or floating, on any edge.
 - **Spotlight:** one search for the whole desktop.
-- **Frames:** gaps, corners and borders, dragged by hand, with a drop-down
+- **Frames:** gaps, corners and borders, dragged by hand and put on your
+  desktop with one switch, with a drop-down
   display manager: arrange monitors, and set resolution, refresh, scale and
   rotation, each kept only if you say so.
+- **Glass:** frosted, liquid or clear; see-through frames and blur behind
+  Origami's bar and Spotlight.
 - **Follows Omarchy:** theme, language and rounding, live.
 
 More about each in [docs/features.md](docs/features.md).

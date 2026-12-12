@@ -35,6 +35,8 @@ pub struct Manifest {
     pub files: Vec<FileAction>,
     #[serde(default, rename = "json")]
     pub json: Vec<JsonAction>,
+    #[serde(default, rename = "hyprland")]
+    pub hyprland: Vec<HyprAction>,
     /// The value a `when` setting has before the user ever changes it.
     #[serde(default)]
     pub defaults: BTreeMap<String, bool>,
@@ -55,6 +57,8 @@ pub enum Reload {
     OrigamiBar,
     /// Spotlight starts when the module is on, and quits when off.
     OrigamiSpotlight,
+    /// Hyprland reads its config again (`hyprctl reload`), when it's running.
+    Hyprland,
 }
 
 /// When a part of a module applies: only on some hosts, and only while a
@@ -90,6 +94,16 @@ pub struct JsonAction {
     pub file: String,
     pub pointer: String,
     pub value: Value,
+    #[serde(flatten)]
+    pub only: Condition,
+}
+
+/// Hyprland settings built from Origami's settings, written where Omarchy
+/// loads them: see [`crate::hypr`].
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HyprAction {
+    pub generator: crate::hypr::Generator,
     #[serde(flatten)]
     pub only: Condition,
 }
@@ -142,6 +156,9 @@ impl Manifest {
             }
             ctx.expand(&f.target)?;
         }
+        for h in &self.hyprland {
+            ctx.expand(&h.generator.target())?;
+        }
         for j in &self.json {
             ctx.expand(&j.file)?;
             if !j.pointer.starts_with('/') {
@@ -164,6 +181,13 @@ fn reload(what: &[Reload], on: bool, report: &mut Vec<String>) {
                 if crate::desktop::run_quiet("omarchy-shell", &["-q", "omarchy.bar", "syncHidden"])
                 {
                     report.push("told Omarchy's bar".into());
+                }
+            }
+            Reload::Hyprland => {
+                let running = compositor::detect() == Compositor::Hyprland
+                    || std::env::var_os("ORIGAMI_RELOAD_LOG").is_some();
+                if running && crate::desktop::run_quiet("hyprctl", &["reload"]) {
+                    report.push("reloaded Hyprland".into());
                 }
             }
             Reload::OrigamiBar | Reload::OrigamiSpotlight => {
@@ -376,27 +400,43 @@ impl Origami {
         Ok(report)
     }
 
-    /// The `when` settings of a module that are on now.
+    fn settings(&self) -> serde_json::Map<String, Value> {
+        fsx::read_opt(&self.ctx.config.join("settings.json"))
+            .ok()
+            .flatten()
+            .and_then(|(bytes, _)| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    /// The `when` settings of a module that are on now, and a fingerprint of
+    /// each Hyprland file it would write (`hyprland:NAME:HASH`), so a change
+    /// to a gap or a blur applies the module again.
     fn settings_on(&self, m: &Manifest) -> BTreeSet<String> {
-        let saved: serde_json::Map<String, Value> =
-            fsx::read_opt(&self.ctx.config.join("settings.json"))
-                .ok()
-                .flatten()
-                .and_then(|(bytes, _)| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_default();
+        let saved = self.settings();
         let keys = m
             .files
             .iter()
             .map(|f| &f.only)
             .chain(m.json.iter().map(|j| &j.only))
+            .chain(m.hyprland.iter().map(|h| &h.only))
             .filter_map(|c| c.when.clone());
-        keys.filter(|k| {
-            saved
-                .get(k)
-                .and_then(Value::as_bool)
-                .unwrap_or_else(|| m.defaults.get(k).copied().unwrap_or(false))
-        })
-        .collect()
+        let mut on: BTreeSet<String> = keys
+            .filter(|k| {
+                saved
+                    .get(k)
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| m.defaults.get(k).copied().unwrap_or(false))
+            })
+            .collect();
+        for h in &m.hyprland {
+            let text = h.generator.render(&saved);
+            on.insert(format!(
+                "hyprland:{}:{}",
+                h.generator.name(),
+                crate::hypr::fingerprint(&text)
+            ));
+        }
+        on
     }
 
     fn applies(session: Session, c: &Condition, on: &BTreeSet<String>) -> bool {
@@ -475,6 +515,18 @@ impl Origami {
             self.store
                 .json_set(&m.id, &file, &j.pointer, j.value.clone())?;
             report.push(format!("set {} in {}", j.pointer, self.ctx.show(&file)));
+        }
+        let settings = self.settings();
+        for h in m
+            .hyprland
+            .iter()
+            .filter(|h| Self::applies(session, &h.only, on))
+        {
+            let target = self.ctx.expand(&h.generator.target())?;
+            let text = h.generator.render(&settings);
+            self.store
+                .write_file(&m.id, &target, text.as_bytes(), 0o644)?;
+            report.push(format!("wrote {}", self.ctx.show(&target)));
         }
         Ok(())
     }

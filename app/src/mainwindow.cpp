@@ -164,7 +164,7 @@ void MainWindow::build() {
                 m_toast->say(message, {}, problem);
             });
         else if (e.id == "glass")
-            w = Pages::glass(m_settings);
+            w = Pages::glass(m_settings, m_client);
         else if (e.id == "interface")
             w = Pages::interface(m_settings);
         else if (e.id == "spotlight")

@@ -1,0 +1,12 @@
+id = "origami.frames"
+name = "Frames"
+version = "0.1.0"
+description = "Gaps, borders and corners from the Frames page, on your desktop."
+hosts = ["omarchy"]
+# Hyprland reads the new file, or the old settings again once it's gone.
+reload = ["hyprland"]
+
+# Omarchy loads every file in its toggles folder after your own config, so
+# nothing of yours is ever edited; turning the module off deletes the file.
+[[hyprland]]
+generator = "frames"

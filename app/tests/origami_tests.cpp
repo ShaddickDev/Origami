@@ -1070,6 +1070,16 @@ private slots:
             spotSwitch->fold()->flip();
             QCOMPARE(client.calls.last(), QString("setModule origami.spotlight on"));
 
+            // Frames and Glass each turn their module on from the top of the page.
+            for (const QString &id : {QStringLiteral("frames"), QStringLiteral("glass")}) {
+                window.ShowPage(id);
+                auto *row = window.pages()->page(window.page())->findChild<FoldRow *>();
+                QVERIFY(row);
+                QVERIFY(row->isEnabled());
+                row->fold()->flip();
+                QCOMPARE(client.calls.last(), QString("setModule origami.%1 on").arg(id));
+            }
+
             // Home is a landing page: no map of the frames on it.
             QVERIFY(!window.pages()->page(0)->findChild<DesktopMap *>());
             // "displays" turns to Frames with the display manager dropped.
