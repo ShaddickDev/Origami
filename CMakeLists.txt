@@ -15,3 +15,27 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network Svg DBus Test)
 enable_testing()
 add_subdirectory(app)
 add_subdirectory(shell)
+
+# Origami Liquid, the Hyprland plugin behind liquid glass: built with its own
+# Makefile against the installed Hyprland's headers, when they are there.
+# A plugin must match the Hyprland it loads into, so it is rebuilt with it.
+find_package(PkgConfig)
+if(PkgConfig_FOUND)
+  pkg_check_modules(HYPRLAND QUIET hyprland)
+endif()
+if(HYPRLAND_FOUND)
+  include(ProcessorCount)
+  ProcessorCount(jobs)
+  set(liquid ${PROJECT_SOURCE_DIR}/liquid)
+  # Its own make, apart from CMake's: it keeps its own job slots, and
+  # decides for itself what needs building again.
+  add_custom_target(origami-liquid ALL
+    COMMAND ${CMAKE_COMMAND} -E env MAKEFLAGS= make -C ${liquid} -j${jobs} --no-print-directory
+    COMMENT "Origami Liquid for Hyprland ${HYPRLAND_VERSION}"
+    USES_TERMINAL)
+  add_test(NAME origami_liquid_tests COMMAND make -C ${liquid} --no-print-directory test)
+  install(FILES ${liquid}/origami-liquid.so DESTINATION lib/origami)
+  install(FILES ${liquid}/LICENSE DESTINATION share/licenses/origami RENAME LICENSE.origami-liquid)
+else()
+  message(STATUS "Hyprland's headers aren't installed: Origami Liquid is skipped, and liquid glass falls back to a bright frost.")
+endif()

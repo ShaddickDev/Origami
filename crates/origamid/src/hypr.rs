@@ -4,8 +4,26 @@
 //! module supplies: every value is a number clamped to its range or one of a
 //! few fixed words, so nothing else can reach Hyprland's config.
 
+use std::path::{Path, PathBuf};
+
 use serde::Deserialize;
 use serde_json::{Map, Value};
+
+/// What a file is built from besides the settings: things found on this
+/// machine.
+#[derive(Debug, Clone, Default)]
+pub struct Found {
+    /// Origami Liquid, when it's built or installed: liquid glass needs it.
+    pub liquid: Option<PathBuf>,
+}
+
+impl Found {
+    pub fn here() -> Found {
+        Found {
+            liquid: crate::desktop::liquid_plugin(),
+        }
+    }
+}
 
 /// What a `[[hyprland]]` part writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -33,10 +51,10 @@ impl Generator {
     }
 
     /// The file's contents for these settings.
-    pub fn render(self, settings: &Map<String, Value>) -> String {
+    pub fn render(self, settings: &Map<String, Value>, found: &Found) -> String {
         match self {
             Generator::Frames => frames(settings),
-            Generator::Glass => glass(settings),
+            Generator::Glass => glass(settings, found.liquid.as_deref()),
         }
     }
 }
@@ -75,19 +93,41 @@ fn frames(s: &Map<String, Value>) -> String {
     )
 }
 
-fn glass(s: &Map<String, Value>) -> String {
+fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
     let style = word(s, "glass.style", "frosted", &["frosted", "liquid", "clear"]);
     let frost = int(s, "glass.blur", 12, 0, 40);
     let clarity = int(s, "glass.opacity", 85, 40, 100);
     let mut out = format!(
         "{HEAD}-- Glass: {style}, frost {frost}, clarity {clarity}% from the Glass page.\n"
     );
-    let blurred = style != "clear" && frost > 0;
-    if blurred {
+    // Only a path of plain characters is ever offered (see liquid_plugin).
+    let liquid = liquid.and_then(Path::to_str).filter(|p| {
+        p.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b))
+    });
+    let drawn_by_liquid = style == "liquid" && liquid.is_some();
+    if let (true, Some(path)) = (drawn_by_liquid, liquid) {
+        // Real liquid glass, drawn by Origami Liquid: what's behind bends at
+        // the edges, splits into colour and catches the light. Hyprland loads
+        // it while this file asks for it and unloads it once it stops; the
+        // plugin reloads the config when it's up, so its settings apply then.
+        let blur = frost as f64 / 8.0;
+        out += &format!(
+            "hl.plugin.load(\"{path}\")\n\
+             if hl.plugin.origami_liquid then\n  \
+             local liquid = hl.plugin.origami_liquid\n  \
+             liquid.config({{\n    blur_strength = {blur:.2},\n    refraction_strength = 0.6,\n    chromatic_aberration = 0.5,\n    \
+             fresnel_strength = 0.6,\n    specular_strength = 0.8,\n    layers = {{ enabled = true, mask_threshold = 0.15 }},\n  }})\n  \
+             -- Each shape Origami draws gets its own edge: the island, Spotlight's card.\n  \
+             liquid.layer(\"origami-bar\", {{ mask_mode = \"contour\" }})\n  \
+             liquid.layer(\"origami-spotlight\", {{ mask_mode = \"contour\" }})\n\
+             end\n"
+        );
+    } else if style != "clear" && frost > 0 {
         // Frost sets how far the blur reaches; more of it takes another pass.
+        // Liquid without Origami Liquid built falls back to a bright frost.
         let size = (frost / 2).max(1);
         let passes = 2 + frost / 20;
-        // Liquid glass bends more light at its edges: brighter, more vivid.
         let (vibrancy, brightness) = if style == "liquid" {
             ("0.5", "0.85")
         } else {
@@ -107,10 +147,18 @@ fn glass(s: &Map<String, Value>) -> String {
         let a = clarity as f64 / 100.0;
         out += &format!("o.window(\".*\", {{ opacity = \"{a:.2} {a:.2}\" }})\n");
     }
-    out += &format!(
-        "hl.layer_rule({{\n  match = {{ namespace = \"^(origami-bar|origami-spotlight)$\" }},\n  blur = {blurred},\n  ignore_alpha = 0.3,\n}})\n"
-    );
+    if !drawn_by_liquid {
+        let blurred = style != "clear" && frost > 0;
+        out += &format!(
+            "hl.layer_rule({{\n  match = {{ namespace = \"^(origami-bar|origami-spotlight)$\" }},\n  blur = {blurred},\n  ignore_alpha = 0.3,\n}})\n"
+        );
+    }
     out
+}
+
+/// True when a written glass file asks for Origami Liquid.
+pub fn asks_for_liquid(text: &str) -> bool {
+    text.contains("hl.plugin.load(")
 }
 
 /// A short, stable fingerprint of a file's contents, so a module is applied
@@ -135,9 +183,10 @@ mod tests {
 
     #[test]
     fn frames_follow_the_page_within_limits() {
-        let lua = Generator::Frames.render(&map(
-            json!({"frames.gapsIn": 8, "frames.gapsOut": 999, "frames.rounding": -3}),
-        ));
+        let lua = Generator::Frames.render(
+            &map(json!({"frames.gapsIn": 8, "frames.gapsOut": 999, "frames.rounding": -3})),
+            &Found::default(),
+        );
         assert!(lua.contains("gaps_in = 8,"));
         assert!(lua.contains("gaps_out = 60,"));
         assert!(lua.contains("rounding = 0,"));
@@ -146,19 +195,65 @@ mod tests {
 
     #[test]
     fn glass_kinds() {
-        let frosted = Generator::Glass.render(&map(json!({})));
+        let frosted = Generator::Glass.render(&map(json!({})), &Found::default());
         assert!(frosted.contains("size = 6,"));
         assert!(frosted.contains("opacity = \"0.85 0.85\""));
         assert!(frosted.contains("blur = true,"));
-        let clear =
-            Generator::Glass.render(&map(json!({"glass.style": "clear", "glass.opacity": 100})));
+        let clear = Generator::Glass.render(
+            &map(json!({"glass.style": "clear", "glass.opacity": 100})),
+            &Found::default(),
+        );
         assert!(!clear.contains("hl.config"));
         assert!(!clear.contains("o.window"));
         assert!(clear.contains("blur = false,"));
         // Anything but the known words is the default.
-        let odd = Generator::Glass.render(&map(json!({"glass.style": "\"}) os.execute(\"x"})));
+        let odd = Generator::Glass.render(
+            &map(json!({"glass.style": "\"}) os.execute(\"x"})),
+            &Found::default(),
+        );
         assert!(!odd.contains("os.execute"));
         assert!(odd.contains("Glass: frosted"));
+    }
+
+    #[test]
+    fn liquid_is_drawn_by_origami_liquid() {
+        let liquid = Found {
+            liquid: Some(PathBuf::from("/usr/lib/origami/origami-liquid.so")),
+        };
+        let lua = Generator::Glass.render(
+            &map(json!({"glass.style": "liquid", "glass.blur": 16})),
+            &liquid,
+        );
+        assert!(
+            lua.contains("hl.plugin.load(\"/usr/lib/origami/origami-liquid.so\")"),
+            "{lua}"
+        );
+        assert!(lua.contains("blur_strength = 2.00"), "{lua}");
+        assert!(
+            lua.contains("liquid.layer(\"origami-bar\", { mask_mode = \"contour\" })"),
+            "{lua}"
+        );
+        // Liquid replaces Hyprland's blur, so none is asked for.
+        assert!(!lua.contains("hl.config"), "{lua}");
+        assert!(!lua.contains("hl.layer_rule"), "{lua}");
+        assert!(asks_for_liquid(&lua));
+
+        // Without the plugin, liquid is a bright frost and loads nothing.
+        let lua =
+            Generator::Glass.render(&map(json!({"glass.style": "liquid"})), &Found::default());
+        assert!(!asks_for_liquid(&lua));
+        assert!(lua.contains("vibrancy = 0.5,"), "{lua}");
+
+        // A path that could break out of the string is never written.
+        let odd = Found {
+            liquid: Some(PathBuf::from("/tmp/x\");os.execute(\"y.so")),
+        };
+        let lua = Generator::Glass.render(&map(json!({"glass.style": "liquid"})), &odd);
+        assert!(!asks_for_liquid(&lua), "{lua}");
+
+        // Frosted never loads it.
+        let lua = Generator::Glass.render(&map(json!({})), &liquid);
+        assert!(!asks_for_liquid(&lua));
     }
 
     #[test]

@@ -5,7 +5,7 @@ It needs Qt 6 (base, SVG), layer-shell-qt, CMake and Rust. On Omarchy:
 ```sh
 omarchy-pkg-add base-devel cmake rust qt6-base qt6-svg layer-shell-qt
 cargo build        # origamid
-bin/build          # the app, the bar and Spotlight, into build/
+bin/build          # the app, the bar and Spotlight into build/, and Origami Liquid in liquid/ when Hyprland's headers are there
 bin/test           # the app's and the bar's tests, offscreen
 cargo test         # origamid's tests, including the no-trace test
 ```

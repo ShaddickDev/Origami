@@ -18,6 +18,11 @@
   that puts it on your desktop. Frames sets Hyprland's gaps, borders and
   corners; Glass blurs what's behind Origami's bar and Spotlight and makes
   frames see-through at the page's clarity (frosted, liquid or clear).
+  **Liquid** is real liquid glass, drawn by Origami Liquid, Origami's own
+  Hyprland plugin (based on HyprGlass): edges that bend what's behind them,
+  colour split at the rim, fresnel glow and highlights, on frames and on
+  each shape of Origami's bar and Spotlight. Hyprland loads it only while
+  Liquid is picked, and drops it when you pick another or turn glass off.
   Origami never edits your Hyprland files: it adds one file of its own to
   Omarchy's toggles folder, and turning the switch off deletes it.
 - **Displays, on the Frames page:** a card that drops down from one line
@@ -47,6 +52,6 @@
 - **Follows Omarchy:** the theme, the language (right-to-left included) and
   the frame rounding, all live.
 
-Coming later: glass and real liquid glass, wallpapers (Wallhaven by default),
+Coming later: wallpapers (Wallhaven by default),
 more theme sources, a shell manager for custom shells, a frame organiser, lock
 screen and login themes. See [the plan](plan.md).

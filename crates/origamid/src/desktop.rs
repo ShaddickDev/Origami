@@ -529,6 +529,35 @@ pub const SPOTLIGHT: Helper = Helper {
     env: "ORIGAMI_SPOTLIGHT",
 };
 
+/// Origami Liquid, the Hyprland plugin behind liquid glass: the variable,
+/// installed beside Origami's programs, or built in this checkout. Only a
+/// path of plain characters is offered, since it is written into Hyprland's
+/// config.
+pub fn liquid_plugin() -> Option<PathBuf> {
+    const NAME: &str = "origami-liquid.so";
+    let found = if let Some(p) = env::var_os("ORIGAMI_LIQUID") {
+        Some(PathBuf::from(p))
+    } else {
+        let here = env::current_exe().ok()?;
+        let dir = here.parent()?;
+        [
+            format!("../lib/origami/{NAME}"),
+            format!("../../liquid/{NAME}"),
+            format!("../../../liquid/{NAME}"),
+        ]
+        .iter()
+        .map(|rel| dir.join(rel))
+        .chain([PathBuf::from("/usr/lib/origami").join(NAME)])
+        .find(|p| p.is_file())
+    }?;
+    let path = found.canonicalize().ok()?;
+    let plain = path
+        .to_str()?
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b));
+    (plain && path.is_file()).then_some(path)
+}
+
 impl Helper {
     /// Where it is: the variable, installed, or built beside this checkout's
     /// origamid.

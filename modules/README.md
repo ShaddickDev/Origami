@@ -82,7 +82,7 @@ wave, with admin rights. Packages, keybindings and commands are later waves too.
 |---|---|
 | `origami.bar` (`bar/`) | Origami's own bar (`origami-bar`), started at login and when turned on. On Omarchy it hides Omarchy's bar with Omarchy's own `bar-off` flag while "Hide Omarchy's bar" is on; a flag you had set yourself is kept. |
 | `origami.frames` (`frames/`) | The Frames page's gaps, borders and corners, on Omarchy. Off puts Omarchy's own back. |
-| `origami.glass` (`glass/`) | The Glass page on Omarchy: blur (frosted or liquid), see-through frames at the page's clarity, and blur behind Origami's bar and Spotlight. Only while *See-through* is on; skips blur when the session draws on the CPU, as Omarchy's own glass does. |
+| `origami.glass` (`glass/`) | The Glass page on Omarchy: frosted blur, or real liquid glass through Origami Liquid (`liquid/`, loaded with `hl.plugin.load` only while Liquid is picked, and unloaded when it isn't), see-through frames at the page's clarity, and glass behind Origami's bar and Spotlight. Liquid without Origami Liquid built is a bright frost. Only while *See-through* is on; skips blur when the session draws on the CPU, as Omarchy's own glass does. |
 | `origami.spotlight` (`spotlight/`) | Spotlight (`origami-spotlight`), started at login and when turned on. Its key, Super + Period, is added to Hyprland at run time and never written to a file; it's skipped if anything else has the key. |
 
 ## The change log

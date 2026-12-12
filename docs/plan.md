@@ -232,8 +232,18 @@ theme.
   frames and blur behind Origami's bar and Spotlight. Both pages have the
   module's switch at the top. Checked against Hyprland's own
   `--verify-config` with the user's real config.
-- **Next in wave 6:** Glass on niri and Mango and plain Hyprland (no Omarchy
-  toggles folder there), real liquid glass, and a per-app glass list.
+- **Origami Liquid (wave 6):** real liquid glass, as Origami's own Hyprland
+  plugin in `liquid/`, based on HyprGlass v1.2.0 (BSD 3-Clause, credited),
+  renamed throughout (`origami-liquid.so`, `hl.plugin.origami_liquid`,
+  `origami_liquid_item_v1`). Built by CMake when Hyprland's headers are
+  installed, installed to `lib/origami`, and found by `origamid` beside its
+  programs. Picking Liquid writes `hl.plugin.load` and its settings into
+  `origami-glass.lua` (Frost sets its blur; the bar and Spotlight get
+  contour glass, one edge per shape); picking anything else, or turning
+  glass off, lets Hyprland drop it and `origamid` unloads it to be sure.
+- **Next in wave 6:** try Liquid live and tune its look; rebuild Origami
+  Liquid when Hyprland updates; Glass on niri, Mango and plain Hyprland;
+  a per-app glass list.
 
 ## Open decisions
 

@@ -94,8 +94,9 @@ No setup is needed after installing: turn things on from inside the app.
   desktop with one switch, with a drop-down
   display manager: arrange monitors, and set resolution, refresh, scale and
   rotation, each kept only if you say so.
-- **Glass:** frosted, liquid or clear; see-through frames and blur behind
-  Origami's bar and Spotlight.
+- **Glass:** frosted, clear, or real liquid glass from Origami Liquid, its
+  own Hyprland plugin: what's behind bends at the edges, splits into colour
+  and catches the light, on frames, the bar and Spotlight.
 - **Follows Omarchy:** theme, language and rounding, live.
 
 More about each in [docs/features.md](docs/features.md).
@@ -119,3 +120,7 @@ Building, trying it and how it fits together:
 ## Licence
 
 GPL-3.0-or-later. See [LICENSE](LICENSE). Copyright (C) 2026 ShaddickDev.
+
+Origami Liquid (`liquid/`) is based on [HyprGlass](https://github.com/hyprnux/hyprglass)
+by Jeremy Trufier and its contributors, under the BSD 3-Clause License in
+[liquid/LICENSE](liquid/LICENSE).

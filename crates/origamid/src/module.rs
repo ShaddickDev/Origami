@@ -174,7 +174,7 @@ impl Manifest {
 
 /// Runs a module's follow-ups after its changes land (`on`) or are undone.
 /// Best effort: a desktop that isn't running is no error.
-fn reload(what: &[Reload], on: bool, report: &mut Vec<String>) {
+fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
     for r in what {
         match r {
             Reload::OmarchyBar => {
@@ -188,6 +188,22 @@ fn reload(what: &[Reload], on: bool, report: &mut Vec<String>) {
                     || std::env::var_os("ORIGAMI_RELOAD_LOG").is_some();
                 if running && crate::desktop::run_quiet("hyprctl", &["reload"]) {
                     report.push("reloaded Hyprland".into());
+                }
+                // Hyprland unloads a plugin its config stops asking for;
+                // whenever Origami's glass no longer asks for Origami Liquid,
+                // make sure it's gone too.
+                let glass = ctx
+                    .expand(&crate::hypr::Generator::Glass.target())
+                    .ok()
+                    .and_then(|p| fs::read_to_string(p).ok());
+                let wanted = glass.as_deref().is_some_and(crate::hypr::asks_for_liquid);
+                if running && !wanted {
+                    if let Some(liquid) = crate::desktop::liquid_plugin() {
+                        let path = liquid.to_string_lossy();
+                        if crate::desktop::run_quiet("hyprctl", &["plugin", "unload", &path]) {
+                            report.push("unloaded Origami Liquid".into());
+                        }
+                    }
                 }
             }
             Reload::OrigamiBar | Reload::OrigamiSpotlight => {
@@ -396,7 +412,7 @@ impl Origami {
         self.reg.modules[i].enabled = true;
         self.reg.modules[i].on = on.into_iter().collect();
         self.save_reg()?;
-        reload(&m.reload, true, &mut report);
+        reload(&self.ctx, &m.reload, true, &mut report);
         Ok(report)
     }
 
@@ -428,8 +444,9 @@ impl Origami {
                     .unwrap_or_else(|| m.defaults.get(k).copied().unwrap_or(false))
             })
             .collect();
+        let found = crate::hypr::Found::here();
         for h in &m.hyprland {
-            let text = h.generator.render(&saved);
+            let text = h.generator.render(&saved, &found);
             on.insert(format!(
                 "hyprland:{}:{}",
                 h.generator.name(),
@@ -474,14 +491,14 @@ impl Origami {
                 self.reg.modules[i].enabled = false;
                 self.reg.modules[i].on.clear();
                 self.save_reg()?;
-                reload(&m.reload, false, &mut report);
+                reload(&self.ctx, &m.reload, false, &mut report);
                 return fail(format!(
                     "{id} was turned off, because its new settings couldn't be applied: {e}"
                 ));
             }
             self.reg.modules[i].on = on.into_iter().collect();
             self.save_reg()?;
-            reload(&m.reload, true, &mut report);
+            reload(&self.ctx, &m.reload, true, &mut report);
         }
         Ok(report)
     }
@@ -517,13 +534,14 @@ impl Origami {
             report.push(format!("set {} in {}", j.pointer, self.ctx.show(&file)));
         }
         let settings = self.settings();
+        let found = crate::hypr::Found::here();
         for h in m
             .hyprland
             .iter()
             .filter(|h| Self::applies(session, &h.only, on))
         {
             let target = self.ctx.expand(&h.generator.target())?;
-            let text = h.generator.render(&settings);
+            let text = h.generator.render(&settings, &found);
             self.store
                 .write_file(&m.id, &target, text.as_bytes(), 0o644)?;
             report.push(format!("wrote {}", self.ctx.show(&target)));
@@ -544,7 +562,7 @@ impl Origami {
         self.reg.modules[i].on.clear();
         self.save_reg()?;
         if let Ok(m) = Manifest::load(&self.module_dir(id)) {
-            reload(&m.reload, false, &mut report);
+            reload(&self.ctx, &m.reload, false, &mut report);
         }
         Ok(report)
     }
@@ -561,7 +579,7 @@ impl Origami {
         let mut report = self.store.undo_module(id, false)?;
         let dir = self.module_dir(id);
         if let Ok(m) = Manifest::load(&dir) {
-            reload(&m.reload, false, &mut report);
+            reload(&self.ctx, &m.reload, false, &mut report);
         }
         if dir.exists() {
             fs::remove_dir_all(&dir).at(&dir)?;

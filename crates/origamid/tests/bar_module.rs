@@ -38,6 +38,11 @@ impl Home {
             .env("HOME", self.dir.path())
             .env("ORIGAMI_MODULES", modules)
             .env("ORIGAMI_RELOAD_LOG", self.dir.path().join("reloads"))
+            // A made-up Origami Liquid, present only once a test builds it.
+            .env(
+                "ORIGAMI_LIQUID",
+                self.dir.path().join("lib/origami-liquid.so"),
+            )
             .env(
                 "ORIGAMI_HOST",
                 if self.omarchy { "omarchy" } else { "plain" },
@@ -289,4 +294,50 @@ fn hyprland_modules_need_omarchy() {
         .unwrap();
     assert!(!res.status.success());
     assert!(home.reloads().is_empty());
+}
+
+#[test]
+fn liquid_glass_loads_origami_liquid_and_lets_it_go() {
+    let home = Home::new(true);
+    let file = home.path(".local/state/omarchy/toggles/hypr/origami-glass.lua");
+    let plugin = home.path("lib/origami-liquid.so");
+
+    // Not built: liquid is a bright frost, and nothing is loaded.
+    home.settings(r#"{"glass.style": "liquid"}"#);
+    home.run(&["module", "add", "origami.glass"]);
+    assert!(!fs::read_to_string(&file)
+        .unwrap()
+        .contains("hl.plugin.load"));
+    let unload = format!("hyprctl plugin unload {}", plugin.display());
+    assert_eq!(home.reloads(), ["hyprctl reload"]);
+
+    // Built: the next sync loads it.
+    fs::create_dir_all(plugin.parent().unwrap()).unwrap();
+    fs::write(&plugin, "not really a plugin").unwrap();
+    home.settings(r#"{"glass.style": "liquid", "glass.blur": 13}"#);
+    home.run(&["module", "sync"]);
+    let lua = fs::read_to_string(&file).unwrap();
+    let real = plugin.canonicalize().unwrap();
+    assert!(
+        lua.contains(&format!("hl.plugin.load(\"{}\")", real.display())),
+        "{lua}"
+    );
+    assert_eq!(home.reloads(), ["hyprctl reload"]);
+
+    // Back to frosted: Hyprland drops it, and Origami makes sure.
+    home.settings(r#"{"glass.style": "frosted", "glass.blur": 13}"#);
+    home.run(&["module", "sync"]);
+    assert!(!fs::read_to_string(&file)
+        .unwrap()
+        .contains("hl.plugin.load"));
+    let unload = unload.replace(&plugin.display().to_string(), &real.display().to_string());
+    assert_eq!(home.reloads(), ["hyprctl reload", unload.as_str()]);
+
+    // Liquid again, then the module removed: unloaded with it.
+    home.settings(r#"{"glass.style": "liquid", "glass.blur": 13}"#);
+    home.run(&["module", "sync"]);
+    home.reloads();
+    home.run(&["module", "remove", "origami.glass"]);
+    assert!(!file.exists());
+    assert_eq!(home.reloads(), ["hyprctl reload", unload.as_str()]);
 }
