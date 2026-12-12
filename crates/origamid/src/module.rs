@@ -53,6 +53,8 @@ pub enum Reload {
     OmarchyBar,
     /// Origami's own bar starts when the module is on, and quits when off.
     OrigamiBar,
+    /// Spotlight starts when the module is on, and quits when off.
+    OrigamiSpotlight,
 }
 
 /// When a part of a module applies: only on some hosts, and only while a
@@ -164,13 +166,18 @@ fn reload(what: &[Reload], on: bool, report: &mut Vec<String>) {
                     report.push("told Omarchy's bar".into());
                 }
             }
-            Reload::OrigamiBar => {
+            Reload::OrigamiBar | Reload::OrigamiSpotlight => {
+                let (helper, what) = if *r == Reload::OrigamiBar {
+                    (&crate::desktop::BAR, "Origami's bar")
+                } else {
+                    (&crate::desktop::SPOTLIGHT, "Spotlight")
+                };
                 if on {
-                    if crate::desktop::start_bar() {
-                        report.push("started Origami's bar".into());
+                    if helper.start() {
+                        report.push(format!("started {what}"));
                     }
-                } else if crate::desktop::stop_bar() {
-                    report.push("stopped Origami's bar".into());
+                } else if helper.stop() {
+                    report.push(format!("stopped {what}"));
                 }
             }
         }

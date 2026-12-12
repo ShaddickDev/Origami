@@ -1,0 +1,51 @@
+#pragma once
+
+#include <QLocalSocket>
+#include <QObject>
+#include <QTimer>
+
+// A Hyprland key that runs a command, added while this program runs and
+// gone when it stops: nothing is written to any config file, so there's
+// nothing to clean up. Hyprland drops such keys when its config reloads
+// (Omarchy does that on every theme change), so it binds again then. It
+// never takes a key Omarchy or the user already uses.
+class Hotkey : public QObject {
+    Q_OBJECT
+
+public:
+    enum class State { Waiting, Bound, Taken, NoHyprland };
+
+    // keys as Hyprland writes them ("SUPER + PERIOD"), modmask and key as
+    // `hyprctl binds` reports them (64, "PERIOD").
+    Hotkey(const QString &keys, int modmask, const QString &key, const QString &command, const QString &description,
+           QObject *parent = nullptr);
+    ~Hotkey() override;
+    void start();
+    State state() const { return m_state; }
+    // Who has the key, when it's taken.
+    QString takenBy() const { return m_takenBy; }
+
+    // Whether `hyprctl binds -j` shows the key free (or bound by us), and if
+    // not, whose it is.
+    static bool isFree(const QByteArray &bindsJson, int modmask, const QString &key, const QString &description,
+                       QString *owner = nullptr);
+    // The Lua that binds or unbinds it.
+    static QString bindLua(const QString &keys, const QString &command, const QString &description);
+    static QString unbindLua(const QString &keys);
+
+signals:
+    void stateChanged();
+
+private:
+    void bind();
+    void listen();
+    void setState(State s, const QString &owner = {});
+
+    QString m_keys, m_key, m_command, m_description, m_takenBy;
+    int m_modmask;
+    State m_state = State::Waiting;
+    bool m_bound = false;
+    QLocalSocket m_events;
+    QByteArray m_buffer;
+    QTimer m_retry;
+};

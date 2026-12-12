@@ -2,6 +2,8 @@
 // every control drawn by hand); origamid does the work behind it.
 
 #include <QApplication>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QIcon>
 #include <QKeySequence>
 #include <QShortcut>
@@ -30,6 +32,18 @@ int main(int argc, char *argv[]) {
     Translator translator;
     app.installTranslator(&translator);
 
+    // One Origami at a time: a second start turns the first to its page.
+    const int pageAt = int(app.arguments().indexOf("--page"));
+    const QString page = pageAt > 0 ? app.arguments().value(pageAt + 1) : QString();
+    const bool look = qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    const QString name = QStringLiteral("io.github.shaddickdev.Origami.App");
+    const QString path = QStringLiteral("/io/github/shaddickdev/Origami/App");
+    if (!look && bus.isConnected() && !bus.registerService(name)) {
+        bus.call(QDBusMessage::createMethodCall(name, path, "io.github.shaddickdev.Origami.App1", "ShowPage") << page);
+        return 0;
+    }
+
     Theme theme;
     Settings settings;
     Style::get().install(&theme, &settings);
@@ -45,6 +59,10 @@ int main(int argc, char *argv[]) {
     MainWindow window(&settings, client);
     QObject::connect(&translator, &Translator::changed, &window, &MainWindow::retranslate);
     window.show();
+    if (!page.isEmpty())
+        window.ShowPage(page);
+    if (!look && bus.isConnected())
+        bus.registerObject(path, &window, QDBusConnection::ExportScriptableSlots);
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

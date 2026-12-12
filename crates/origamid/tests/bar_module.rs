@@ -167,3 +167,24 @@ fn off_omarchy_the_flag_is_never_written() {
     assert!(home.path(AUTOSTART).is_file());
     assert!(!home.path(".local/state/omarchy").exists());
 }
+
+#[test]
+fn spotlight_starts_at_login_and_leaves_no_trace() {
+    let home = Home::new(true);
+    let before = home.snapshot();
+    let out = home.run(&["module", "available"]);
+    assert!(out.contains("origami.spotlight"), "{out}");
+
+    home.run(&["module", "add", "origami.spotlight"]);
+    assert!(home
+        .path(".config/autostart/origami-spotlight.desktop")
+        .is_file());
+    assert_eq!(home.reloads(), ["start origami-spotlight"]);
+    // Its key lives in Hyprland only while it runs: no Hyprland file appears.
+    assert!(!home.path(".config/hypr").exists());
+
+    home.run(&["module", "remove", "origami.spotlight"]);
+    assert_eq!(home.reloads(), ["stop origami-spotlight"]);
+    home.run(&["uninstall"]);
+    assert_eq!(home.snapshot(), before);
+}

@@ -17,6 +17,7 @@
 #include "home.h"
 #include "prismmark.h"
 #include "rail.h"
+#include "prefixkeys.h"
 #include "settings.h"
 #include "specimen.h"
 #include "stage.h"
@@ -128,6 +129,37 @@ void paintBarStyle(QPainter &p, const QRectF &area, bool chosen, const QString &
     const qreal top = bar.bottom() + thick * 0.5;
     p.drawRoundedRect(QRectF(s.left() + 6, top, s.width() * 0.55 - 9, s.bottom() - top - 6), 2, 2);
     p.drawRoundedRect(QRectF(s.left() + s.width() * 0.55 + 3, top, s.width() * 0.45 - 9, s.bottom() - top - 6), 2, 2);
+}
+
+// Where Spotlight opens: hanging from an island bar, or in the middle.
+void paintSpotlightPlace(QPainter &p, const QRectF &area, bool chosen, const QString &place) {
+    const Style &st = Style::get();
+    const QRectF s = screenIn(p, area);
+    const qreal thick = s.height() * 0.1;
+    const QRectF island(s.center().x() - s.width() * 0.18, s.top() + thick * 0.4, s.width() * 0.36, thick);
+    p.setBrush(st.paperHi());
+    p.drawRoundedRect(island, thick / 2, thick / 2);
+    QRectF panel(0, 0, s.width() * 0.5, s.height() * 0.42);
+    if (place == "auto") {
+        // Grown out of the island, sharing its middle.
+        panel.moveTopLeft(QPointF(s.center().x() - panel.width() / 2, island.bottom() + 2));
+        p.setBrush(chosen ? st.accent() : Style::mix(st.paperHi(), st.ink(), 0.12));
+        QPainterPath neck;
+        neck.addRoundedRect(QRectF(island.left() + island.width() * 0.2, island.center().y(), island.width() * 0.6, panel.top() - island.center().y() + 3), 2, 2);
+        p.drawPath(neck);
+    } else {
+        panel.moveCenter(s.center() + QPointF(0, thick * 0.3));
+        p.setBrush(Style::alpha(QColor(0, 0, 0), 0.18));
+        p.drawRoundedRect(s.adjusted(0, island.bottom() - s.top() + 2, 0, 0), 3, 3);
+    }
+    p.setBrush(chosen ? st.accent() : Style::mix(st.paperHi(), st.ink(), 0.12));
+    p.drawRoundedRect(panel, 4, 4);
+    // A field and three results.
+    p.setBrush(chosen ? Style::alpha(st.onAccent(), 0.9) : st.paperHi());
+    p.drawRoundedRect(QRectF(panel.left() + 6, panel.top() + 6, panel.width() - 12, panel.height() * 0.2), 2, 2);
+    p.setBrush(chosen ? Style::alpha(st.onAccent(), 0.45) : Style::alpha(st.ink(), 0.25));
+    for (int i = 0; i < 3; ++i)
+        p.drawRoundedRect(QRectF(panel.left() + 8, panel.top() + panel.height() * (0.38 + i * 0.19), panel.width() * (0.6 - i * 0.12), panel.height() * 0.09), 1, 1);
 }
 
 void paintGlassStyle(QPainter &p, const QRectF &area, bool chosen, const QString &style) {
@@ -289,6 +321,62 @@ QWidget *Pages::bar(Settings *s, OrigamiClient *client) {
 
     return page(tr("Bar"), tr("Shape it, then put it where you want it."), body,
                 tr("Changes reach Origami's bar as you make them."));
+}
+
+QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::function<void()> &tryIt) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+
+    // The module: Spotlight waiting in the background, on its key.
+    auto *use = new FoldRow(tr("Spotlight on Super + Period"),
+                            tr("Search from anywhere. The key is added while Spotlight runs and never written into Hyprland's "
+                               "files; if Omarchy ever takes Super + Period, Spotlight leaves it alone."));
+    const auto showModule = [use, client] {
+        const auto m = client->module("origami.spotlight");
+        use->fold()->setChecked(m.enabled);
+        use->setEnabled(client->status() == OrigamiClient::Status::Ready && client->busyModule().isEmpty() && m.fits);
+    };
+    showModule();
+    QObject::connect(client, &OrigamiClient::modulesChanged, use, showModule);
+    QObject::connect(client, &OrigamiClient::statusChanged, use, showModule);
+    QObject::connect(use->fold(), &FoldSwitch::toggled, client, [client](bool on) { client->setModule("origami.spotlight", on); });
+    col->addWidget(use);
+
+    auto *tryRow = new QWidget;
+    auto *tr_ = new QHBoxLayout(tryRow);
+    tr_->setContentsMargins(0, 0, 0, 0);
+    auto *tryButton = new PaperButton(tr("Try it here"), true);
+    QObject::connect(tryButton, &PaperButton::clicked, tryRow, tryIt);
+    tr_->addWidget(tryButton);
+    tr_->addSpacing(12);
+    tr_->addWidget(new Ink(tr("or press Ctrl + K anywhere in Origami. Type to find apps, open windows, themes and Origami's "
+                              "pages; a sum is answered as you type it."),
+                           13, QFont::Normal, Ink::Soft),
+                   1);
+    col->addWidget(section(tr("Search"), tryRow));
+
+    auto *keys = new PrefixKeys(s, {{"spotlight.prefix.commands", tr("Omarchy")},
+                                    {"spotlight.prefix.files", tr("Files")},
+                                    {"spotlight.prefix.calc", tr("Sums")},
+                                    {"spotlight.prefix.themes", tr("Themes")},
+                                    {"spotlight.prefix.windows", tr("Windows")}});
+    keys->setAccessibleName(tr("Spotlight prefixes"));
+    col->addWidget(section(tr("Prefixes"), keys,
+                           tr("Start a search with one of these to look for just that. Click a key, then type the symbol "
+                              "you want on it. Tab in Spotlight steps through them.")));
+
+    auto *place = new SpecimenPicker;
+    place->setAccessibleName(tr("Where Spotlight opens"));
+    place->setMinimumHeight(170);
+    place->setOptions({{"auto", tr("From the island"), [](QPainter &p, const QRectF &r, bool c) { paintSpotlightPlace(p, r, c, "auto"); }},
+                       {"centre", tr("In the middle"), [](QPainter &p, const QRectF &r, bool c) { paintSpotlightPlace(p, r, c, "centre"); }}});
+    bindPicker(place, s, "spotlight.place");
+    col->addWidget(section(tr("Where it opens"), place,
+                           tr("With Origami's bar as an island at the top, Spotlight can drop out of it. Otherwise it opens in the middle.")));
+
+    return page(tr("Spotlight"), tr("One search for your whole desktop."), body);
 }
 
 QWidget *Pages::windows(Settings *s) {

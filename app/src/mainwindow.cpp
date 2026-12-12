@@ -13,6 +13,8 @@
 #include "pages.h"
 #include "prismmark.h"
 #include "rail.h"
+#include "search.h"
+#include "spotlightview.h"
 #include "settings.h"
 #include "style.h"
 #include "tactile.h"
@@ -109,6 +111,9 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     key(QKeySequence(QStringLiteral("?")), [this] { m_help->setOpen(!m_help->isOpen()); })
         ->setKeys({QKeySequence(QStringLiteral("?")), QKeySequence(Qt::SHIFT | Qt::Key_Question)});
     key(QKeySequence(Qt::Key_Escape), [this] { m_help->setOpen(false); });
+    // Spotlight: Ctrl+K, or / as in a browser.
+    key(QKeySequence(Qt::CTRL | Qt::Key_K), [this] { spotlight()->setOpen(!spotlight()->isOpen()); })
+        ->setKeys({QKeySequence(Qt::CTRL | Qt::Key_K), QKeySequence(Qt::Key_Slash)});
     key(QKeySequence(Qt::Key_Q), [this] { close(); });
 
     build();
@@ -131,6 +136,7 @@ void MainWindow::build() {
         {"windows", tr("Windows"), false, {}},
         {"glass", tr("Glass"), false, {}},
         {"interface", tr("Interface"), false, {}},
+        {"spotlight", tr("Spotlight"), false, {}},
         {"themes", tr("Themes"), true, tr("Omarchy themes from the official list and omarchytheme.com, and new themes folded from a wallpaper collection.")},
         {"wallpapers", tr("Wallpapers"), true, tr("Wallhaven's safe-for-work wallpapers by default, animated ones when you ask for them, and Matugen colours.")},
         {"shells", tr("Shells"), true, tr("Install custom shells from GitHub, try them, and remove them without a trace.")},
@@ -153,6 +159,8 @@ void MainWindow::build() {
             w = Pages::glass(m_settings);
         else if (e.id == "interface")
             w = Pages::interface(m_settings);
+        else if (e.id == "spotlight")
+            w = Pages::spotlight(m_settings, m_client, [this] { spotlight()->setOpen(true); });
         else
             w = Pages::soon(e.id, e.label, e.promise);
         m_pages->addPage(w);
@@ -235,4 +243,47 @@ void MainWindow::paintEvent(QPaintEvent *) {
     const int side = 230, x = isRightToLeft() ? width() - side : 0;
     p.fillRect(QRect(x, 0, side, height()), Style::mix(st.ground(), Qt::black, st.light() ? 0.03 : 0.18));
     p.fillRect(QRect(isRightToLeft() ? x : side - 1, 0, 1, height()), st.line());
+}
+
+namespace {
+// Inside the app a page result just turns the page.
+class AppRunner : public Runner {
+public:
+    explicit AppRunner(MainWindow *window) : m_window(window) {}
+    void run(const Hit &hit, OrigamiClient *client) override {
+        if (hit.kind == Hit::Page)
+            m_window->ShowPage(hit.id);
+        else
+            Runner::run(hit, client);
+    }
+
+private:
+    MainWindow *m_window;
+};
+} // namespace
+
+void MainWindow::setSearch(Search *search) { m_search = search; }
+
+SpotlightOverlay *MainWindow::spotlight() {
+    if (!m_spotlight) {
+        if (!m_search) {
+            m_catalog = new Catalog({}, {}, this);
+            m_search = new Search(m_catalog, m_client, m_settings, {}, this);
+        }
+        m_runner = new AppRunner(this);
+        auto *view = new SpotlightView(m_search, m_client, m_runner);
+        m_spotlight = new SpotlightOverlay(view, this);
+    }
+    return m_spotlight;
+}
+
+void MainWindow::ShowPage(const QString &id) {
+    const int i = int(m_ids.indexOf(id));
+    if (i >= 0)
+        goTo(i);
+    if (!isActiveWindow()) {
+        show();
+        raise();
+        activateWindow();
+    }
 }

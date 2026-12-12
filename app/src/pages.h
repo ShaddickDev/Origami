@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <functional>
 
 class OrigamiClient;
 class QWidget;
@@ -17,6 +18,8 @@ public:
     static QWidget *windows(Settings *settings);
     static QWidget *glass(Settings *settings);
     static QWidget *interface(Settings *settings);
+    // `tryIt` opens Spotlight over the app.
+    static QWidget *spotlight(Settings *settings, OrigamiClient *client, const std::function<void()> &tryIt);
     // A page whose module hasn't landed yet: what it will do.
     static QWidget *soon(const QString &id, const QString &title, const QString &promise);
 };

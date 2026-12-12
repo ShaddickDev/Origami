@@ -27,6 +27,14 @@ const QList<Settings::Spec> &Settings::specs() {
         {"glass.opacity", 85, 40, 100, {}},
         {"interface.motion", "full", 0, 0, {"full", "reduced", "off"}},
         {"interface.bursts", true, 0, 0, {}},
+        // Spotlight: one symbol each, typed first to search just one kind.
+        {"spotlight.prefix.commands", ">", 0, 0, {}},
+        {"spotlight.prefix.files", "@", 0, 0, {}},
+        {"spotlight.prefix.calc", "=", 0, 0, {}},
+        {"spotlight.prefix.themes", "#", 0, 0, {}},
+        {"spotlight.prefix.windows", "!", 0, 0, {}},
+        // Where Spotlight opens: dropping out of an island bar, or centred.
+        {"spotlight.place", "auto", 0, 0, {"auto", "centre"}},
     };
     return all;
 }
@@ -73,6 +81,13 @@ QVariant Settings::normalise(const Spec &s, const QVariant &value, bool *ok) con
     default:
         if (s.choices.contains(value.toString()))
             return value.toString();
+        // A prefix: one symbol, never a letter, digit or space, so it can't
+        // swallow the start of an ordinary search.
+        if (s.choices.isEmpty() && s.key.startsWith("spotlight.prefix.")) {
+            const QString v = value.toString();
+            if (v.size() == 1 && v[0].isPrint() && !v[0].isLetterOrNumber() && !v[0].isSpace())
+                return v;
+        }
         break;
     }
     *ok = false;
@@ -92,6 +107,11 @@ bool Settings::set(const QString &key, const QVariant &value) {
     const QVariant before = m_values.value(key);
     if (before == v)
         return true;
+    // Two kinds of search can't share a prefix.
+    if (key.startsWith("spotlight.prefix."))
+        for (const Spec &other : specs())
+            if (other.key != key && other.key.startsWith("spotlight.prefix.") && m_values.value(other.key) == v)
+                return false;
     // One gesture, one undo step.
     if (!m_undo.isEmpty() && m_undo.last().key == key && m_lastStep.isValid() && m_lastStep.elapsed() < kGestureMs)
         m_undo.last().after = v;
@@ -167,6 +187,19 @@ QString Settings::describe(const QString &key) const {
                                                                                                     : tr("Full"));
     if (key == "interface.bursts")
         return onOff(tr("Paper bursts on"), tr("Paper bursts off"));
+    if (key == "spotlight.prefix.commands")
+        return tr("Omarchy commands now start with %1").arg(v.toString());
+    if (key == "spotlight.prefix.files")
+        return tr("Files now start with %1").arg(v.toString());
+    if (key == "spotlight.prefix.calc")
+        return tr("Sums now start with %1").arg(v.toString());
+    if (key == "spotlight.prefix.themes")
+        return tr("Themes now start with %1").arg(v.toString());
+    if (key == "spotlight.prefix.windows")
+        return tr("Windows now start with %1").arg(v.toString());
+    if (key == "spotlight.place")
+        return v.toString() == "centre" ? tr("Spotlight opens in the middle of the screen")
+                                        : tr("Spotlight drops out of an island bar");
     return key;
 }
 

@@ -6,7 +6,7 @@ it is built to run standalone on Hyprland, niri and Mango.
 
 ![Origami's Home page: uptime, the theme being worn, the theme shelf and a live map of the desktop](docs/images/home.png)
 
-> **Early days.** Five waves of [the plan](docs/plan.md) are in. Origami runs
+> **Early days.** Five waves and Spotlight of [the plan](docs/plan.md) are in. Origami runs
 > on Hyprland today; niri and Mango come later. Nothing is packaged yet, so
 > build it from source (below).
 
@@ -32,10 +32,20 @@ it is built to run standalone on Hyprland, niri and Mango.
   and can hide itself until you reach for it. It follows the app live. On
   Omarchy, Omarchy's bar steps aside while it's on and comes back when it's
   off.
+- **Spotlight:** one search for the whole desktop, on Super + Period, or
+  Ctrl + K inside the app. Type to find apps, open windows, themes and
+  Origami's pages, and a sum is answered as you type it. Start with a prefix
+  to search just one kind: `>` Omarchy's commands, `@` files, `=` sums, `#`
+  themes, `!` windows. You choose the prefixes on the Spotlight page. What
+  you pick often rises to the top. On an island bar Spotlight drops out of
+  the island. Its key is added to Hyprland only while it runs, and never
+  takes one Omarchy uses.
 - **Follows Omarchy:** the theme, the language (right-to-left included) and
   the window rounding, all live.
 
 ![Origami's bar as an island](docs/images/bar-island.png)
+
+![Spotlight: apps, Origami's pages, themes and windows in one list](docs/images/spotlight.png)
 
 ![The Windows page: gaps and corners dragged on a miniature desktop, and dials](docs/images/windows.png)
 
@@ -49,7 +59,7 @@ organiser, lock screen and login themes, and the Omagami plugin. See
 | Path | What |
 |---|---|
 | `app/` | `origami`, the app. C++ only: Qt Widgets, every control drawn by hand, no QML |
-| `shell/` | `origami-bar`, Origami's own bar (C++, layer-shell, one per screen) |
+| `shell/` | `origami-bar`, Origami's own bar (C++, layer-shell, one per screen), and `origami-spotlight`, the search on Super + Period |
 | `crates/origamid/` | `origamid`, the service (Rust). It talks to the compositor, keeps the change log and runs the modules |
 | `modules/` | The modules Origami ships, and how a module is written ([modules/README.md](modules/README.md)) |
 | `plugin/omagami/` | The Omagami plugin for Omarchy (to come) |
@@ -85,6 +95,7 @@ cargo test                  # origamid's tests, including the no-trace test
 ./build/app/origami                      # the app (it offers to start origamid)
 ORIGAMI_DEMO=1 ./build/app/origami       # a made-up desktop instead of yours
 ./build/shell/origami-bar --preview      # the bar in a window: 1 2 3 shape, arrows edge, A tuck away, G glass
+./build/shell/origami-spotlight --preview  # Spotlight in a window
 ```
 
 The bar is the `origami.bar` module. Turn on **Origami's bar** at the top of
@@ -96,8 +107,11 @@ the app's Bar page, or:
 ./target/debug/origamid uninstall --dry-run         # what removing Origami would undo
 ```
 
-Until Origami is installed, the bar starts when its module is turned on, but
-not at login.
+Spotlight is the `origami.spotlight` module, turned on at the top of the
+Spotlight page or with `origamid module add origami.spotlight`.
+
+Until Origami is installed, the bar and Spotlight start when their modules
+are turned on, but not at login.
 
 Settings live in `~/.config/origami/settings.json`, and Origami's own state in
 `~/.local/state/origami` and `~/.local/share/origami`. `origamid uninstall`
@@ -111,8 +125,13 @@ removes all of it.
 | `Ctrl+PgUp` / `Ctrl+PgDn` | Previous or next page |
 | `Tab`, arrows, `Space` | Move between, turn, pick and fold controls |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo, redo |
+| `Ctrl+K` or `/` | Spotlight |
 | `?` | Every shortcut |
 | `Q` | Quit |
+
+In Spotlight: type to search, `Up`/`Down` to pick, `Enter` to run,
+`Ctrl+1`–`9` to run that row, `Tab` to step through the prefixes, and `Esc` to
+clear and then close.
 
 ### `origamid`
 

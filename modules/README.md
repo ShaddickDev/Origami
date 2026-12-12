@@ -56,6 +56,7 @@ module's changes land or are undone. Only known names, never a command:
 |---|---|
 | `omarchy-bar` | Omarchy's bar re-reads its `bar-off` flag |
 | `origami-bar` | Origami's bar starts when the module is on, and quits when it's off |
+| `origami-spotlight` | Spotlight starts when the module is on, and quits when it's off |
 
 Targets must be inside the home folder, outside Origami's own folders, and
 never through a link. System files (login and boot themes) come in a later
@@ -66,6 +67,7 @@ wave, with admin rights. Packages, keybindings and commands are later waves too.
 | Module | What |
 |---|---|
 | `origami.bar` (`bar/`) | Origami's own bar (`origami-bar`), started at login and when turned on. On Omarchy it hides Omarchy's bar with Omarchy's own `bar-off` flag while "Hide Omarchy's bar" is on; a flag you had set yourself is kept. |
+| `origami.spotlight` (`spotlight/`) | Spotlight (`origami-spotlight`), started at login and when turned on. Its key, Super + Period, is added to Hyprland at run time and never written to a file; it's skipped if anything else has the key. |
 
 ## The change log
 

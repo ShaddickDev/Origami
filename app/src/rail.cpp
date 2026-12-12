@@ -60,6 +60,11 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
     if (id == "home") {
         p.drawPolyline(QPolygonF({P(0.12, 0.5), P(0.5, 0.15), P(0.88, 0.5)}));
         p.drawPolyline(QPolygonF({P(0.24, 0.42), P(0.24, 0.86), P(0.76, 0.86), P(0.76, 0.42)}));
+    } else if (id == "spotlight") {
+        p.drawEllipse(QRectF(P(0.14, 0.14), P(0.66, 0.66)));
+        p.drawLine(P(0.6, 0.6), P(0.88, 0.88));
+        p.drawLine(P(0.4, 0.26), P(0.4, 0.54));
+        p.drawLine(P(0.26, 0.4), P(0.54, 0.4));
     } else if (id == "bar") {
         p.drawRoundedRect(QRectF(P(0.1, 0.18), P(0.9, 0.82)), 2, 2);
         p.drawLine(P(0.1, 0.34), P(0.9, 0.34));

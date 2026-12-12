@@ -118,6 +118,7 @@ The app opens on Home, a glance at the whole desktop:
 | Module | Notes |
 |---|---|
 | Origami bar | One native bar first, to test. Omarchy's bar is hidden by default while it is drawn. |
+| Spotlight | Origami's own search on Super + Period, and Ctrl + K in the app: apps, open windows, themes, Origami's pages and sums together; Omarchy's commands, files, sums, themes and windows on their own behind prefixes you choose. Drops out of an island bar, or opens in the middle. |
 | Shell manager | Installs custom shells from GitHub, pinned to a commit, and shows what each one needs and asks before installing. Runs, updates and fully removes them, including Quickshell if Origami installed it and nothing else uses it. The first test is Tide Island (enhaoswen/Tide-island). |
 | Themes | Omarchy themes (official Extra themes plus omarchytheme.com) are on by default. Installing a wallpaper collection can create a new theme. Other sources are under Advanced: Noctalia colour schemes, HyDE gallery, Tinted Theming (base16), Pling/OpenDesktop, Linux-Theme-Palette. A converter turns them into Omarchy or Origami themes and keeps each author and licence. |
 | Wallpapers | Wallhaven is the safe default: SFW only, works without a key, and an optional API key unlocks your collections. Other providers are under Advanced. |
@@ -188,6 +189,15 @@ theme.
   On Omarchy, Omarchy's bar steps aside through its own `bar-off` flag, which
   removal puts back exactly. The Bar page's first switch adds or removes the
   module through `Modules1` on D-Bus.
+- **Spotlight (done):** `origami-spotlight`, waiting in the background on
+  Super + Period (added to Hyprland while it runs, never written to a file,
+  and left alone if Omarchy ever takes the key), and the same search inside
+  the app on Ctrl + K or /. It finds apps, open windows, themes, Origami's
+  pages and sums as you type; Omarchy's commands (from their own
+  `# omarchy:summary` lines, the ones that need no arguments), files under
+  home, sums, themes and windows have their own prefixes (`>` `@` `=` `#`
+  `!`), set on the Spotlight page as keycaps. What you pick often rises.
+  It is the module `origami.spotlight`.
 - **Next:** blur behind Origami's bar and the glass module (Hyprland layer
   rules), then the windows module behind the Windows page.
 

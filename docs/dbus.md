@@ -65,6 +65,30 @@ While it runs, `origami-bar` owns `io.github.shaddickdev.Origami.Bar` with
 `/io/github/shaddickdev/Origami/Bar`, interface
 `io.github.shaddickdev.Origami.Bar1`: `Quit()`. A second bar exits at once.
 
+## Spotlight
+
+While it runs, `origami-spotlight` owns `io.github.shaddickdev.Origami.Spotlight`
+with `/io/github/shaddickdev/Origami/Spotlight`, interface
+`io.github.shaddickdev.Origami.Spotlight1`:
+
+| Member | Kind | |
+|---|---|---|
+| `Toggle()` | method | Opens Spotlight, or closes it (what Super + Period calls) |
+| `Show(s query)` | method | Opens it with `query` typed |
+| `Hide()` | method | Closes it |
+| `KeyStatus() → s` | method | `bound`, `taken:<what has it>`, `none` (no Hyprland), or empty while it's still looking |
+| `Quit()` | method | Takes its key out of Hyprland and quits |
+
+Starting a second copy opens the first.
+
+## The app
+
+While it runs, `origami` owns `io.github.shaddickdev.Origami.App` with
+`/io/github/shaddickdev/Origami/App`, interface
+`io.github.shaddickdev.Origami.App1`: `ShowPage(s id)` turns to a page
+(`home`, `bar`, `spotlight`…) and brings the window forward. `origami --page
+<id>` does the same, starting the app if it isn't running.
+
 ## State
 
 ```json

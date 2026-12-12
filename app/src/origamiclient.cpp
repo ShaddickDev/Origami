@@ -348,7 +348,8 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
               theme("sandstone", "Sandstone", true, {"#efe6d6", "#433a2e", "#d97b38", "#c2412d", "#c79a2e", "#6f8f3a", "#3f6fa8", "#a1557a"})};
     t.list[0].current = true;
     setThemes(t);
-    setModules({{"origami.bar", "Origami bar", "Origami's own bar.", true, false, false}});
+    setModules({{"origami.bar", "Origami bar", "Origami's own bar.", true, false, false},
+                {"origami.spotlight", "Spotlight", "Search from Super + Period.", true, false, false}});
     setUptime(3 * 86400 + 4 * 3600 + 17 * 60);
     setStatus(Status::Ready);
 }

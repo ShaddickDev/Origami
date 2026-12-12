@@ -4,6 +4,7 @@
 #include <QtTest>
 
 #include "barview.h"
+#include "hotkey.h"
 #include "settings.h"
 #include "style.h"
 #include "theme.h"
@@ -106,6 +107,31 @@ private slots:
         m_settings->set("bar.autohide", false);
         QVERIFY(!b->tucked());
         QCOMPARE(b->panel().top(), qreal(0));
+    }
+
+    void spotlightKeyNeverTakesOmarchys() {
+        const auto bind = [](int mods, const char *key, const char *submap, const char *what) {
+            return QStringLiteral("{\"modmask\":%1,\"key\":\"%2\",\"submap\":\"%3\",\"description\":\"%4\"}")
+                .arg(mods)
+                .arg(key, submap, what);
+        };
+        const auto list = [](const QStringList &binds) { return ('[' + binds.join(',') + ']').toUtf8(); };
+        const QByteArray mine = list({bind(64, "PERIOD", "", "Origami Spotlight")});
+        const QByteArray theirs = list({bind(64, "period", "", "Emoji picker")});
+        const QByteArray other = list({bind(68, "PERIOD", "", "Transcode"), bind(64, "PERIOD", "resize", "Grow")});
+        QVERIFY(Hotkey::isFree("[]", 64, "PERIOD", "Origami Spotlight"));
+        QVERIFY(Hotkey::isFree(mine, 64, "PERIOD", "Origami Spotlight"));
+        QVERIFY(Hotkey::isFree(other, 64, "PERIOD", "Origami Spotlight"));
+        QString owner;
+        QVERIFY(!Hotkey::isFree(theirs, 64, "PERIOD", "Origami Spotlight", &owner));
+        QCOMPARE(owner, QString("Emoji picker"));
+    }
+
+    void spotlightKeyIsQuotedLua() {
+        QCOMPARE(Hotkey::bindLua("SUPER + PERIOD", "run \"x\"", "Origami Spotlight"),
+                 QString("hl.unbind(\"SUPER + PERIOD\"); hl.bind(\"SUPER + PERIOD\", hl.dsp.exec_cmd(\"run \\\"x\\\"\"), "
+                         "{ description = \"Origami Spotlight\" })"));
+        QCOMPARE(Hotkey::unbindLua("SUPER + PERIOD"), QString("hl.unbind(\"SUPER + PERIOD\")"));
     }
 };
 

@@ -20,9 +20,12 @@
 #include "mainwindow.h"
 #include "motion.h"
 #include "origamiclient.h"
+#include "prefixkeys.h"
 #include "rail.h"
+#include "search.h"
 #include "settings.h"
 #include "specimen.h"
+#include "spotlightview.h"
 #include "stage.h"
 #include "style.h"
 #include "theme.h"
@@ -188,6 +191,13 @@ void collect(QtMsgType type, const QMessageLogContext &context, const QString &m
 }
 
 } // namespace
+
+// Records what Spotlight would run instead of running it.
+class FakeRunner : public Runner {
+public:
+    void run(const Hit &hit, OrigamiClient *) override { ran << hit; }
+    QList<Hit> ran;
+};
 
 class OrigamiTests : public QObject {
     Q_OBJECT
@@ -628,6 +638,205 @@ private slots:
         QCOMPARE(client.calls.last(), QString("setTheme paper-moon"));
     }
 
+
+    void spotlightMatchesLikeAPerson() {
+        QCOMPARE(Search::match("firefox", "Firefox"), 100.0);
+        QVERIFY(Search::match("fire", "Firefox") > Search::match("fox", "Firefox"));
+        QVERIFY(Search::match("fox", "Fire Fox") > Search::match("ref", "Firefox"));
+        QVERIFY(Search::match("vsc", "Visual Studio Code") > 0);
+        QVERIFY(Search::match("ffx", "Firefox") > 0);
+        QVERIFY(Search::match("files work", "Files at work") > 0);
+        // Letters scattered across words don't count.
+        QCOMPARE(Search::match("fire", "Fedora Media Writer"), 0.0);
+        QCOMPARE(Search::match("zz", "Firefox"), 0.0);
+    }
+
+    void spotlightAnswersSums() {
+        double v = 0;
+        QVERIFY(Search::calculate("12*(3+4)/2", &v));
+        QCOMPARE(v, 42.0);
+        QVERIFY(Search::calculate("2^10", &v));
+        QCOMPARE(v, 1024.0);
+        QVERIFY(Search::calculate("50% * 8", &v));
+        QCOMPARE(v, 4.0);
+        QVERIFY(Search::calculate("-3 + 5", &v));
+        QCOMPARE(v, 2.0);
+        QVERIFY(!Search::calculate("1/0", &v));
+        QVERIFY(!Search::calculate("42", &v));
+        QVERIFY(!Search::calculate("firefox", &v));
+        QVERIFY(!Search::calculate("2 +", &v));
+    }
+
+    void spotlightReadsAppsAndCommands() {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("apps/sub"));
+        QDir().mkpath(dir.filePath("bin"));
+        write(dir.filePath("apps/paper.desktop"),
+              "[Desktop Entry]\nType=Application\nName=Paper\nComment=Fold things\nExec=paper --new %U\nIcon=paper\n"
+              "[Desktop Action x]\nName=Not this\n");
+        write(dir.filePath("apps/sub/inked.desktop"), "[Desktop Entry]\nType=Application\nName=Inked\nExec=inked\nTerminal=true\n");
+        write(dir.filePath("apps/hidden.desktop"), "[Desktop Entry]\nType=Application\nName=Hidden\nExec=x\nNoDisplay=true\n");
+        write(dir.filePath("apps/link.desktop"), "[Desktop Entry]\nType=Link\nName=Link\nURL=x\n");
+        write(dir.filePath("bin/omarchy-paper-fold"), "#!/bin/bash\n# omarchy:summary=Fold the paper\n# omarchy:args=[-y]\n");
+        write(dir.filePath("bin/omarchy-paper-cut"), "#!/bin/bash\n# omarchy:summary=Cut the paper\n# omarchy:args=<width>\n");
+        write(dir.filePath("bin/omarchy-paper-glue"), "#!/bin/bash\n# omarchy:summary=Glue\n# omarchy:hidden=true\n");
+        write(dir.filePath("bin/omarchy-paper-press"), "#!/bin/bash\n# omarchy:summary=Press it\n# omarchy:requires-sudo=true\n");
+        Catalog catalog({dir.filePath("apps")}, dir.filePath("bin"));
+        QStringList apps;
+        for (const Hit &h : catalog.apps())
+            apps << h.id;
+        apps.sort();
+        QCOMPARE(apps, QStringList({"paper.desktop", "sub-inked.desktop"}));
+        for (const Hit &h : catalog.apps()) {
+            if (h.id == "paper.desktop") {
+                QCOMPARE(h.title, QString("Paper"));
+                QCOMPARE(h.command, QStringList({"paper", "--new"}));
+                QCOMPARE(h.icon, QString("paper"));
+            } else {
+                QVERIFY(h.terminal);
+            }
+        }
+        QStringList commands;
+        for (const Hit &h : catalog.commands())
+            commands << h.id;
+        commands.sort();
+        QCOMPARE(commands, QStringList({"omarchy-paper-fold", "omarchy-paper-press"}));
+        for (const Hit &h : catalog.commands())
+            QCOMPARE(h.terminal, h.id == "omarchy-paper-press");
+    }
+
+    void spotlightPrefixesAndHistory() {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("apps"));
+        QDir().mkpath(dir.filePath("bin"));
+        write(dir.filePath("apps/a.desktop"), "[Desktop Entry]\nType=Application\nName=Paper Cutter\nExec=a\n");
+        write(dir.filePath("apps/b.desktop"), "[Desktop Entry]\nType=Application\nName=Paper Folder\nExec=b\n");
+        write(dir.filePath("bin/omarchy-paper"), "#!/bin/bash\n# omarchy:summary=Paper from Omarchy\n");
+        Catalog catalog({dir.filePath("apps")}, dir.filePath("bin"));
+        Settings settings(dir.filePath("settings.json"));
+        DemoOrigamiClient client;
+        Search search(&catalog, &client, &settings, dir.filePath("history.json"));
+
+        // Unprefixed: apps and pages, never Omarchy's commands.
+        auto kinds = [&](const QString &q) {
+            QSet<int> k;
+            for (const Hit &h : search.find(q))
+                k << h.kind;
+            return k;
+        };
+        QVERIFY(kinds("paper").contains(Hit::App));
+        QVERIFY(!kinds("paper").contains(Hit::Command));
+        QCOMPARE(kinds(">paper"), QSet<int>({Hit::Command}));
+        QCOMPARE(kinds("=2+2"), QSet<int>({Hit::Calc}));
+        QCOMPARE(search.find("2+2").first().kind, Hit::Calc);
+        QCOMPARE(kinds("#ember"), QSet<int>({Hit::Theme}));
+        QCOMPARE(kinds("!terminal"), QSet<int>({Hit::Window}));
+        QCOMPARE(search.find("bar").first().kind, Hit::Page);
+
+        // A prefix can be any one symbol, but not a letter, a space or another's.
+        QVERIFY(settings.set("spotlight.prefix.commands", "/"));
+        QCOMPARE(kinds("/paper"), QSet<int>({Hit::Command}));
+        QVERIFY(!settings.set("spotlight.prefix.files", "/"));
+        QVERIFY(!settings.set("spotlight.prefix.files", "a"));
+        QVERIFY(!settings.set("spotlight.prefix.files", " "));
+        QVERIFY(!settings.set("spotlight.prefix.files", "@@"));
+        QCOMPARE(settings.text("spotlight.prefix.files"), QString("@"));
+
+        // What's chosen rises, and is remembered.
+        const QList<Hit> before = search.find("paper");
+        QVERIFY(before.size() >= 2);
+        const Hit later = before[1];
+        search.chosen(later);
+        QCOMPARE(search.find("paper").first().title, later.title);
+        Search again(&catalog, &client, &settings, dir.filePath("history.json"));
+        QCOMPARE(again.find("paper").first().title, later.title);
+        QCOMPARE(again.find("").first().title, later.title);
+    }
+
+    void spotlightPanelAnswersTheKeyboard() {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("apps"));
+        write(dir.filePath("apps/a.desktop"), "[Desktop Entry]\nType=Application\nName=Zebra Cutter\nExec=a\n");
+        write(dir.filePath("apps/b.desktop"), "[Desktop Entry]\nType=Application\nName=Zebra Folder\nExec=b\n");
+        Catalog catalog({dir.filePath("apps")}, dir.filePath("bin"));
+        Settings settings(dir.filePath("settings.json"));
+        DemoOrigamiClient client;
+        Search search(&catalog, &client, &settings, dir.filePath("history.json"));
+        FakeRunner runner;
+        SpotlightView view(&search, &client, &runner);
+        view.resize(view.sizeHint());
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QSignalSpy finished(&view, &SpotlightView::finished);
+
+        view.open();
+        QTest::keyClicks(view.field(), "zebra");
+        QCOMPARE(view.hits().size(), 2);
+        QTest::keyClick(view.field(), Qt::Key_Down);
+        QCOMPARE(view.current(), 1);
+        const QString second = view.hits()[1].title;
+        QTest::keyClick(view.field(), Qt::Key_Return);
+        QCOMPARE(runner.ran.size(), 1);
+        QCOMPARE(runner.ran[0].title, second);
+        QCOMPARE(finished.size(), 1);
+
+        // Tab steps through the prefixes, keeping what's typed.
+        view.open("zebra");
+        QTest::keyClick(view.field(), Qt::Key_Tab);
+        QCOMPARE(view.field()->text(), QString(">zebra"));
+        QTest::keyClick(view.field(), Qt::Key_Tab);
+        QCOMPARE(view.field()->text(), QString("@zebra"));
+        QTest::keyClick(view.field(), Qt::Key_Backtab);
+        QTest::keyClick(view.field(), Qt::Key_Backtab);
+        QCOMPARE(view.field()->text(), QString("zebra"));
+
+        // Ctrl+2 runs the second row; a click on a chip picks its kind.
+        QTest::keyClick(view.field(), Qt::Key_2, Qt::ControlModifier);
+        QCOMPARE(runner.ran.size(), 2);
+        view.open("zebra");
+        QTest::mouseClick(&view, Qt::LeftButton, {}, view.chipRect(2).center().toPoint());
+        QCOMPARE(view.field()->text(), QString("=zebra"));
+
+        // Esc clears, then closes.
+        QTest::keyClick(view.field(), Qt::Key_Escape);
+        QCOMPARE(view.field()->text(), QString());
+        QCOMPARE(finished.size(), 2);
+        QTest::keyClick(view.field(), Qt::Key_Escape);
+        QCOMPARE(finished.size(), 3);
+
+        // A click on a row runs it.
+        view.open("zebra");
+        QTest::mouseClick(&view, Qt::LeftButton, {}, view.rowRect(0).center().toPoint());
+        QCOMPARE(runner.ran.size(), 3);
+    }
+
+    void prefixKeysTakeASymbol() {
+        QTemporaryDir dir;
+        Settings settings(dir.filePath("settings.json"));
+        PrefixKeys keys(&settings, {{"spotlight.prefix.commands", "Omarchy"}, {"spotlight.prefix.files", "Files"}});
+        keys.resize(400, 130);
+        keys.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&keys));
+        QTest::mouseClick(&keys, Qt::LeftButton, {}, keys.capRect(0).center().toPoint());
+        QCOMPARE(keys.listening(), 0);
+        // A letter, or the other key's symbol, is refused and it keeps listening.
+        QTest::keyClick(&keys, Qt::Key_A);
+        QTest::keyClicks(&keys, "@");
+        QCOMPARE(keys.listening(), 0);
+        QCOMPARE(settings.text("spotlight.prefix.commands"), QString(">"));
+        QTest::keyClicks(&keys, "/");
+        QCOMPARE(keys.listening(), -1);
+        QCOMPARE(settings.text("spotlight.prefix.commands"), QString("/"));
+        // Esc leaves a key as it was.
+        QTest::mouseClick(&keys, Qt::LeftButton, {}, keys.capRect(1).center().toPoint());
+        QTest::keyClick(&keys, Qt::Key_Escape);
+        QCOMPARE(keys.listening(), -1);
+        QCOMPARE(settings.text("spotlight.prefix.files"), QString("@"));
+        // Undo puts the symbol back.
+        QCOMPARE(settings.undo(), QString("spotlight.prefix.commands"));
+        QCOMPARE(settings.text("spotlight.prefix.commands"), QString(">"));
+    }
+
     void windowOpensCleanAndAnswersTheKeyboard() {
         QStringList warnings;
         g_warnings = &warnings;
@@ -694,6 +903,25 @@ private slots:
             settings.set("bar.autohide", true);
             QVERIFY(settings.flush());
             QCOMPARE(client.calls.last(), QString("syncModules"));
+
+            // Ctrl+K opens Spotlight over the app; a page result turns the page.
+            QTemporaryDir apps;
+            Catalog catalog({apps.path()}, apps.path());
+            Search search(&catalog, &client, &settings, apps.filePath("history.json"));
+            window.setSearch(&search);
+            QTest::keyClick(&window, Qt::Key_K, Qt::ControlModifier);
+            QVERIFY(window.spotlight()->isOpen());
+            QTest::keyClicks(window.spotlight()->view()->field(), "glass");
+            QCOMPARE(window.spotlight()->view()->hits().first().kind, Hit::Page);
+            QTest::keyClick(window.spotlight()->view()->field(), Qt::Key_Return);
+            QVERIFY(!window.spotlight()->isOpen());
+            QCOMPARE(window.pageId(window.page()), QString("glass"));
+            window.ShowPage("spotlight");
+            QCOMPARE(window.pageId(window.page()), QString("spotlight"));
+            auto *spotSwitch = window.pages()->page(window.page())->findChild<FoldRow *>();
+            QVERIFY(spotSwitch);
+            spotSwitch->fold()->flip();
+            QCOMPARE(client.calls.last(), QString("setModule origami.spotlight on"));
 
             // Every page draws.
             for (int i = 0; i < window.pageCount(); ++i) {

@@ -1,0 +1,110 @@
+// origami-spotlight: Origami's Spotlight, waiting in the background so it
+// opens at once on its key (Super+Period). Started by the origami.spotlight
+// module; `origami-spotlight --preview` shows it in a normal window.
+
+#include <QApplication>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QIcon>
+#include <QKeySequence>
+#include <QProcess>
+#include <QShortcut>
+#include <QTimer>
+
+#include "hotkey.h"
+#include "origamiclient.h"
+#include "search.h"
+#include "settings.h"
+#include "spotlightview.h"
+#include "spotlightwindow.h"
+#include "style.h"
+#include "theme.h"
+#include "translator.h"
+
+static const QString kName = QStringLiteral("io.github.shaddickdev.Origami.Spotlight");
+static const QString kPath = QStringLiteral("/io/github/shaddickdev/Origami/Spotlight");
+
+int main(int argc, char *argv[]) {
+    QApplication app(argc, argv);
+    app.setApplicationName("origami-spotlight");
+    app.setDesktopFileName("origami");
+    QApplication::setStyle("Fusion");
+
+    const bool preview = app.arguments().contains("--preview") || qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!preview && bus.isConnected() && !bus.registerService(kName)) {
+        // Already running: a second start just opens it.
+        bus.call(QDBusMessage::createMethodCall(kName, kPath, "io.github.shaddickdev.Origami.Spotlight1", "Show") << QString());
+        return 0;
+    }
+    app.setQuitOnLastWindowClosed(preview);
+
+    // Icons come from the desktop's icon theme; when Qt has none, ask GNOME's
+    // setting, which Omarchy sets.
+    if (QIcon::themeName().isEmpty() || QIcon::themeName() == "hicolor") {
+        QProcess gs;
+        gs.start("gsettings", {"get", "org.gnome.desktop.interface", "icon-theme"});
+        if (gs.waitForFinished(1500)) {
+            const QString name = QString::fromUtf8(gs.readAllStandardOutput()).trimmed().remove('\'');
+            if (!name.isEmpty())
+                QIcon::setThemeName(name);
+        }
+    }
+
+    Translator translator;
+    app.installTranslator(&translator);
+    Theme theme;
+    Settings settings;
+    settings.follow();
+    Style::get().install(&theme, &settings);
+
+    OrigamiClient *client = preview || qEnvironmentVariableIsSet("ORIGAMI_DEMO")
+                                ? static_cast<OrigamiClient *>(new DemoOrigamiClient(&app))
+                                : static_cast<OrigamiClient *>(new DBusOrigamiClient(&app));
+    Catalog catalog;
+    Search search(&catalog, client, &settings);
+    Runner runner;
+    auto *view = new SpotlightView(&search, client, &runner);
+    SpotlightWindow window(view, client, &settings, !preview);
+    QObject::connect(&theme, &Theme::changed, client, &OrigamiClient::refreshThemes);
+
+    if (preview) {
+        window.resize(1280, 760);
+        window.Show(qEnvironmentVariable("ORIGAMI_SPOTLIGHT_QUERY"));
+        if (const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT"); !shot.isEmpty()) {
+            const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
+            if (size.size() == 2)
+                window.resize(size[0].toInt(), size[1].toInt());
+            const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
+            QTimer::singleShot(800 + delay, &window, [&window, shot] {
+                window.grab().save(shot);
+                QCoreApplication::quit();
+            });
+        }
+        return app.exec();
+    }
+
+    bus.registerObject(kPath, &window, QDBusConnection::ExportScriptableSlots);
+    // Super+Period, unless Omarchy has it.
+    Hotkey key(QStringLiteral("SUPER + PERIOD"), 64, QStringLiteral("PERIOD"),
+               QStringLiteral("busctl --user call %1 %2 io.github.shaddickdev.Origami.Spotlight1 Toggle").arg(kName, kPath),
+               QStringLiteral("Origami Spotlight"));
+    QObject::connect(&key, &Hotkey::stateChanged, &window, [&key, &window] {
+        switch (key.state()) {
+        case Hotkey::State::Bound:
+            window.setKeyStatus("bound");
+            break;
+        case Hotkey::State::Taken:
+            window.setKeyStatus("taken:" + key.takenBy());
+            break;
+        case Hotkey::State::NoHyprland:
+            window.setKeyStatus("none");
+            break;
+        case Hotkey::State::Waiting:
+            window.setKeyStatus({});
+            break;
+        }
+    });
+    key.start();
+    return app.exec();
+}

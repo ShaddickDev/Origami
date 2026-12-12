@@ -306,78 +306,116 @@ pub fn run_quiet(command: &str, args: &[&str]) -> bool {
     })
 }
 
-/// Where `origami-bar` is: `ORIGAMI_BAR`, installed, or built beside this
-/// checkout's origamid.
-fn bar_exe() -> Option<PathBuf> {
-    if let Some(p) = env::var_os("ORIGAMI_BAR") {
-        return Some(PathBuf::from(p));
-    }
-    if let Some(p) = find_in_path("origami-bar") {
-        return Some(p);
-    }
-    let here = env::current_exe().ok()?;
-    let dir = here.parent()?;
-    [
-        "origami-bar",
-        "../../build/shell/origami-bar",
-        "../../../build/shell/origami-bar",
-    ]
-    .iter()
-    .map(|rel| dir.join(rel))
-    .find(|p| p.is_file())
+/// One of Origami's own resident programs: the bar, or Spotlight. Each owns
+/// a D-Bus name, so a second copy never starts, and quits when asked.
+pub struct Helper {
+    pub exe: &'static str,
+    pub name: &'static str,
+    pub path: &'static str,
+    pub interface: &'static str,
+    /// The variable that points at a copy to use instead (for tests).
+    pub env: &'static str,
 }
 
-fn bar_running() -> bool {
-    zbus::block_on(async {
-        let conn = zbus::Connection::session().await.ok()?;
-        let dbus = zbus::fdo::DBusProxy::new(&conn).await.ok()?;
-        dbus.name_has_owner(BAR_NAME.try_into().ok()?).await.ok()
-    })
-    .unwrap_or(false)
-}
+pub const BAR: Helper = Helper {
+    exe: "origami-bar",
+    name: BAR_NAME,
+    path: BAR_PATH,
+    interface: BAR_INTERFACE,
+    env: "ORIGAMI_BAR",
+};
 
-/// Starts Origami's bar unless it is already running.
-pub fn start_bar() -> bool {
-    if logged("start origami-bar") {
-        return true;
-    }
-    if bar_running() {
-        return false;
-    }
-    let Some(exe) = bar_exe() else {
-        eprintln!("origamid: origami-bar isn't installed, so the bar starts at next login");
-        return false;
-    };
-    match Command::new(&exe)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        // Reaped on its own thread, so a long-lived origamid leaves no zombie.
-        Ok(mut child) => {
-            std::thread::spawn(move || child.wait());
-            true
+pub const SPOTLIGHT: Helper = Helper {
+    exe: "origami-spotlight",
+    name: "io.github.shaddickdev.Origami.Spotlight",
+    path: "/io/github/shaddickdev/Origami/Spotlight",
+    interface: "io.github.shaddickdev.Origami.Spotlight1",
+    env: "ORIGAMI_SPOTLIGHT",
+};
+
+impl Helper {
+    /// Where it is: the variable, installed, or built beside this checkout's
+    /// origamid.
+    fn find(&self) -> Option<PathBuf> {
+        if let Some(p) = env::var_os(self.env) {
+            return Some(PathBuf::from(p));
         }
-        Err(e) => {
-            eprintln!("origamid: could not start {}: {e}", exe.display());
-            false
+        if let Some(p) = find_in_path(self.exe) {
+            return Some(p);
+        }
+        let here = env::current_exe().ok()?;
+        let dir = here.parent()?;
+        [
+            self.exe.to_string(),
+            format!("../../build/shell/{}", self.exe),
+            format!("../../../build/shell/{}", self.exe),
+        ]
+        .iter()
+        .map(|rel| dir.join(rel))
+        .find(|p| p.is_file())
+    }
+
+    fn running(&self) -> bool {
+        zbus::block_on(async {
+            let conn = zbus::Connection::session().await.ok()?;
+            let dbus = zbus::fdo::DBusProxy::new(&conn).await.ok()?;
+            dbus.name_has_owner(self.name.try_into().ok()?).await.ok()
+        })
+        .unwrap_or(false)
+    }
+
+    /// Starts it unless it is already running.
+    pub fn start(&self) -> bool {
+        if logged(&format!("start {}", self.exe)) {
+            return true;
+        }
+        if self.running() {
+            return false;
+        }
+        let Some(exe) = self.find() else {
+            eprintln!(
+                "origamid: {} isn't installed, so it starts at next login",
+                self.exe
+            );
+            return false;
+        };
+        match Command::new(&exe)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            // Reaped on its own thread, so a long-lived origamid leaves no zombie.
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());
+                true
+            }
+            Err(e) => {
+                eprintln!("origamid: could not start {}: {e}", exe.display());
+                false
+            }
         }
     }
-}
 
-/// Asks Origami's bar to quit, over D-Bus.
-pub fn stop_bar() -> bool {
-    if logged("stop origami-bar") {
-        return true;
-    }
-    zbus::block_on(async {
-        let conn = zbus::Connection::session().await.ok()?;
-        conn.call_method(Some(BAR_NAME), BAR_PATH, Some(BAR_INTERFACE), "Quit", &())
+    /// Asks it to quit, over D-Bus.
+    pub fn stop(&self) -> bool {
+        if logged(&format!("stop {}", self.exe)) {
+            return true;
+        }
+        zbus::block_on(async {
+            let conn = zbus::Connection::session().await.ok()?;
+            conn.call_method(
+                Some(self.name),
+                self.path,
+                Some(self.interface),
+                "Quit",
+                &(),
+            )
             .await
             .ok()
-    })
-    .is_some()
+        })
+        .is_some()
+    }
 }
 
 #[cfg(test)]

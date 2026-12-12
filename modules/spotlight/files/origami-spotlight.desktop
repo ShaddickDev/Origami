@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Origami Spotlight
+Comment=Origami's search, on Super + Period
+Exec=origami-spotlight
+Icon=origami
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
