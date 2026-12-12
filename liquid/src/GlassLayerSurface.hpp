@@ -234,7 +234,7 @@ class CGlassLayerSurface {
     [[nodiscard]] bool           resolveThemeIsDark() const;
     [[nodiscard]] std::string    resolvePresetName() const;
     [[nodiscard]] ELayerMaskMode resolveMaskMode() const;
-    // hg.layer() shape of this glass (a popup's from its popups table, never the layer's);
+    // hl.plugin.origami_liquid.layer() shape of this glass (a popup's from its popups table, never the layer's);
     // nullopt = the whole box
     [[nodiscard]] std::optional<SLayerShape> resolveShape() const;
 };

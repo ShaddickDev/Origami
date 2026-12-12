@@ -89,11 +89,11 @@ struct SGlobalState {
     // watchedSurfaces below. Pruned lazily wherever it's walked (see main.cpp).
     std::unordered_map<WP<CWLSurfaceResource>, std::shared_ptr<CGlassSubsurfaceState>> subsurfaceGlass;
 
-    // hg.layer() whitelist (empty or containing LAYER_NAMESPACE_WILDCARD = match all when layers enabled)
+    // hl.plugin.origami_liquid.layer() whitelist (empty or containing LAYER_NAMESPACE_WILDCARD = match all when layers enabled)
     std::unordered_set<std::string> layerNamespaceFilter;
-    // hg.layer(..., { exclude = true }) blacklist (always excluded, takes priority over whitelist)
+    // hl.plugin.origami_liquid.layer(..., { exclude = true }) blacklist (always excluded, takes priority over whitelist)
     std::unordered_set<std::string> layerNamespaceExclude;
-    // hg.layer() settings per namespace, for the layer and for its popups
+    // hl.plugin.origami_liquid.layer() settings per namespace, for the layer and for its popups
     std::unordered_map<std::string, SLayerNamespaceSettings> layerNamespaceSettings;
 
     // Contour (layers.mask_mode = "contour"): the render targets every layer's field build

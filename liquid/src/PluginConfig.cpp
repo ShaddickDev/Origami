@@ -743,7 +743,7 @@ static int handleLuaPreset(lua_State* L) {
 
     // reported, not raised: a Lua error here would abort the rest of the user's config
     if (lua_gettop(L) != 2 || !lua_isstring(L, 1) || !lua_istable(L, 2)) {
-        reportLuaError(L, "preset", "expected a name and a table of settings: hg.preset(\"name\", { glass_opacity = 0.8 })");
+        reportLuaError(L, "preset", "expected a name and a table of settings: hl.plugin.origami_liquid.preset(\"name\", { glass_opacity = 0.8 })");
         return 0;
     }
 
@@ -916,7 +916,7 @@ static int handleLuaLayer(lua_State* L) {
     s_origamiLiquidCalledThisReload = true;
 
     if (lua_gettop(L) < 1 || !lua_isstring(L, 1)) {
-        reportLuaError(L, "layer", "first argument must be a namespace string: hg.layer(\"waybar\", { preset = \"subtle\" })");
+        reportLuaError(L, "layer", "first argument must be a namespace string: hl.plugin.origami_liquid.layer(\"waybar\", { preset = \"subtle\" })");
         return 0;
     }
 
@@ -972,14 +972,14 @@ void beginConfigReload() {
     s_origamiLiquidCalledThisReload = false;
 }
 
-// A hg.layer() line removed from the config must stop applying on the next reload.
+// A hl.plugin.origami_liquid.layer() line removed from the config must stop applying on the next reload.
 static void resetLayerNamespaces() {
     g_pGlobalState->layerNamespaceFilter.clear();
     g_pGlobalState->layerNamespaceExclude.clear();
     g_pGlobalState->layerNamespaceSettings.clear();
 }
 
-// A later hg.layer() call for the same namespace wins for the settings it sets.
+// A later hl.plugin.origami_liquid.layer() call for the same namespace wins for the settings it sets.
 static void mergeSurfaceGlassSettings(SSurfaceGlassSettings& target, const SSurfaceGlassSettings& overrides) {
     const auto take = [](auto& field, const auto& value) {
         if (value)

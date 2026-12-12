@@ -324,7 +324,7 @@ std::string formatStats(IPC::Socket1::eOutputFormat format) {
     std::string out = "origami_liquid stats\n";
 
     if (!timersOn)
-        out += "  stage timers: off (hg.config({ debug = { timers = true } }))\n";
+        out += "  stage timers: off (hl.plugin.origami_liquid.config({ debug = { timers = true } }))\n";
     else if (!timersReady)
         out += "  stage timers: unavailable (GL_EXT_disjoint_timer_query not supported by this driver)\n";
 

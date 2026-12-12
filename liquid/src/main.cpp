@@ -348,7 +348,7 @@ static bool shouldGlassLayer(PHLLS layerSurface) {
     return include.contains(ns);
 }
 
-// hg.layer(ns, { popups = { enabled } }), else layers.popups.enabled.
+// hl.plugin.origami_liquid.layer(ns, { popups = { enabled } }), else layers.popups.enabled.
 static bool popupGlassEnabled(const PHLLS& layerSurface) {
     if (!layerSurface)
         return false;
@@ -1018,7 +1018,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
             return;
         initConfigPointers(PHANDLE, g_pGlobalState->config);
         commitPendingPresets();
-        commitPendingLayers(); // apply hg.layer() entries
+        commitPendingLayers(); // apply hl.plugin.origami_liquid.layer() entries
         validateConfig();
         // a layer namespace or mask mode that no longer asks for contour keeps no field
         releaseContourFields(false);

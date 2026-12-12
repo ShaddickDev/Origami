@@ -33,7 +33,7 @@ inline constexpr Config::INTEGER SENTINEL_INT   = -1;
 
 inline constexpr int MAX_PRESET_INHERITANCE_DEPTH = 8;
 
-// hg.layer() namespace that whitelists every layer; exact match, no globbing.
+// hl.plugin.origami_liquid.layer() namespace that whitelists every layer; exact match, no globbing.
 inline const std::string LAYER_NAMESPACE_WILDCARD = "*";
 
 // Layer glass masking strategy: how origami_liquid decides which pixels of a layer
@@ -469,7 +469,7 @@ struct SResolveContext {
 // call: `hyprctl eval` changes the values without a reload.
 [[nodiscard]] SSurfaceGlassSettings globalLayerSettings(const SPluginConfig& config, bool popups);
 
-// True when layers.popups.enabled or any hg.layer popups block turns popup glass on.
+// True when layers.popups.enabled or any hl.plugin.origami_liquid.layer popups block turns popup glass on.
 [[nodiscard]] bool anyPopupGlassConfigured(const SPluginConfig&                                            config,
                                            const std::unordered_map<std::string, SLayerNamespaceSettings>& namespaceSettings);
 
