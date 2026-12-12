@@ -159,6 +159,22 @@ theme.
    Mango backends, packages for Arch, Fedora and Nix), and migration from the
    old Omagami. The old Omagami is retired after that.
 
+## Roadmap
+
+The rest of the plan, as waves, each a milestone on GitHub with an issue per
+piece of work ([milestones](https://github.com/ShaddickDev/Origami/milestones)):
+
+| Wave | Phase | Issues |
+|---|---|---|
+| 6 · Frames and Glass on the desktop (in progress) | 5 | #1–#5 |
+| 7 · Shell manager | 3 | #6–#8 |
+| 8 · Themes and wallpapers | 4 | #9–#13 |
+| 9 · Animated wallpapers | 6 | #14–#15 |
+| 10 · Frame organiser, lock and login | 7 | #16–#19 |
+| 11 · Publish | 8 | #20–#26 |
+
+Choices still open are issues labelled `decision`: #19, #21, #22 and #26.
+
 ## Progress
 
 - **Wave 1 (done):** the change log with exact restore, the module system
@@ -246,6 +262,8 @@ theme.
   a per-app glass list.
 
 ## Open decisions
+
+Each is also an issue labelled `decision` on GitHub.
 
 - Where the Omagami plugin lives: `plugin/omagami` here, or a small separate
   repo that the plugin site points to.
