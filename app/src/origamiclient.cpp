@@ -7,6 +7,7 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -1208,16 +1209,30 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
         return t;
     };
     Themes t;
-    t.omarchy = true;
-    t.current = "ember";
-    t.list = {theme("ember", "Ember", false, {"#16130f", "#f2e3cf", "#ff8a3d", "#e5534b", "#f5c451", "#8fbf6a", "#6aa1d8", "#c678dd"}),
-              theme("fjord", "Fjord", false, {"#0f1720", "#d9e6f2", "#5ec4ff", "#ef6b73", "#f2c46d", "#7fd1a3", "#5ec4ff", "#b48ead"}),
-              theme("paper-moon", "Paper Moon", true, {"#f6f1e7", "#3b3428", "#c2410c", "#b91c1c", "#b7791f", "#4d7c0f", "#1d4ed8", "#a21caf"}),
-              theme("moss", "Moss", false, {"#131a14", "#dfe8d5", "#9ccf6a", "#e06c75", "#e5c07b", "#9ccf6a", "#61afef", "#c678dd"}),
-              theme("lilac", "Lilac", true, {"#f5f0fa", "#3d3150", "#8b5cf6", "#e11d48", "#d97706", "#059669", "#2563eb", "#c026d3"}),
-              theme("neon-tide", "Neon Tide", false, {"#0b0b14", "#e6e6ff", "#ff2fd6", "#ff4f6d", "#ffe156", "#3cffb0", "#2fd0ff", "#ff2fd6"}),
-              theme("sandstone", "Sandstone", true, {"#efe6d6", "#433a2e", "#d97b38", "#c2412d", "#c79a2e", "#6f8f3a", "#3f6fa8", "#a1557a"})};
-    t.list[0].current = true;
+    bool loadedThemes = false;
+    if (const QString path = qEnvironmentVariable("ORIGAMI_DEMO_THEMES"); !path.isEmpty()) {
+        QFile f(path);
+        if (f.open(QIODevice::ReadOnly)) {
+            bool ok = false;
+            const Themes parsed = parseThemes(f.readAll(), &ok);
+            if (ok && !parsed.list.isEmpty()) {
+                t = parsed;
+                loadedThemes = true;
+            }
+        }
+    }
+    if (!loadedThemes) {
+        t.omarchy = true;
+        t.current = "ember";
+        t.list = {theme("ember", "Ember", false, {"#16130f", "#f2e3cf", "#ff8a3d", "#e5534b", "#f5c451", "#8fbf6a", "#6aa1d8", "#c678dd"}),
+                  theme("fjord", "Fjord", false, {"#0f1720", "#d9e6f2", "#5ec4ff", "#ef6b73", "#f2c46d", "#7fd1a3", "#5ec4ff", "#b48ead"}),
+                  theme("paper-moon", "Paper Moon", true, {"#f6f1e7", "#3b3428", "#c2410c", "#b91c1c", "#b7791f", "#4d7c0f", "#1d4ed8", "#a21caf"}),
+                  theme("moss", "Moss", false, {"#131a14", "#dfe8d5", "#9ccf6a", "#e06c75", "#e5c07b", "#9ccf6a", "#61afef", "#c678dd"}),
+                  theme("lilac", "Lilac", true, {"#f5f0fa", "#3d3150", "#8b5cf6", "#e11d48", "#d97706", "#059669", "#2563eb", "#c026d3"}),
+                  theme("neon-tide", "Neon Tide", false, {"#0b0b14", "#e6e6ff", "#ff2fd6", "#ff4f6d", "#ffe156", "#3cffb0", "#2fd0ff", "#ff2fd6"}),
+                  theme("sandstone", "Sandstone", true, {"#efe6d6", "#433a2e", "#d97b38", "#c2412d", "#c79a2e", "#6f8f3a", "#3f6fa8", "#a1557a"})};
+        t.list[0].current = true;
+    }
     setThemes(t);
     setModules({{"origami.bar", "Origami bar", "Origami's own bar.", true, false, false},
                 {"origami.spotlight", "Spotlight", "Search from a tap of Super, or Super + Period.", true, false, false},

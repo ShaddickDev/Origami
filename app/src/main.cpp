@@ -20,7 +20,7 @@ int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("origami");
     app.setApplicationDisplayName("Origami");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion("0.1.1");
     // Matches the window to origami.desktop, so the compositor (Wayland app
     // id) and the launcher pick up the installed icon.
     app.setDesktopFileName("origami");

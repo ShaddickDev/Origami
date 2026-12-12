@@ -162,7 +162,7 @@ and the clock.
 </tr>
 <tr>
 <td><a href="docs/images/bar-page.png"><img src="docs/images/bar-page.png" alt="Bar: Strip, Island or Floating, and the bar dragged to any edge"></a><br><b>Bar</b>: strip, island or floating, on any edge.</td>
-<td></td>
+<td><a href="docs/images/shortcuts.png"><img src="docs/images/shortcuts.png" alt="Shortcuts: Origami's and your desktop's shortcuts in groups, remapped by pressing the new keys"></a><br><b>Shortcuts</b>: browse and remap Origami's and desktop shortcuts.</td>
 </tr>
 </table>
 
