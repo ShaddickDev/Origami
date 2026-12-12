@@ -119,9 +119,19 @@ fn install_then_uninstall_leaves_no_trace() {
     assert!(h.join(".config/origami-hello/state.json").exists());
     assert!(h.join(".local/state/origami").exists());
 
+    // The app's own settings go too.
+    fs::create_dir_all(h.join(".config/origami")).unwrap();
+    fs::write(h.join(".config/origami/settings.json"), "{}").unwrap();
+
     let report = o.uninstall(false).unwrap();
     assert!(
         report.iter().any(|l| l.contains("removed Hello")),
+        "{report:?}"
+    );
+    assert!(
+        report
+            .iter()
+            .any(|l| l.contains("deleted ~/.config/origami")),
         "{report:?}"
     );
     assert_same(&before, &snapshot(h));
@@ -255,6 +265,7 @@ fn modules_cannot_reach_outside_the_home_folder() {
         "~/../x",
         "~/",
         "~/.local/state/origami/ledger.json",
+        "~/.config/origami/settings.json",
         "relative/path",
     ] {
         assert!(ctx.expand(bad).is_err(), "{bad} was allowed");
@@ -272,6 +283,7 @@ fn the_command_line_end_to_end() {
             .env_remove("XDG_STATE_HOME")
             .env_remove("XDG_DATA_HOME")
             .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap();
         assert!(

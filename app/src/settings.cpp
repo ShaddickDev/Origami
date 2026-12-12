@@ -1,0 +1,219 @@
+#include "settings.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QStandardPaths>
+
+// Steps of the same setting closer together than this are one gesture.
+static const int kGestureMs = 900;
+
+const QList<Settings::Spec> &Settings::specs() {
+    static const QList<Spec> all = {
+        {"bar.style", "strip", 0, 0, {"strip", "island", "floating"}},
+        {"bar.position", "top", 0, 0, {"top", "bottom", "left", "right"}},
+        {"bar.hideOmarchyBar", true, 0, 0, {}},
+        {"bar.autohide", false, 0, 0, {}},
+        {"windows.gapsIn", 5, 0, 40, {}},
+        {"windows.gapsOut", 10, 0, 60, {}},
+        {"windows.rounding", 0, 0, 30, {}},
+        {"windows.border", 2, 0, 8, {}},
+        {"glass.enabled", true, 0, 0, {}},
+        {"glass.style", "frosted", 0, 0, {"frosted", "liquid", "clear"}},
+        {"glass.blur", 12, 0, 40, {}},
+        {"glass.opacity", 85, 40, 100, {}},
+        {"interface.motion", "full", 0, 0, {"full", "reduced", "off"}},
+        {"interface.bursts", true, 0, 0, {}},
+    };
+    return all;
+}
+
+QString Settings::defaultPath() {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/origami/settings.json";
+}
+
+Settings::Settings(const QString &path, QObject *parent) : QObject(parent), m_path(path.isEmpty() ? defaultPath() : path) {
+    for (const Spec &s : specs())
+        m_values.insert(s.key, s.fallback);
+    load();
+    m_save.setSingleShot(true);
+    m_save.setInterval(300);
+    connect(&m_save, &QTimer::timeout, this, &Settings::flush);
+}
+
+Settings::~Settings() {
+    if (m_save.isActive())
+        flush();
+}
+
+const Settings::Spec *Settings::spec(const QString &key) const {
+    for (const Spec &s : specs())
+        if (s.key == key)
+            return &s;
+    return nullptr;
+}
+
+QVariant Settings::normalise(const Spec &s, const QVariant &value, bool *ok) const {
+    *ok = true;
+    switch (s.fallback.typeId()) {
+    case QMetaType::Bool:
+        if (value.typeId() == QMetaType::Bool || value.canConvert<bool>())
+            return value.toBool();
+        break;
+    case QMetaType::Int: {
+        bool number = false;
+        const double d = value.toDouble(&number);
+        if (number)
+            return qBound(s.min, int(qRound(d)), s.max);
+        break;
+    }
+    default:
+        if (s.choices.contains(value.toString()))
+            return value.toString();
+        break;
+    }
+    *ok = false;
+    return s.fallback;
+}
+
+QVariant Settings::value(const QString &key) const { return m_values.value(key); }
+
+bool Settings::set(const QString &key, const QVariant &value) {
+    const Spec *s = spec(key);
+    if (!s)
+        return false;
+    bool ok = false;
+    const QVariant v = normalise(*s, value, &ok);
+    if (!ok)
+        return false;
+    const QVariant before = m_values.value(key);
+    if (before == v)
+        return true;
+    // One gesture, one undo step.
+    if (!m_undo.isEmpty() && m_undo.last().key == key && m_lastStep.isValid() && m_lastStep.elapsed() < kGestureMs)
+        m_undo.last().after = v;
+    else
+        m_undo.append({key, before, v});
+    m_lastStep.restart();
+    m_redo.clear();
+    apply(key, v);
+    return true;
+}
+
+void Settings::apply(const QString &key, const QVariant &value) {
+    m_values.insert(key, value);
+    m_save.start();
+    emit changed(key);
+}
+
+QString Settings::undo() {
+    if (m_undo.isEmpty())
+        return {};
+    const Step step = m_undo.takeLast();
+    m_redo.append(step);
+    m_lastStep.invalidate();
+    apply(step.key, step.before);
+    return step.key;
+}
+
+QString Settings::redo() {
+    if (m_redo.isEmpty())
+        return {};
+    const Step step = m_redo.takeLast();
+    m_undo.append(step);
+    m_lastStep.invalidate();
+    apply(step.key, step.after);
+    return step.key;
+}
+
+QString Settings::describe(const QString &key) const {
+    const QVariant v = value(key);
+    const auto onOff = [&](const QString &on, const QString &off) { return v.toBool() ? on : off; };
+    if (key == "bar.style")
+        return tr("Bar style: %1").arg(v.toString() == "island"     ? tr("Island")
+                                       : v.toString() == "floating" ? tr("Floating")
+                                                                    : tr("Strip"));
+    if (key == "bar.position")
+        return v.toString() == "bottom" ? tr("Bar moved to the bottom")
+               : v.toString() == "left"  ? tr("Bar moved to the left")
+               : v.toString() == "right" ? tr("Bar moved to the right")
+                                         : tr("Bar moved to the top");
+    if (key == "bar.hideOmarchyBar")
+        return onOff(tr("Omarchy's bar hides behind Origami's"), tr("Omarchy's bar stays visible"));
+    if (key == "bar.autohide")
+        return onOff(tr("The bar hides until you reach for it"), tr("The bar stays put"));
+    if (key == "windows.gapsIn")
+        return tr("Gaps between windows: %1 px").arg(v.toInt());
+    if (key == "windows.gapsOut")
+        return tr("Gaps at the screen edge: %1 px").arg(v.toInt());
+    if (key == "windows.rounding")
+        return tr("Window corners: %1 px").arg(v.toInt());
+    if (key == "windows.border")
+        return tr("Window borders: %1 px").arg(v.toInt());
+    if (key == "glass.enabled")
+        return onOff(tr("Glass on"), tr("Glass off"));
+    if (key == "glass.style")
+        return tr("Glass: %1").arg(v.toString() == "liquid" ? tr("Liquid") : v.toString() == "clear" ? tr("Clear")
+                                                                                                     : tr("Frosted"));
+    if (key == "glass.blur")
+        return tr("Frost: %1").arg(v.toInt());
+    if (key == "glass.opacity")
+        return tr("Clarity: %1%").arg(v.toInt());
+    if (key == "interface.motion")
+        return tr("Motion: %1").arg(v.toString() == "off" ? tr("Off") : v.toString() == "reduced" ? tr("Reduced")
+                                                                                                    : tr("Full"));
+    if (key == "interface.bursts")
+        return onOff(tr("Paper bursts on"), tr("Paper bursts off"));
+    return key;
+}
+
+void Settings::load() {
+    QFile file(m_path);
+    if (!file.exists())
+        return;
+    if (!file.open(QIODevice::ReadOnly)) {
+        setProblem(tr("Couldn't read %1: %2").arg(m_path, file.errorString()));
+        return;
+    }
+    QJsonParseError error;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &error);
+    if (!doc.isObject()) {
+        setProblem(tr("%1 isn't valid, so the defaults are in use: %2").arg(m_path, error.errorString()));
+        return;
+    }
+    const QJsonObject obj = doc.object();
+    for (const Spec &s : specs()) {
+        if (!obj.contains(s.key))
+            continue;
+        bool ok = false;
+        const QVariant v = normalise(s, obj.value(s.key).toVariant(), &ok);
+        if (ok)
+            m_values.insert(s.key, v);
+    }
+}
+
+bool Settings::flush() {
+    m_save.stop();
+    QJsonObject obj;
+    for (const Spec &s : specs())
+        obj.insert(s.key, QJsonValue::fromVariant(m_values.value(s.key)));
+    QDir().mkpath(QFileInfo(m_path).absolutePath());
+    QSaveFile file(m_path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(obj).toJson()) < 0 || !file.commit()) {
+        setProblem(tr("Couldn't save %1: %2").arg(m_path, file.errorString()));
+        return false;
+    }
+    setProblem({});
+    return true;
+}
+
+void Settings::setProblem(const QString &problem) {
+    if (problem == m_problem)
+        return;
+    m_problem = problem;
+    emit problemChanged();
+}

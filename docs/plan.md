@@ -146,8 +146,18 @@ theme.
   classic fallback, strict id checks, event bursts merged into one change).
   `origamid serve` publishes it on D-Bus (see `docs/dbus.md`). Tested against a
   fake Hyprland and a private bus.
-- **Next:** the app redesign (needs a design direction), then the native bar
-  as the first real module, using the D-Bus service.
+- **Wave 3 (done):** the app, rebuilt in C++ only (Qt Widgets, no QML), on
+  a paper-and-prism design where every setting is something to handle:
+  fold switches you peel and flick, dials with momentum, specimen cards that
+  tilt, a bar you drag to any edge, gaps and corners dragged on a miniature
+  desktop, a glass pane to slide over a glowing backdrop, and a live map of
+  your monitors and windows from `origamid` (click to focus, drag a window
+  onto a workspace to move it). Springs drive all motion (Full, Reduced or
+  Off), every change has a toast with Undo, and the theme and language
+  follow Omarchy live. Settings are saved to `~/.config/origami`, which
+  `origamid uninstall` now removes too; modules apply them as they land.
+- **Next:** the native bar as the first real module, applying the Bar page's
+  settings, then the windows and glass modules behind their pages.
 
 ## Open decisions
 

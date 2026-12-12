@@ -13,6 +13,8 @@ pub struct Ctx {
     /// Installed modules.
     pub data: PathBuf,
     pub cache: PathBuf,
+    /// The app's own settings.
+    pub config: PathBuf,
 }
 
 impl Ctx {
@@ -22,6 +24,7 @@ impl Ctx {
             state: home.join(".local/state/origami"),
             data: home.join(".local/share/origami"),
             cache: home.join(".cache/origami"),
+            config: home.join(".config/origami"),
             home,
         }
     }
@@ -47,6 +50,9 @@ impl Ctx {
         if let Some(p) = xdg("XDG_CACHE_HOME") {
             ctx.cache = p.join("origami");
         }
+        if let Some(p) = xdg("XDG_CONFIG_HOME") {
+            ctx.config = p.join("origami");
+        }
         Ok(ctx)
     }
 
@@ -69,7 +75,7 @@ impl Ctx {
     }
 
     pub fn is_own(&self, path: &Path) -> bool {
-        [&self.state, &self.data, &self.cache]
+        [&self.state, &self.data, &self.cache, &self.config]
             .iter()
             .any(|d| path.starts_with(d))
     }

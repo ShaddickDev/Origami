@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="origami.svg">../share/origami.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+    </qresource>
+</RCC>

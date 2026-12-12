@@ -361,6 +361,7 @@ impl Origami {
             self.ctx.state.clone(),
             self.ctx.data.clone(),
             self.ctx.cache.clone(),
+            self.ctx.config.clone(),
         ];
         if dry_run {
             let mut lines = self.store.undo_all(true)?;

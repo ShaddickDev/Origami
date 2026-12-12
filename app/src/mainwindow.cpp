@@ -1,0 +1,205 @@
+#include "mainwindow.h"
+
+#include <QApplication>
+#include <QHBoxLayout>
+#include <QKeySequence>
+#include <QPainter>
+#include <QShortcut>
+#include <QVBoxLayout>
+
+#include "chrome.h"
+#include "pages.h"
+#include "prismmark.h"
+#include "rail.h"
+#include "settings.h"
+#include "style.h"
+#include "tactile.h"
+
+MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *parent)
+    : QWidget(parent), m_settings(settings), m_client(client) {
+    setWindowTitle(tr("Origami"));
+    setMinimumSize(940, 620);
+    resize(1200, 780);
+
+    auto *row = new QHBoxLayout(this);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
+
+    auto *side = new QWidget;
+    side->setFixedWidth(230);
+    auto *sideCol = new QVBoxLayout(side);
+    sideCol->setContentsMargins(10, 22, 6, 16);
+    sideCol->setSpacing(4);
+    auto *brand = new QHBoxLayout;
+    brand->setContentsMargins(14, 0, 0, 14);
+    auto *mark = new PrismMark;
+    mark->setFixedSize(44, 44);
+    brand->addWidget(mark);
+    brand->addSpacing(8);
+    brand->addWidget(new Ink(QStringLiteral("Origami"), 21, QFont::Bold));
+    brand->addStretch(1);
+    sideCol->addLayout(brand);
+    m_rail = new Rail;
+    sideCol->addWidget(m_rail, 1);
+    auto *hint = new Ink(tr("Press ? for shortcuts"), 12, QFont::Normal, Ink::Faint);
+    hint->setContentsMargins(18, 0, 0, 0);
+    sideCol->addWidget(hint);
+    row->addWidget(side);
+
+    m_pages = new PageStack;
+    row->addWidget(m_pages, 1);
+
+    new Burst(this);
+    m_toast = new Toast(this);
+    m_help = new HelpOverlay(this);
+
+    connect(m_rail, &Rail::currentChanged, m_pages, &PageStack::setCurrent);
+    connect(m_toast, &Toast::undoRequested, this, &MainWindow::undo);
+    connect(m_settings, &Settings::changed, this, [this](const QString &key) {
+        if (!m_quiet)
+            m_toast->say(m_settings->describe(key), true);
+    });
+    connect(m_settings, &Settings::problemChanged, this, [this] {
+        if (!m_settings->problem().isEmpty())
+            m_toast->say(m_settings->problem(), false, true);
+    });
+    connect(&Style::get(), &Style::changed, this, &MainWindow::applyPalette);
+
+    // Keys, all bound to this window.
+    const auto key = [this](const QKeySequence &seq, auto slot) {
+        auto *s = new QShortcut(seq, this);
+        connect(s, &QShortcut::activated, this, slot);
+        return s;
+    };
+    for (int i = 0; i < 10; ++i)
+        key(QKeySequence(QString::number((i + 1) % 10)), [this, i] { goTo(i); });
+    key(QKeySequence(Qt::CTRL | Qt::Key_PageDown), [this] { goTo(qMin(page() + 1, pageCount() - 1)); });
+    key(QKeySequence(Qt::CTRL | Qt::Key_PageUp), [this] { goTo(qMax(page() - 1, 0)); });
+    key(QKeySequence(QKeySequence::Undo), [this] { undo(); });
+    key(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), [this] { redo(); });
+    // ? is typed with Shift on most layouts; both forms on one shortcut, so
+    // they're never two shortcuts claiming the same key.
+    key(QKeySequence(QStringLiteral("?")), [this] { m_help->setOpen(!m_help->isOpen()); })
+        ->setKeys({QKeySequence(QStringLiteral("?")), QKeySequence(Qt::SHIFT | Qt::Key_Question)});
+    key(QKeySequence(Qt::Key_Escape), [this] { m_help->setOpen(false); });
+    key(QKeySequence(Qt::Key_Q), [this] { close(); });
+
+    build();
+    applyPalette();
+    if (!m_settings->problem().isEmpty())
+        m_toast->say(m_settings->problem(), false, true);
+}
+
+void MainWindow::build() {
+    const int was = m_pages->current();
+    m_pages->clear();
+    struct Entry {
+        QString id, label;
+        bool soon;
+        QString promise;
+    };
+    const QList<Entry> entries = {
+        {"home", tr("Home"), false, {}},
+        {"bar", tr("Bar"), false, {}},
+        {"windows", tr("Windows"), false, {}},
+        {"glass", tr("Glass"), false, {}},
+        {"interface", tr("Interface"), false, {}},
+        {"themes", tr("Themes"), true, tr("Omarchy themes from the official list and omarchytheme.com, and new themes folded from a wallpaper collection.")},
+        {"wallpapers", tr("Wallpapers"), true, tr("Wallhaven's safe-for-work wallpapers by default, animated ones when you ask for them, and Matugen colours.")},
+        {"shells", tr("Shells"), true, tr("Install custom shells from GitHub, try them, and remove them without a trace.")},
+        {"lock", tr("Lock screen"), true, tr("Pick how the lock screen and the login screen look.")},
+        {"shortcuts", tr("Shortcuts"), true, tr("Every key on your desktop, and the frame organiser's Super + Ctrl + Alt + arrows.")},
+    };
+    QList<Rail::Entry> rail;
+    m_ids.clear();
+    for (const Entry &e : entries) {
+        rail.append({e.id, e.label, e.soon});
+        m_ids.append(e.id);
+        QWidget *w = nullptr;
+        if (e.id == "home")
+            w = Pages::home(m_client);
+        else if (e.id == "bar")
+            w = Pages::bar(m_settings);
+        else if (e.id == "windows")
+            w = Pages::windows(m_settings);
+        else if (e.id == "glass")
+            w = Pages::glass(m_settings);
+        else if (e.id == "interface")
+            w = Pages::interface(m_settings);
+        else
+            w = Pages::soon(e.id, e.label, e.promise);
+        m_pages->addPage(w);
+    }
+    m_rail->setEntries(rail);
+    if (was > 0) {
+        m_rail->setCurrent(was);
+        m_pages->setCurrent(was);
+    }
+}
+
+void MainWindow::retranslate() {
+    setWindowTitle(tr("Origami"));
+    build();
+}
+
+int MainWindow::page() const { return m_rail->current(); }
+int MainWindow::pageCount() const { return m_rail->count(); }
+QString MainWindow::pageId(int index) const { return m_ids.value(index); }
+
+void MainWindow::goTo(int index) {
+    if (index >= 0 && index < pageCount())
+        m_rail->setCurrent(index);
+}
+
+void MainWindow::undo() {
+    m_quiet = true;
+    const QString key = m_settings->undo();
+    m_quiet = false;
+    m_toast->say(key.isEmpty() ? tr("Nothing to undo") : tr("Undone · %1").arg(m_settings->describe(key)), false);
+}
+
+void MainWindow::redo() {
+    m_quiet = true;
+    const QString key = m_settings->redo();
+    m_quiet = false;
+    m_toast->say(key.isEmpty() ? tr("Nothing to redo") : tr("Redone · %1").arg(m_settings->describe(key)), true);
+}
+
+void MainWindow::applyPalette() {
+    const Style &st = Style::get();
+    QPalette pal;
+    pal.setColor(QPalette::Window, st.ground());
+    pal.setColor(QPalette::WindowText, st.ink());
+    pal.setColor(QPalette::Base, st.paper());
+    pal.setColor(QPalette::Text, st.ink());
+    pal.setColor(QPalette::Button, st.paperHi());
+    pal.setColor(QPalette::ButtonText, st.ink());
+    pal.setColor(QPalette::Highlight, st.accent());
+    pal.setColor(QPalette::HighlightedText, st.onAccent());
+    pal.setColor(QPalette::ToolTipBase, st.paperHi());
+    pal.setColor(QPalette::ToolTipText, st.ink());
+    QApplication::setPalette(pal);
+    // Thin scrollbars that sit on the paper.
+    qApp->setStyleSheet(QStringLiteral(
+                            "QScrollArea { background: transparent; }"
+                            "QScrollBar:vertical { background: transparent; width: 10px; margin: 4px 2px; }"
+                            "QScrollBar::handle:vertical { background: %1; border-radius: 3px; min-height: 40px; }"
+                            "QScrollBar::handle:vertical:hover { background: %2; }"
+                            "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }"
+                            "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
+                            .arg(Style::alpha(st.ink(), 0.18).name(QColor::HexArgb),
+                                 Style::alpha(st.ink(), 0.32).name(QColor::HexArgb)));
+    for (QWidget *w : findChildren<QWidget *>())
+        w->update();
+    update();
+}
+
+void MainWindow::paintEvent(QPaintEvent *) {
+    const Style &st = Style::get();
+    QPainter p(this);
+    p.fillRect(rect(), st.ground());
+    // The side is a shade deeper, with a crease down its edge.
+    const int side = 230, x = isRightToLeft() ? width() - side : 0;
+    p.fillRect(QRect(x, 0, side, height()), Style::mix(st.ground(), Qt::black, st.light() ? 0.03 : 0.18));
+    p.fillRect(QRect(isRightToLeft() ? x : side - 1, 0, 1, height()), st.line());
+}

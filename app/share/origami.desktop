@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Origami
+Comment=Fold your desktop into shape
+Exec=origami
+Icon=origami
+Categories=Settings;DesktopSettings;
+StartupWMClass=origami

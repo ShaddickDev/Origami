@@ -10,7 +10,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Install toolchains
-        run: pacman -Syu --noconfirm --needed base-devel git cmake rust dbus qt6-base qt6-declarative qt6-svg
+        run: pacman -Syu --noconfirm --needed base-devel git cmake rust dbus qt6-base qt6-svg ttf-dejavu
       - uses: actions/checkout@v4
       - name: origamid (no-trace, compositor and D-Bus tests)
         env:
@@ -18,7 +18,8 @@ jobs:
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test
-      - name: App
+      - name: App (built warning-free, tested offscreen)
         run: |
-          cmake -S . -B build
+          cmake -S . -B build -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
           cmake --build build -j"$(nproc)"
+          ctest --test-dir build --output-on-failure
