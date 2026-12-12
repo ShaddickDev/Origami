@@ -49,9 +49,15 @@
   type. What you pick often rises to the top. On an island bar it drops out
   of the island. Its key is added to Hyprland only while it runs, and it
   never takes a key Omarchy uses.
+- **Shells:** custom shells from GitHub, each pinned to one exact commit and
+  built into Origami's own folder. It says what a shell needs and asks
+  before installing packages (pacman, in a terminal). Start and stop it,
+  start it at login, update it, and remove it with everything it left,
+  offering the packages nothing else needs. The first is Tide Island.
+  See [shells/README.md](../shells/README.md).
 - **Follows Omarchy:** the theme, the language (right-to-left included) and
   the frame rounding, all live.
 
 Coming later: wallpapers (Wallhaven by default),
-more theme sources, a shell manager for custom shells, a frame organiser, lock
+more theme sources, a frame organiser, lock
 screen and login themes. See [the plan](plan.md).

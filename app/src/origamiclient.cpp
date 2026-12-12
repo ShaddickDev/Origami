@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QStandardPaths>
 
 static const QString kService = QStringLiteral("io.github.shaddickdev.Origami");
@@ -19,6 +20,7 @@ static const QString kPath = QStringLiteral("/io/github/shaddickdev/Origami");
 static const QString kInterface = QStringLiteral("io.github.shaddickdev.Origami.Compositor1");
 static const QString kDesktop = QStringLiteral("io.github.shaddickdev.Origami.Desktop1");
 static const QString kModules = QStringLiteral("io.github.shaddickdev.Origami.Modules1");
+static const QString kShells = QStringLiteral("io.github.shaddickdev.Origami.Shells1");
 
 OrigamiClient::State OrigamiClient::parse(const QByteArray &json, bool *ok) {
     State s;
@@ -153,6 +155,57 @@ QList<OrigamiClient::Display> OrigamiClient::parseDisplays(const QByteArray &jso
     return out;
 }
 
+QList<OrigamiClient::Shell> OrigamiClient::parseShells(const QByteArray &json, bool *ok) {
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
+    if (ok)
+        *ok = err.error == QJsonParseError::NoError && doc.isArray();
+    const auto strings = [](const QJsonValue &v) {
+        QStringList out;
+        for (const QJsonValue &x : v.toArray())
+            out << x.toString();
+        return out;
+    };
+    QList<Shell> out;
+    for (const QJsonValue &v : doc.array()) {
+        const QJsonObject o = v.toObject();
+        Shell s;
+        s.id = o.value("id").toString();
+        s.name = o.value("name").toString();
+        s.description = o.value("description").toString();
+        s.repo = o.value("repo").toString();
+        s.commit = o.value("commit").toString();
+        s.licence = o.value("licence").toString();
+        s.needs = strings(o.value("needs"));
+        s.missing = strings(o.value("missing"));
+        s.fits = o.value("fits").toBool(true);
+        s.installed = o.value("installed").toBool();
+        s.update = o.value("update").toBool();
+        s.running = o.value("running").toBool();
+        s.atLogin = o.value("at_login").toBool();
+        if (!s.id.isEmpty())
+            out << s;
+    }
+    return out;
+}
+
+OrigamiClient::Shell OrigamiClient::shell(const QString &id) const {
+    for (const Shell &s : m_shells)
+        if (s.id == id)
+            return s;
+    return {};
+}
+
+void OrigamiClient::setShells(const QList<Shell> &shells) {
+    m_shells = shells;
+    emit shellsChanged();
+}
+
+void OrigamiClient::setBusyShell(const QString &id) {
+    m_busyShell = id;
+    emit shellsChanged();
+}
+
 void OrigamiClient::setDisplays(const QList<Display> &displays) {
     m_displays = displays;
     emit displaysChanged();
@@ -193,6 +246,7 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     bus.connect(kService, kPath, kInterface, "Changed", this, SLOT(onChanged(QStringList)));
     bus.connect(kService, kPath, kDesktop, "ThemeApplied", this, SLOT(onThemeApplied(QString, bool, QString)));
     bus.connect(kService, kPath, kDesktop, "DisplaysApplied", this, SLOT(onDisplaysApplied(bool, QString)));
+    bus.connect(kService, kPath, kShells, "ShellChanged", this, SLOT(onShellChanged(QString, bool, QString, QStringList)));
     bus.connect(kService, kPath, kModules, "ModulesChanged", this, SLOT(refreshModulesSlot()));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
@@ -233,6 +287,7 @@ void DBusOrigamiClient::connected() {
     refreshThemes();
     refreshModules();
     refreshDisplays();
+    refreshShells();
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Uptime");
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
@@ -325,6 +380,106 @@ void DBusOrigamiClient::arrangeDisplays(const QString &layout) {
 void DBusOrigamiClient::onDisplaysApplied(bool ok, const QString &error) {
     emit displaysApplied(ok, error);
     refreshDisplays();
+}
+
+void DBusOrigamiClient::refreshShells() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kShells, "List");
+    // Listing checks packages with pacman: give it a moment.
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 15000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError())
+            return;
+        bool ok = false;
+        const auto list = parseShells(reply.value().toUtf8(), &ok);
+        if (ok)
+            setShells(list);
+    });
+}
+
+// Shell calls return at once; ShellChanged says how they went.
+static void shellCall(DBusOrigamiClient *client, const QString &method, const QVariantList &args,
+                      const std::function<void(const QString &)> &failed) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kShells, method);
+    msg.setArguments(args);
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), client);
+    QObject::connect(watch, &QDBusPendingCallWatcher::finished, client, [failed](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (w->isError())
+            failed(w->error().message());
+    });
+}
+
+void DBusOrigamiClient::installShell(const QString &id, const QStringList &got) {
+    if (!busyShell().isEmpty())
+        return;
+    setBusyShell(id);
+    shellCall(this, "Install", {id, got}, [this, id](const QString &e) { onShellChanged(id, false, e, {}); });
+}
+
+void DBusOrigamiClient::removeShell(const QString &id) {
+    if (!busyShell().isEmpty())
+        return;
+    setBusyShell(id);
+    shellCall(this, "Remove", {id}, [this, id](const QString &e) { onShellChanged(id, false, e, {}); });
+}
+
+void DBusOrigamiClient::runShell(const QString &id, bool on) {
+    if (!busyShell().isEmpty())
+        return;
+    setBusyShell(id);
+    shellCall(this, on ? "Start" : "Stop", {id}, [this, id](const QString &e) { onShellChanged(id, false, e, {}); });
+}
+
+void DBusOrigamiClient::setShellAtLogin(const QString &id, bool on) {
+    if (!busyShell().isEmpty())
+        return;
+    setBusyShell(id);
+    shellCall(this, "SetAtLogin", {id, on}, [this, id](const QString &e) { onShellChanged(id, false, e, {}); });
+}
+
+void DBusOrigamiClient::shellLeftovers(const QString &id, std::function<void(QStringList)> done) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kShells, "Leftovers");
+    msg.setArguments({id});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 15000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [done](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QStringList> reply = *w;
+        done(reply.isError() ? QStringList() : reply.value());
+    });
+}
+
+void DBusOrigamiClient::onShellChanged(const QString &id, bool ok, const QString &error, const QStringList &report) {
+    if (busyShell() == id)
+        setBusyShell({});
+    emit shellDone(id, ok, error, report);
+    refreshShells();
+}
+
+void DBusOrigamiClient::changePackages(const QStringList &packages, bool install) {
+    // Only package names reach pacman, each its own argument after "--".
+    static const QRegularExpression name(QStringLiteral("^[A-Za-z0-9@._+][A-Za-z0-9@._+-]*$"));
+    for (const QString &p : packages)
+        if (!name.match(p).hasMatch()) {
+            emit packagesDone(false);
+            return;
+        }
+    QStringList args = {QStringLiteral("--"), QStringLiteral("sudo"), QStringLiteral("pacman")};
+    args << (install ? QStringList{"-S", "--needed", "--asdeps"} : QStringList{"-Rns"});
+    args << QStringLiteral("--") << packages;
+    auto *p = new QProcess(this);
+    connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus st) {
+        p->deleteLater();
+        emit packagesDone(st == QProcess::NormalExit && code == 0);
+    });
+    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) {
+            p->deleteLater();
+            emit packagesDone(false);
+        }
+    });
+    p->start(QStringLiteral("xdg-terminal-exec"), args);
 }
 
 void DBusOrigamiClient::onChanged(const QStringList &) { refresh(); }
@@ -472,6 +627,17 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
     b.y = 180;
     b.modes = {"1920x1080@60.00Hz", "1280x720@60.00Hz"};
     setDisplays({a, b});
+    // A made-up shell to show the Shells page with.
+    Shell drift;
+    drift.id = "drift";
+    drift.name = "Drift Island";
+    drift.description = "A floating island that grows into media, notifications and quick controls.";
+    drift.repo = "https://github.com/example/drift-island";
+    drift.commit = "4f1c2b9e7a3d5c8b1e6f0a2d9c7b5e3f1a8d6c4b";
+    drift.licence = "GPL-3.0-only";
+    drift.needs = {"quickshell", "qt6-websockets", "cliphist"};
+    drift.missing = {"qt6-websockets", "cliphist"};
+    setShells({drift});
     setStatus(Status::Ready);
 }
 
@@ -564,4 +730,66 @@ void DemoOrigamiClient::arrangeDisplays(const QString &layout) {
             }
     setDisplays(list);
     emit displaysApplied(true, {});
+}
+
+void DemoOrigamiClient::installShell(const QString &id, const QStringList &got) {
+    calls << QStringLiteral("installShell %1 %2").arg(id, got.join(','));
+    QList<Shell> list = shells();
+    for (Shell &s : list)
+        if (s.id == id) {
+            if (!s.missing.isEmpty()) {
+                emit shellDone(id, false, s.name + " needs these packages first: " + s.missing.join(' '), {});
+                return;
+            }
+            s.installed = true;
+        }
+    setShells(list);
+    emit shellDone(id, true, {}, {"installed " + id});
+}
+
+void DemoOrigamiClient::removeShell(const QString &id) {
+    calls << "removeShell " + id;
+    QList<Shell> list = shells();
+    for (Shell &s : list)
+        if (s.id == id)
+            s.installed = s.running = s.atLogin = false;
+    setShells(list);
+    emit shellDone(id, true, {}, {"removed " + id});
+}
+
+void DemoOrigamiClient::runShell(const QString &id, bool on) {
+    calls << QStringLiteral("runShell %1 %2").arg(id, on ? "on" : "off");
+    QList<Shell> list = shells();
+    for (Shell &s : list)
+        if (s.id == id)
+            s.running = on;
+    setShells(list);
+    emit shellDone(id, true, {}, {});
+}
+
+void DemoOrigamiClient::setShellAtLogin(const QString &id, bool on) {
+    calls << QStringLiteral("setShellAtLogin %1 %2").arg(id, on ? "on" : "off");
+    QList<Shell> list = shells();
+    for (Shell &s : list)
+        if (s.id == id)
+            s.atLogin = on;
+    setShells(list);
+    emit shellDone(id, true, {}, {});
+}
+
+void DemoOrigamiClient::shellLeftovers(const QString &id, std::function<void(QStringList)> done) {
+    calls << "shellLeftovers " + id;
+    done({"cliphist"});
+}
+
+void DemoOrigamiClient::changePackages(const QStringList &packages, bool install) {
+    calls << QStringLiteral("changePackages %1 %2").arg(install ? "install" : "remove", packages.join(','));
+    if (install) {
+        QList<Shell> list = shells();
+        for (Shell &s : list)
+            for (const QString &p : packages)
+                s.missing.removeAll(p);
+        setShells(list);
+    }
+    emit packagesDone(true);
 }

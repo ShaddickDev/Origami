@@ -97,6 +97,8 @@ No setup is needed after installing: turn things on from inside the app.
 - **Glass:** frosted, clear, or real liquid glass from Origami Liquid, its
   own Hyprland plugin: what's behind bends at the edges, splits into colour
   and catches the light, on frames, the bar and Spotlight.
+- **Shells:** install custom shells from GitHub (Tide Island first), pinned
+  to a commit, and remove them without a trace.
 - **Follows Omarchy:** theme, language and rounding, live.
 
 More about each in [docs/features.md](docs/features.md).

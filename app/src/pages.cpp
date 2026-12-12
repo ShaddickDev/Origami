@@ -22,6 +22,7 @@
 #include "rail.h"
 #include "prefixkeys.h"
 #include "settings.h"
+#include "shellcard.h"
 #include "specimen.h"
 #include "stage.h"
 #include "style.h"
@@ -393,6 +394,13 @@ QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::functio
                            tr("With Origami's bar as an island at the top, Spotlight can drop out of it. Otherwise it opens in the middle.")));
 
     return page(tr("Spotlight"), tr("One search for your whole desktop."), body);
+}
+
+QWidget *Pages::shells(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *list = new ShellList(client);
+    QObject::connect(list, &ShellList::said, list, say);
+    return page(tr("Shells"), tr("Custom shells from GitHub, each pinned to one exact commit."), list,
+                tr("Built into Origami's own folder, never into the system. Removing one leaves nothing of it behind."));
 }
 
 QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {

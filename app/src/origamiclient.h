@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QRect>
 #include <QStringList>
+#include <functional>
 
 // What origamid knows about the desktop, and the actions it offers. The
 // app never talks to a compositor itself: this goes through origamid's
@@ -62,6 +63,12 @@ public:
         QSize logical() const;
         QString mode() const;
     };
+    // A custom shell Origami offers, as origamid's Shells1 List() has it.
+    struct Shell {
+        QString id, name, description, repo, commit, licence;
+        QStringList needs, missing;
+        bool fits = true, installed = false, update = false, running = false, atLogin = false;
+    };
     struct Module {
         QString id, name, description;
         bool fits = true, installed = false, enabled = false;
@@ -72,6 +79,23 @@ public:
 
     // origamid's State() JSON.
     static State parse(const QByteArray &json, bool *ok = nullptr);
+    // origamid's Shells1 List() JSON.
+    static QList<Shell> parseShells(const QByteArray &json, bool *ok = nullptr);
+    const QList<Shell> &shells() const { return m_shells; }
+    Shell shell(const QString &id) const;
+    // The shell being fetched, built, started or removed, or empty.
+    QString busyShell() const { return m_busyShell; }
+    virtual void refreshShells() {}
+    // `got`: packages just installed for it, remembered so they can go with it.
+    virtual void installShell(const QString &id, const QStringList &got) = 0;
+    virtual void removeShell(const QString &id) = 0;
+    virtual void runShell(const QString &id, bool on) = 0;
+    virtual void setShellAtLogin(const QString &id, bool on) = 0;
+    // Packages installed for a shell that nothing else needs, then `done`.
+    virtual void shellLeftovers(const QString &id, std::function<void(QStringList)> done) = 0;
+    // Installs (as dependencies) or removes packages with pacman in a
+    // terminal, where the user sees it and gives their password.
+    virtual void changePackages(const QStringList &packages, bool install) = 0;
     // origamid's Displays() JSON.
     static QList<Display> parseDisplays(const QByteArray &json, bool *ok = nullptr);
     const QList<Display> &displays() const { return m_displays; }
@@ -116,6 +140,11 @@ signals:
     void statusChanged();
     void themesChanged();
     void displaysChanged();
+    void shellsChanged();
+    // A shell action finished: what it did, or why it couldn't.
+    void shellDone(const QString &id, bool ok, const QString &error, const QStringList &report);
+    // The terminal installing or removing packages closed.
+    void packagesDone(bool ok);
     // A display change went through, or didn't.
     void displaysApplied(bool ok, const QString &error);
     void bootTimeChanged();
@@ -130,12 +159,16 @@ protected:
     void setStatus(Status status, const QString &problem = {});
     void setThemes(const Themes &themes);
     void setDisplays(const QList<Display> &displays);
+    void setShells(const QList<Shell> &shells);
+    void setBusyShell(const QString &id);
     void setUptime(qint64 seconds);
     void setModules(const QList<Module> &modules);
 
     State m_state;
     Themes m_themes;
     QList<Display> m_displays;
+    QList<Shell> m_shells;
+    QString m_busyShell;
     QString m_applying, m_applyingFrom;
     QDateTime m_boot;
     QList<Module> m_modules;
@@ -159,6 +192,13 @@ public:
     void setDisplay(const QString &name, const QString &what, const QString &value) override;
     void arrangeDisplays(const QString &layout) override;
     void refreshDisplays() override;
+    void refreshShells() override;
+    void installShell(const QString &id, const QStringList &got) override;
+    void removeShell(const QString &id) override;
+    void runShell(const QString &id, bool on) override;
+    void setShellAtLogin(const QString &id, bool on) override;
+    void shellLeftovers(const QString &id, std::function<void(QStringList)> done) override;
+    void changePackages(const QStringList &packages, bool install) override;
     void setModule(const QString &id, bool on) override;
     void syncModules() override;
 
@@ -166,6 +206,7 @@ private slots:
     void onChanged(const QStringList &topics);
     void onThemeApplied(const QString &id, bool ok, const QString &error);
     void onDisplaysApplied(bool ok, const QString &error);
+    void onShellChanged(const QString &id, bool ok, const QString &error, const QStringList &report);
     void refreshModulesSlot();
 
 private:
@@ -191,6 +232,12 @@ public:
     void syncModules() override { calls << "syncModules"; }
     void setDisplay(const QString &name, const QString &what, const QString &value) override;
     void arrangeDisplays(const QString &layout) override;
+    void installShell(const QString &id, const QStringList &got) override;
+    void removeShell(const QString &id) override;
+    void runShell(const QString &id, bool on) override;
+    void setShellAtLogin(const QString &id, bool on) override;
+    void shellLeftovers(const QString &id, std::function<void(QStringList)> done) override;
+    void changePackages(const QStringList &packages, bool install) override;
     // When false, setTheme fails the way Omarchy might.
     bool themesWork = true;
     QStringList calls;

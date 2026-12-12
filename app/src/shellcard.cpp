@@ -1,0 +1,270 @@
+#include "shellcard.h"
+
+#include <QHBoxLayout>
+#include <QSignalBlocker>
+#include <QVBoxLayout>
+
+#include "foldswitch.h"
+#include "prismmark.h"
+
+using Shell = OrigamiClient::Shell;
+
+// https://github.com/a/b → github.com/a/b
+static QString shortRepo(const QString &repo) {
+    QString r = repo;
+    r.remove(QStringLiteral("https://"));
+    return r;
+}
+
+ShellCard::ShellCard(OrigamiClient *client, const QString &id, QWidget *parent)
+    : Card(parent), m_client(client), m_id(id) {
+    auto *col = new QVBoxLayout(this);
+    col->setContentsMargins(24, 20, 24, 20);
+    col->setSpacing(6);
+
+    auto *top = new QHBoxLayout;
+    m_name = new Ink(QString(), 18, QFont::Bold);
+    m_state = new Ink(QString(), 12, QFont::Bold, Ink::Soft);
+    top->addWidget(m_name);
+    top->addStretch(1);
+    top->addWidget(m_state);
+    col->addLayout(top);
+    m_about = new Ink(QString(), 13, QFont::Normal, Ink::Soft);
+    m_about->setWordWrap(true);
+    col->addWidget(m_about);
+    m_source = new Ink(QString(), 12, QFont::Normal, Ink::Faint);
+    m_source->setWordWrap(true);
+    col->addWidget(m_source);
+    m_needs = new Ink(QString(), 12, QFont::Normal, Ink::Faint);
+    m_needs->setWordWrap(true);
+    col->addWidget(m_needs);
+    m_busy = new Ink(QString(), 13, QFont::DemiBold);
+    m_busy->setWordWrap(true);
+    col->addWidget(m_busy);
+
+    // A question, in place of the buttons while it's asked.
+    m_ask = new QWidget;
+    auto *askCol = new QVBoxLayout(m_ask);
+    askCol->setContentsMargins(0, 8, 0, 0);
+    askCol->setSpacing(10);
+    m_question = new Ink(QString(), 13, QFont::DemiBold);
+    m_question->setWordWrap(true);
+    askCol->addWidget(m_question);
+    auto *askRow = new QHBoxLayout;
+    askRow->addStretch(1);
+    m_no = new PaperButton(QString());
+    m_yes = new PaperButton(QString(), true);
+    askRow->addWidget(m_no);
+    askRow->addWidget(m_yes);
+    askCol->addLayout(askRow);
+    connect(m_no, &PaperButton::clicked, this, [this] {
+        m_ask->hide();
+        m_onYes = {};
+        refresh();
+    });
+    connect(m_yes, &PaperButton::clicked, this, [this] {
+        m_ask->hide();
+        if (auto f = std::exchange(m_onYes, {}))
+            f();
+        refresh();
+    });
+    m_ask->hide();
+    col->addWidget(m_ask);
+
+    m_actions = new QWidget;
+    m_row = new QHBoxLayout(m_actions);
+    m_row->setContentsMargins(0, 8, 0, 0);
+    const auto add = [this](const QString &what, const QString &text, bool accent) {
+        auto *b = new PaperButton(text, accent);
+        m_buttons.insert(what, b);
+        m_row->addWidget(b);
+        return b;
+    };
+    connect(add("install", tr("Install"), true), &PaperButton::clicked, this, &ShellCard::install);
+    connect(add("start", tr("Start"), true), &PaperButton::clicked, this, [this] { m_client->runShell(m_id, true); });
+    connect(add("stop", tr("Stop"), false), &PaperButton::clicked, this, [this] { m_client->runShell(m_id, false); });
+    connect(add("update", tr("Update"), false), &PaperButton::clicked, this, &ShellCard::install);
+    m_row->addStretch(1);
+    connect(add("remove", tr("Remove…"), false), &PaperButton::clicked, this, &ShellCard::remove);
+    col->addWidget(m_actions);
+
+    m_loginRow = new QWidget;
+    auto *login = new QHBoxLayout(m_loginRow);
+    login->setContentsMargins(0, 6, 0, 0);
+    login->addWidget(new Ink(tr("Start it when you log in"), 13));
+    login->addStretch(1);
+    m_atLogin = new FoldSwitch;
+    m_atLogin->setAccessibleName(tr("Start it when you log in"));
+    login->addWidget(m_atLogin);
+    connect(m_atLogin, &FoldSwitch::toggled, this, [this](bool on) { m_client->setShellAtLogin(m_id, on); });
+    col->addWidget(m_loginRow);
+
+    connect(client, &OrigamiClient::shellsChanged, this, &ShellCard::refresh);
+    connect(client, &OrigamiClient::packagesDone, this, [this](bool ok) {
+        if (!m_waitingPackages)
+            return;
+        m_waitingPackages = false;
+        if (!ok) {
+            m_got.clear();
+            emit said(tr("The packages weren't installed, so nothing else was changed."), true);
+            refresh();
+            return;
+        }
+        // Built with the packages that were just added, remembered with it.
+        m_client->installShell(m_id, std::exchange(m_got, {}));
+    });
+    connect(client, &OrigamiClient::shellDone, this,
+            [this](const QString &id, bool ok, const QString &error, const QStringList &) {
+                if (id != m_id)
+                    return;
+                const Shell s = m_client->shell(m_id);
+                if (!ok) {
+                    emit said(tr("%1: %2").arg(s.name.isEmpty() ? m_id : s.name, error), true);
+                    return;
+                }
+                if (!s.installed && !m_leftovers.isEmpty()) {
+                    const QStringList left = std::exchange(m_leftovers, {});
+                    ask(tr("%1 is gone. These packages were installed for it, and nothing else needs them: %2. "
+                           "Remove them too? pacman asks for your password in a terminal.")
+                            .arg(s.name, left.join(QStringLiteral(", "))),
+                        tr("Remove packages"), tr("Keep them"), [this, left] { m_client->changePackages(left, false); });
+                }
+            });
+    refresh();
+}
+
+QString ShellCard::asking() const { return m_ask->isHidden() ? QString() : m_question->text(); }
+
+PaperButton *ShellCard::button(const QString &what) const {
+    if (what == "yes")
+        return m_yes;
+    if (what == "no")
+        return m_no;
+    return m_buttons.value(what);
+}
+
+void ShellCard::ask(const QString &question, const QString &yes, const QString &no, std::function<void()> onYes) {
+    m_question->setText(question);
+    m_yes->setText(yes);
+    m_no->setText(no);
+    m_onYes = std::move(onYes);
+    m_ask->show();
+    refresh();
+    m_yes->setFocus();
+}
+
+void ShellCard::install() {
+    const Shell s = m_client->shell(m_id);
+    if (s.missing.isEmpty()) {
+        m_client->installShell(m_id, {});
+        return;
+    }
+    const QStringList missing = s.missing;
+    ask(tr("%1 needs %n packages that aren't installed: %2. Install them first? pacman asks for your password in a "
+           "terminal, then %1 is fetched and built.",
+           "", int(missing.size()))
+            .arg(s.name, missing.join(QStringLiteral(", "))),
+        tr("Install packages"), tr("Not now"), [this, missing] {
+            m_got = missing;
+            m_waitingPackages = true;
+            m_client->changePackages(missing, true);
+        });
+}
+
+void ShellCard::remove() {
+    const Shell s = m_client->shell(m_id);
+    ask(tr("Remove %1? It's stopped, and its build, its own settings and any lines it added to your desktop's config "
+           "are taken out. Nothing else of yours is touched.")
+            .arg(s.name),
+        tr("Remove"), tr("Keep it"), [this] {
+            // Asked before it goes: afterwards nothing remembers them.
+            m_client->shellLeftovers(m_id, [this](const QStringList &left) {
+                m_leftovers = left;
+                m_client->removeShell(m_id);
+            });
+        });
+}
+
+void ShellCard::refresh() {
+    const Shell s = m_client->shell(m_id);
+    const bool busy = m_client->busyShell() == m_id;
+    const bool otherBusy = !m_client->busyShell().isEmpty() && !busy;
+    const bool asking = !m_ask->isHidden();
+    m_name->setText(s.name);
+    m_about->setText(s.description);
+    QStringList source = {tr("%1 at %2").arg(shortRepo(s.repo), s.commit.left(7))};
+    if (!s.licence.isEmpty())
+        source << s.licence;
+    m_source->setText(source.join(QStringLiteral(" · ")));
+    if (!s.missing.isEmpty() && !s.installed)
+        m_needs->setText(tr("Needs %1. Not installed yet: %2.")
+                             .arg(s.needs.join(QStringLiteral(", ")), s.missing.join(QStringLiteral(", "))));
+    else
+        m_needs->setText(s.needs.isEmpty() ? QString() : tr("Needs %1.").arg(s.needs.join(QStringLiteral(", "))));
+    QString state;
+    if (!s.fits)
+        state = tr("Not for this desktop");
+    else if (s.running)
+        state = tr("Running");
+    else if (s.update)
+        state = tr("Update ready");
+    else if (s.installed)
+        state = tr("Installed");
+    else
+        state = tr("Not installed");
+    m_state->setText(state.toUpper());
+    m_busy->setVisible(busy || m_waitingPackages);
+    m_busy->setText(m_waitingPackages ? tr("Installing packages in the terminal…")
+                    : s.installed ? tr("Working on it…")
+                                  : tr("Fetching and building %1. This can take a few minutes…").arg(s.name));
+    m_actions->setVisible(!asking);
+    const bool free = !busy && !otherBusy && !m_waitingPackages && s.fits;
+    m_buttons["install"]->setVisible(!s.installed);
+    m_buttons["start"]->setVisible(s.installed && !s.running);
+    m_buttons["stop"]->setVisible(s.installed && s.running);
+    m_buttons["update"]->setVisible(s.installed && s.update);
+    m_buttons["remove"]->setVisible(s.installed);
+    for (PaperButton *b : std::as_const(m_buttons))
+        b->setEnabled(free);
+    m_loginRow->setVisible(s.installed && !asking);
+    const QSignalBlocker quiet(m_atLogin);
+    m_atLogin->setChecked(s.atLogin);
+    m_atLogin->setEnabled(free);
+}
+
+ShellList::ShellList(OrigamiClient *client, QWidget *parent) : QWidget(parent), m_client(client) {
+    auto *col = new QVBoxLayout(this);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+    m_empty = new Ink(tr("No shells to offer yet. Start origamid to see them."), 13, QFont::Normal, Ink::Soft);
+    col->addWidget(m_empty);
+    connect(client, &OrigamiClient::shellsChanged, this, &ShellList::rebuild);
+    rebuild();
+}
+
+ShellCard *ShellList::card(const QString &id) const {
+    for (ShellCard *c : m_cards)
+        if (c->id() == id)
+            return c;
+    return nullptr;
+}
+
+void ShellList::rebuild() {
+    // Cards stay as they are (a question being asked included); only shells
+    // that came or went change the list.
+    QStringList ids;
+    for (const auto &s : m_client->shells())
+        ids << s.id;
+    for (int i = int(m_cards.size()) - 1; i >= 0; --i)
+        if (!ids.contains(m_cards[i]->id()))
+            delete m_cards.takeAt(i);
+    auto *col = static_cast<QVBoxLayout *>(layout());
+    for (const QString &id : ids)
+        if (!card(id)) {
+            auto *c = new ShellCard(m_client, id);
+            connect(c, &ShellCard::said, this, &ShellList::said);
+            m_cards << c;
+            col->addWidget(c);
+        }
+    m_empty->setVisible(m_cards.isEmpty());
+}

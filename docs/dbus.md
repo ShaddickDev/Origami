@@ -63,6 +63,18 @@ in the order `omarchy theme list` gives, without one made for other hardware.
 | `Sync()` → `as` | method | Follow changed settings (the app calls it after saving) |
 | `ModulesChanged()` | signal | After any of those changed something |
 
+## io.github.shaddickdev.Origami.Shells1
+
+| Member | Kind | What |
+|---|---|---|
+| `List()` → `s` | method | Shells Origami offers, as JSON: `id`, `name`, `description`, `repo`, `commit`, `licence`, `needs`, `missing` (packages not installed), `fits`, `installed`, `update`, `running`, `at_login` |
+| `Install(s id, as got)` | method | Fetch the pinned commit and build it; `got` are packages just installed for it. Returns at once |
+| `Start(s id)`, `Stop(s id)` | method | Run it as `origami-shell-<id>`, or stop it |
+| `SetAtLogin(s id, b on)` | method | Start it when you log in, or not |
+| `Remove(s id)` | method | Stop it and take away everything it left |
+| `Leftovers(s id)` → `as` | method | Packages installed for it that nothing else needs |
+| `ShellChanged(s id, b ok, s error, as report)` | signal | One of those finished |
+
 ## Origami's bar
 
 While it runs, `origami-bar` owns `io.github.shaddickdev.Origami.Bar` with

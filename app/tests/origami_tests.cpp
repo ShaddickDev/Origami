@@ -26,6 +26,7 @@
 #include "rail.h"
 #include "search.h"
 #include "settings.h"
+#include "shellcard.h"
 #include "specimen.h"
 #include "spotlightview.h"
 #include "stage.h"
@@ -704,6 +705,69 @@ private slots:
         all[1].x = -1920;
         all[1].y = 100;
         QCOMPARE(DisplayArranger::layout(all), QString("DP-1=1920x0 HDMI-A-1=0x100"));
+    }
+
+    void shellsReadAsOrigamidListsThem() {
+        bool ok = false;
+        QByteArray json = "[{'id':'tide-island','name':'Tide Island','description':'d',"
+                          "'repo':'https://github.com/enhaoswen/Tide-island',"
+                          "'commit':'b8932f4a45ef1ab9b3d4b4807e37c010d457a334','licence':'GPL-3.0-only',"
+                          "'needs':['quickshell','cliphist'],'missing':['cliphist'],'fits':true,"
+                          "'installed':true,'update':false,'running':true,'at_login':true}]";
+        json.replace('\'', '"');
+        const auto shells = OrigamiClient::parseShells(json, &ok);
+        QVERIFY(ok);
+        QCOMPARE(shells.size(), 1);
+        QCOMPARE(shells[0].missing, QStringList{"cliphist"});
+        QVERIFY(shells[0].running && shells[0].atLogin && shells[0].installed);
+        OrigamiClient::parseShells("{}", &ok);
+        QVERIFY(!ok);
+    }
+
+    void shellsAskBeforeInstallingAndRemoving() {
+        DemoOrigamiClient client;
+        ShellList list(&client);
+        list.resize(760, 520);
+        list.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&list));
+        ShellCard *card = list.card("drift");
+        QVERIFY(card);
+        QVERIFY(card->button("install")->isVisible());
+        QVERIFY(!card->button("remove")->isVisible());
+
+        // Missing packages: asked first, and "Not now" changes nothing.
+        emit card->button("install")->clicked();
+        QVERIFY(card->asking().contains("qt6-websockets, cliphist"));
+        emit card->button("no")->clicked();
+        QVERIFY(card->asking().isEmpty());
+        QVERIFY(!client.calls.contains("changePackages install qt6-websockets,cliphist"));
+
+        // Yes: packages in a terminal, then built with them remembered.
+        emit card->button("install")->clicked();
+        emit card->button("yes")->clicked();
+        QVERIFY(client.calls.contains("changePackages install qt6-websockets,cliphist"));
+        QCOMPARE(client.calls.last(), QString("installShell drift qt6-websockets,cliphist"));
+        QVERIFY(client.shell("drift").installed);
+        QVERIFY(card->button("start")->isVisible());
+        QVERIFY(card->atLogin()->isVisible());
+
+        emit card->button("start")->clicked();
+        QCOMPARE(client.calls.last(), QString("runShell drift on"));
+        QVERIFY(card->button("stop")->isVisible());
+        card->atLogin()->flip();
+        QCOMPARE(client.calls.last(), QString("setShellAtLogin drift on"));
+
+        // Remove asks, then offers what nothing else needs.
+        emit card->button("remove")->clicked();
+        QVERIFY(card->asking().startsWith("Remove Drift Island?"));
+        emit card->button("yes")->clicked();
+        QVERIFY(client.calls.contains("shellLeftovers drift"));
+        QVERIFY(client.calls.contains("removeShell drift"));
+        QVERIFY(!client.shell("drift").installed);
+        QVERIFY(card->asking().contains("cliphist"));
+        emit card->button("yes")->clicked();
+        QCOMPARE(client.calls.last(), QString("changePackages remove cliphist"));
+        QVERIFY(card->button("install")->isVisible());
     }
 
     void displayChangesAskToBeKept() {
