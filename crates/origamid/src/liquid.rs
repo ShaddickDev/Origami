@@ -268,9 +268,8 @@ impl Liquid {
 
 /// Whether Origami's glass asks for Liquid now (glass is on, as Liquid).
 pub fn glass_wants_liquid(ctx: &Ctx) -> bool {
-    ctx.expand(&crate::hypr::Generator::Glass.target())
-        .ok()
-        .and_then(|p| fs::read_to_string(p).ok())
+    crate::hypr::Generator::Glass
+        .written(ctx)
         .is_some_and(|t| crate::hypr::asks_for_liquid(&t))
 }
 

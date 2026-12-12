@@ -112,6 +112,8 @@ pub enum Topic {
     Workspaces,
     Windows,
     Focus,
+    /// The compositor read its config again.
+    Config,
 }
 
 impl Topic {
@@ -121,6 +123,7 @@ impl Topic {
             Topic::Workspaces => "workspaces",
             Topic::Windows => "windows",
             Topic::Focus => "focus",
+            Topic::Config => "config",
         }
     }
 }

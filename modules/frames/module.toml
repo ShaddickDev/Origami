@@ -2,7 +2,7 @@ id = "origami.frames"
 name = "Frames"
 version = "0.1.0"
 description = "Gaps, borders and corners from the Frames page, on your desktop."
-hosts = ["omarchy"]
+hosts = ["omarchy", "hyprland"]
 # Hyprland reads the new file, or the old settings again once it's gone.
 reload = ["hyprland"]
 

@@ -35,6 +35,11 @@
   drawn as liquid.
   Origami never edits your Hyprland files: it adds one file of its own to
   Omarchy's toggles folder, and turning the switch off deletes it.
+  On a Hyprland without Omarchy, Frames and Glass keep that file in
+  `~/.local/state/origami-hyprland` and give it to the running Hyprland with
+  `hyprctl eval`: at login, after each change, and again whenever Hyprland
+  reloads its config. Your config is never touched; turning a module off
+  reloads it, and what's still on goes back in.
 - **Displays, on the Frames page:** a card that drops down from one line
   (how many displays, and the one you're on) to your monitors drawn where they
   sit. Drag one and it snaps edge to edge against the others; pick one to set

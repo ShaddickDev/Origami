@@ -188,8 +188,10 @@ pub fn topics(event: &str) -> &'static [Topic] {
         "openwindow" | "closewindow" | "movewindow" | "movewindowv2" => &[Workspaces, Windows],
         "windowtitle" | "windowtitlev2" | "changefloatingmode" | "fullscreen" | "pin"
         | "minimized" | "urgent" => &[Windows],
-        "monitoradded" | "monitoraddedv2" | "monitorremoved" | "monitorremovedv2"
-        | "configreloaded" => &[Monitors, Workspaces, Windows, Focus],
+        "monitoradded" | "monitoraddedv2" | "monitorremoved" | "monitorremovedv2" => {
+            &[Monitors, Workspaces, Windows, Focus]
+        }
+        "configreloaded" => &[Monitors, Workspaces, Windows, Focus, Config],
         _ => &[],
     }
 }

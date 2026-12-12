@@ -277,23 +277,91 @@ fn glass_comes_and_goes_with_its_switch() {
 }
 
 #[test]
-fn hyprland_modules_need_omarchy() {
+fn hyprland_modules_need_hyprland() {
     let home = Home::new(false);
     let out = home.run(&["module", "available"]);
     assert!(out.contains("origami.frames"), "{out}");
-    let res = Command::new(env!("CARGO_BIN_EXE_origamid"))
+    let res = plain(&home, None)
         .args(["module", "add", "origami.frames"])
-        .env("HOME", home.dir.path())
+        .output()
+        .unwrap();
+    assert!(!res.status.success());
+    assert!(home.reloads().is_empty());
+}
+
+/// origamid on a plain host: Omarchy absent, Hyprland running or not.
+fn plain(home: &Home, hyprland: Option<&str>) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_origamid"));
+    c.env("HOME", home.dir.path())
         .env(
             "ORIGAMI_MODULES",
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules"),
         )
         .env("ORIGAMI_RELOAD_LOG", home.path("reloads"))
         .env("ORIGAMI_HOST", "plain")
-        .output()
-        .unwrap();
-    assert!(!res.status.success());
-    assert!(home.reloads().is_empty());
+        .env("ORIGAMI_LIQUID", home.path("lib/origami-liquid.so"))
+        .env_remove("NIRI_SOCKET")
+        .env_remove("XDG_CURRENT_DESKTOP")
+        .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_STATE_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_CACHE_HOME");
+    if let Some(sig) = hyprland {
+        c.env("HYPRLAND_INSTANCE_SIGNATURE", sig);
+    }
+    c
+}
+
+#[test]
+fn hyprland_without_omarchy_is_fed_glass_and_frames_live() {
+    let home = Home::new(false);
+    let before = home.snapshot();
+    let run = |args: &[&str]| {
+        let out = plain(&home, Some("test")).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run(&["module", "add", "origami.frames"]);
+    // Kept in Origami's own folder, never in a config of the user's.
+    let file = home.path(".local/state/origami-hyprland/origami-frames.lua");
+    let lua = fs::read_to_string(&file).unwrap();
+    assert!(lua.contains("gaps_in = 5"), "{lua}");
+    assert!(!home.path(".local/state/omarchy").exists());
+    assert!(!home.path(".config/hypr").exists());
+    assert_eq!(
+        home.reloads(),
+        [
+            "hyprctl reload",
+            "hyprctl eval ~/.local/state/origami-hyprland/origami-frames.lua"
+        ]
+    );
+
+    run(&["module", "add", "origami.glass"]);
+    let glass =
+        fs::read_to_string(home.path(".local/state/origami-hyprland/origami-glass.lua")).unwrap();
+    assert!(!glass.contains("o.window"), "{glass}");
+    assert!(home
+        .reloads()
+        .contains(&"hyprctl eval ~/.local/state/origami-hyprland/origami-glass.lua".to_string()));
+
+    // Off: a config reload drops it, and only what's still on goes back in.
+    run(&["module", "remove", "origami.frames"]);
+    assert!(!file.exists());
+    assert_eq!(
+        home.reloads(),
+        [
+            "hyprctl reload",
+            "hyprctl eval ~/.local/state/origami-hyprland/origami-glass.lua"
+        ]
+    );
+    run(&["uninstall"]);
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
 }
 
 #[test]

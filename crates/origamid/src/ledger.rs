@@ -210,10 +210,26 @@ impl Store {
                 saved: Some(saved),
                 created_dirs: Vec::new(),
             },
-            None => Original {
-                saved: None,
-                created_dirs: fsx::missing_dirs(path, &self.ctx.home),
-            },
+            None => {
+                // Folders above it that another of Origami's files created
+                // are this one's to tidy too: whichever goes last removes
+                // them, not the first.
+                let mut created_dirs = fsx::missing_dirs(path, &self.ctx.home);
+                for other in self.ledger.originals.values() {
+                    for d in &other.created_dirs {
+                        if path.starts_with(d) && !created_dirs.contains(d) {
+                            created_dirs.push(d.clone());
+                        }
+                    }
+                }
+                // Outermost first, as missing_dirs has them: removal runs
+                // innermost first.
+                created_dirs.sort_by_key(|d| d.components().count());
+                Original {
+                    saved: None,
+                    created_dirs,
+                }
+            }
         };
         self.ledger.originals.insert(key(path), original);
         Ok(())

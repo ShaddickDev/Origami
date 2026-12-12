@@ -159,7 +159,8 @@ impl Manifest {
             ctx.expand(&f.target)?;
         }
         for h in &self.hyprland {
-            ctx.expand(&h.generator.target())?;
+            ctx.expand(&h.generator.target_for(true))?;
+            ctx.expand(&h.generator.target_for(false))?;
         }
         for j in &self.json {
             ctx.expand(&j.file)?;
@@ -191,13 +192,18 @@ fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
                 if running && crate::desktop::run_quiet("hyprctl", &["reload"]) {
                     report.push("reloaded Hyprland".into());
                 }
+                // Without Omarchy, Hyprland's own config has nothing of
+                // Origami's in it: feed it what's still on.
+                if running && !crate::host::detect().omarchy {
+                    let fed = crate::hypr::feed(ctx);
+                    if fed > 0 {
+                        report.push(format!("gave Hyprland {fed} of Origami's files"));
+                    }
+                }
                 // Hyprland unloads a plugin its config stops asking for;
                 // whenever Origami's glass no longer asks for Origami Liquid,
                 // make sure it's gone too.
-                let glass = ctx
-                    .expand(&crate::hypr::Generator::Glass.target())
-                    .ok()
-                    .and_then(|p| fs::read_to_string(p).ok());
+                let glass = crate::hypr::Generator::Glass.written(ctx);
                 let wanted = glass.as_deref().is_some_and(crate::hypr::asks_for_liquid);
                 if running && !wanted {
                     if let Some(liquid) = crate::desktop::liquid_plugin() {
@@ -558,7 +564,7 @@ impl Origami {
             .iter()
             .filter(|h| Self::applies(session, &h.only, on))
         {
-            let target = self.ctx.expand(&h.generator.target())?;
+            let target = self.ctx.expand(&h.generator.target_for(session.omarchy))?;
             let text = h.generator.render(&settings, &found);
             self.store
                 .write_file(&m.id, &target, text.as_bytes(), 0o644)?;

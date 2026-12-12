@@ -33,7 +33,7 @@ use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::object_server::SignalEmitter;
 use zbus::{connection, fdo, interface};
 
-use crate::compositor::{Backend, Topic};
+use crate::compositor::{self, Backend, Topic};
 use crate::desktop::Desktop;
 use crate::error::{Error, Result};
 use crate::module::{Origami, Session};
@@ -677,6 +677,13 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
             })
         });
     }
+    // Without Omarchy, a new Hyprland session starts without Origami's
+    // glass and frames: give them to it.
+    if compositor::detect() == compositor::Compositor::Hyprland && !crate::host::detect().omarchy {
+        if let Ok(ctx) = Ctx::from_env() {
+            crate::hypr::feed(&ctx);
+        }
+    }
     // Hyprland updated since Liquid was built, and glass wants it: rebuild.
     {
         let liquid = emitter.clone();
@@ -709,6 +716,13 @@ fn watch(backend: &dyn Backend, emitter: &SignalEmitter<'static>) -> Result<()> 
     loop {
         let started = Instant::now();
         let err = match backend.watch(&mut |topics: &[Topic]| {
+            // Without Omarchy, Origami's glass and frames live only in the
+            // running Hyprland: a config reload drops them, so they go back.
+            if topics.contains(&Topic::Config) && !crate::host::detect().omarchy {
+                if let Ok(ctx) = Ctx::from_env() {
+                    crate::hypr::feed(&ctx);
+                }
+            }
             let names: Vec<String> = topics.iter().map(|t| t.as_str().to_string()).collect();
             if let Err(e) = zbus::block_on(CompositorService::changed(emitter, names)) {
                 eprintln!("origamid: could not send Changed: {e}");

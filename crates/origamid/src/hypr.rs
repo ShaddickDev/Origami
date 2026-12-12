@@ -3,6 +3,13 @@
 //! config. Each file is built here from Origami's settings, never from text a
 //! module supplies: every value is a number clamped to its range or one of a
 //! few fixed words, so nothing else can reach Hyprland's config.
+//!
+//! On a Hyprland without Omarchy there's no such folder: the file is kept in
+//! Origami's own state folder instead, and fed to the running Hyprland with
+//! `hyprctl eval` (after each change, at login, and whenever Hyprland reloads
+//! its config). Nothing of the user's is touched, and a config reload is all
+//! it takes to drop it. The Lua uses only Hyprland's own `hl` API, with named
+//! rules, so feeding it again replaces what it set rather than adding to it.
 
 use std::path::{Path, PathBuf};
 
@@ -38,6 +45,47 @@ pub enum Generator {
 /// Where Omarchy picks the file up; the name says it is Origami's.
 pub const FOLDER: &str = "~/.local/state/omarchy/toggles/hypr";
 
+/// Where Origami keeps the files itself on a Hyprland without Omarchy.
+pub const OWN_FOLDER: &str = "~/.local/state/origami-hyprland";
+
+/// Feeds every file Origami keeps for a Hyprland without Omarchy to the
+/// running Hyprland; returns how many went in.
+pub fn feed(ctx: &crate::ctx::Ctx) -> usize {
+    let Ok(dir) = ctx.expand(OWN_FOLDER) else {
+        return 0;
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    files.retain(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("origami-") && n.ends_with(".lua"))
+    });
+    files.sort();
+    let mut fed = 0;
+    for f in files {
+        if crate::desktop::logged(&format!("hyprctl eval {}", ctx.show(&f))) {
+            fed += 1;
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        let ok = std::process::Command::new("hyprctl")
+            .args(["eval", &text])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            fed += 1;
+        }
+    }
+    fed
+}
+
 impl Generator {
     pub fn name(self) -> &'static str {
         match self {
@@ -46,8 +94,25 @@ impl Generator {
         }
     }
 
+    /// Omarchy's toggles folder: where the file goes with Omarchy.
     pub fn target(self) -> String {
-        format!("{FOLDER}/origami-{}.lua", self.name())
+        self.target_for(true)
+    }
+
+    pub fn target_for(self, omarchy: bool) -> String {
+        format!(
+            "{}/origami-{}.lua",
+            if omarchy { FOLDER } else { OWN_FOLDER },
+            self.name()
+        )
+    }
+
+    /// The file as written now, wherever it went.
+    pub fn written(self, ctx: &crate::ctx::Ctx) -> Option<String> {
+        [true, false]
+            .iter()
+            .filter_map(|o| ctx.expand(&self.target_for(*o)).ok())
+            .find_map(|p| std::fs::read_to_string(p).ok())
     }
 
     /// The file's contents for these settings.
@@ -164,7 +229,7 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
         // Blur costs every frame when the session draws on the CPU, so it is
         // left as it is there, as Omarchy's own glass does.
         out += &format!(
-            "if not (o.software_rendering_defaults and o.software_rendering_defaults()) then\n  \
+            "if not (o and o.software_rendering_defaults and o.software_rendering_defaults()) then\n  \
              hl.config({{\n    decoration = {{\n      blur = {{\n        enabled = true,\n        size = {size},\n        passes = {passes},\n        \
              new_optimizations = true,\n        xray = false,\n        brightness = {brightness},\n        noise = 0.01,\n        \
              vibrancy = {vibrancy},\n        vibrancy_darkness = 0.35,\n        popups = true,\n      }},\n    }},\n  }})\nend\n"
@@ -173,18 +238,19 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
     if clarity < 100 {
         // Frames stay see-through while in use too, so the glass is there to see.
         let a = clarity as f64 / 100.0;
-        out += &format!("o.window(\".*\", {{ opacity = \"{a:.2} {a:.2}\" }})\n");
+        out += &format!(
+            "hl.window_rule({{ name = \"origami-glass\", match = {{ class = \".*\" }}, opacity = \"{a:.2} {a:.2}\" }})\n"
+        );
     }
     if clarity < 100 || drawn_by_liquid {
         // Apps that stay solid: fully opaque, and no liquid glass on them.
-        let solid =
-            "{ opacity = \"1.0 override 1.0 override\", tag = \"+origami_liquid_disabled\" }";
+        let solid = "opacity = \"1.0 override 1.0 override\", tag = \"+origami_liquid_disabled\"";
         let mut rules = Vec::new();
         if flag(s, "glass.solidGames", true) {
-            rules.push("{ tag = \"game\" }".to_string());
+            rules.push(("games", "{ tag = \"game\" }".to_string()));
         }
         if flag(s, "glass.solidVideo", true) {
-            rules.push("{ content = \"video\" }".to_string());
+            rules.push(("video", "{ content = \"video\" }".to_string()));
         }
         let classes = solid_classes(s);
         if !classes.is_empty() {
@@ -193,19 +259,21 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
                 .map(|c| c.replace('.', "\\\\."))
                 .collect::<Vec<_>>()
                 .join("|");
-            rules.push(format!("\"^({pattern})$\""));
+            rules.push(("apps", format!("{{ class = \"^({pattern})$\" }}")));
         }
         if !rules.is_empty() {
             out += "-- Apps that stay solid, from the Glass page.\n";
-            for r in rules {
-                out += &format!("o.window({r}, {solid})\n");
+            for (name, m) in rules {
+                out += &format!(
+                    "hl.window_rule({{ name = \"origami-glass-solid-{name}\", match = {m}, {solid} }})\n"
+                );
             }
         }
     }
     if !drawn_by_liquid {
         let blurred = style != "clear" && frost > 0;
         out += &format!(
-            "hl.layer_rule({{\n  match = {{ namespace = \"^(origami-bar|origami-spotlight|origami-flyout)$\" }},\n  blur = {blurred},\n  ignore_alpha = 0.3,\n}})\n"
+            "hl.layer_rule({{\n  name = \"origami-glass-layers\",\n  match = {{ namespace = \"^(origami-bar|origami-spotlight|origami-flyout)$\" }},\n  blur = {blurred},\n  ignore_alpha = 0.3,\n}})\n"
         );
     }
     out
@@ -259,7 +327,7 @@ mod tests {
             &Found::default(),
         );
         assert!(!clear.contains("hl.config"));
-        assert!(!clear.contains("o.window"));
+        assert!(!clear.contains("hl.window_rule"));
         assert!(clear.contains("blur = false,"));
         // Anything but the known words is the default.
         let odd = Generator::Glass.render(
@@ -276,15 +344,17 @@ mod tests {
             &map(json!({"glass.solid": "mpv org.gimp.GIMP mpv bad\"name"})),
             &Found::default(),
         );
-        assert!(lua.contains("o.window({ tag = \"game\" }, { opacity = \"1.0 override 1.0 override\", tag = \"+origami_liquid_disabled\" })"), "{lua}");
-        assert!(lua.contains("o.window({ content = \"video\" }"), "{lua}");
+        assert!(lua.contains("hl.window_rule({ name = \"origami-glass-solid-games\", match = { tag = \"game\" }, opacity = \"1.0 override 1.0 override\", tag = \"+origami_liquid_disabled\" })"), "{lua}");
+        assert!(lua.contains("match = { content = \"video\" }"), "{lua}");
         assert!(
-            lua.contains("o.window(\"^(mpv|org\\\\.gimp\\\\.GIMP)$\""),
+            lua.contains("match = { class = \"^(mpv|org\\\\.gimp\\\\.GIMP)$\" }"),
             "{lua}"
         );
         assert!(!lua.contains("bad"), "{lua}");
         // The solid rules come after the see-through one, so they win.
-        assert!(lua.find("o.window(\".*\"").unwrap() < lua.find("tag = \"game\"").unwrap());
+        assert!(lua.find("class = \".*\"").unwrap() < lua.find("tag = \"game\"").unwrap());
+        // Nothing of Omarchy's is needed, so it runs on any Hyprland.
+        assert!(!lua.contains("o.window"), "{lua}");
 
         let none = Generator::Glass.render(
             &map(json!({"glass.solidGames": false, "glass.solidVideo": false})),
