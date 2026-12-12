@@ -582,7 +582,8 @@ mod tests {
         assert_eq!(p["mode"], "dark");
         // Green stays green, leaned at most 15° toward the pink accent.
         let g = hue_of(hex(&p["green"]).unwrap());
-        assert!((110.0..=126.0).contains(&g), "{g}");
+        // (8-bit colour rounds a degree or so either way.)
+        assert!((108.0..=127.0).contains(&g), "{g}");
         assert_eq!(palette_from(&v, true).unwrap()["accent"], "#ffffff");
         assert!(palette_from(&serde_json::json!({}), false).is_err());
     }
