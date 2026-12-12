@@ -276,12 +276,210 @@ pub fn layout_rect(f: [f64; 4], area: Rect, outer: f64, inner: f64) -> Rect {
     }
 }
 
-pub fn layout(name: &str) -> Result<&'static [[f64; 4]]> {
-    LAYOUTS
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, z)| *z)
+/// A built-in layout's zones, or one of the user's own.
+pub fn layout(name: &str) -> Result<Vec<[f64; 4]>> {
+    if let Some((_, z)) = LAYOUTS.iter().find(|(n, _)| *n == name) {
+        return Ok(z.to_vec());
+    }
+    customs()
+        .into_iter()
+        .find(|c| c.name == name)
+        .map(|c| c.zones)
         .ok_or_else(|| Error(format!("{name:?} isn't a snap layout")))
+}
+
+/// A snap layout of the user's own, from the Frames page: for one display
+/// (by its name) or, with no display, for every one.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Custom {
+    pub name: String,
+    #[serde(default)]
+    pub display: String,
+    pub zones: Vec<[f64; 4]>,
+}
+
+const MAX_CUSTOM: usize = 24;
+const MAX_ZONES: usize = 8;
+
+/// A layout that can be used: a plain name not taken by a built-in one,
+/// a plain display name, and one to eight zones inside the display, each
+/// with some size.
+pub fn valid_custom(c: &Custom) -> bool {
+    let plain = |s: &str, empty_ok: bool| {
+        (empty_ok || !s.is_empty())
+            && s.len() <= 40
+            && s.chars()
+                .all(|ch| ch.is_alphanumeric() || " -_.".contains(ch))
+    };
+    plain(&c.name, false)
+        && !c.name.trim().is_empty()
+        && plain(&c.display, true)
+        && !LAYOUTS.iter().any(|(n, _)| *n == c.name)
+        && (1..=MAX_ZONES).contains(&c.zones.len())
+        && c.zones.iter().all(|z| {
+            z.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                && z[2] - z[0] >= 0.05
+                && z[3] - z[1] >= 0.05
+        })
+}
+
+fn customs_file() -> Option<std::path::PathBuf> {
+    crate::ctx::Ctx::from_env()
+        .ok()
+        .map(|c| c.config.join("layouts.json"))
+}
+
+/// The user's own layouts that can be used, at most MAX_CUSTOM.
+pub fn customs() -> Vec<Custom> {
+    customs_file()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice::<Vec<Custom>>(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(valid_custom)
+        .take(MAX_CUSTOM)
+        .collect()
+}
+
+/// The layouts offered on `display`: the built-in ones, then the user's
+/// own for every display or for this one.
+pub fn layouts_for(display: Option<&str>, own: &[Custom]) -> Vec<(String, Vec<[f64; 4]>)> {
+    let mut out: Vec<(String, Vec<[f64; 4]>)> = LAYOUTS
+        .iter()
+        .map(|(n, z)| (n.to_string(), z.to_vec()))
+        .collect();
+    for c in own {
+        if c.display.is_empty() || Some(c.display.as_str()) == display {
+            out.push((c.name.clone(), c.zones.clone()));
+        }
+    }
+    out
+}
+
+/// The focused display's name, when Hyprland says.
+pub fn focused_display() -> Option<String> {
+    hyprctl_json("monitors")
+        .ok()?
+        .as_array()?
+        .iter()
+        .find_map(|m| {
+            (m.get("focused").and_then(Value::as_bool) == Some(true))
+                .then(|| m.get("name").and_then(Value::as_str).map(str::to_string))
+                .flatten()
+        })
+}
+
+/// Frames snapped together, to put back together later.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Group {
+    pub layout: String,
+    /// Each frame's zone and address.
+    pub frames: Vec<(usize, String)>,
+}
+
+const MAX_GROUPS: usize = 12;
+
+fn groups_file() -> Result<std::path::PathBuf> {
+    Ok(crate::ctx::Ctx::from_env()?.state.join("snap-groups.json"))
+}
+
+fn read_groups() -> Vec<Group> {
+    groups_file()
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// `groups` with `new` added last: a frame belongs to one group, so older
+/// groups lose it (and go when fewer than two are left), and only the
+/// newest MAX_GROUPS stay.
+pub fn add_group(mut groups: Vec<Group>, new: Group) -> Vec<Group> {
+    for g in &mut groups {
+        g.frames
+            .retain(|(_, a)| !new.frames.iter().any(|(_, b)| a == b));
+    }
+    groups.retain(|g| g.frames.len() >= 2);
+    groups.push(new);
+    let over = groups.len().saturating_sub(MAX_GROUPS);
+    groups.drain(..over);
+    groups
+}
+
+/// Remembers frames snapped together with a layout.
+pub fn save_group(layout_name: &str, frames: &[(usize, String)]) -> Result<()> {
+    let zones = layout(layout_name)?;
+    if frames.len() < 2 {
+        return fail("a group is two frames or more");
+    }
+    if frames
+        .iter()
+        .any(|(z, a)| *z >= zones.len() || !valid_address(a))
+    {
+        return fail("that isn't a frame in a zone of the layout");
+    }
+    let groups = add_group(
+        read_groups(),
+        Group {
+            layout: layout_name.to_string(),
+            frames: frames.to_vec(),
+        },
+    );
+    let path = groups_file()?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| Error(format!("{}: {e}", dir.display())))?;
+    }
+    let text = serde_json::to_vec_pretty(&groups).map_err(|e| Error(e.to_string()))?;
+    crate::fsx::write_atomic(&path, &text, 0o600)
+}
+
+/// The newest group with `address` in it, keeping only frames still open.
+pub fn group_of(groups: &[Group], address: &str, open: &[String]) -> Option<Group> {
+    let g = groups
+        .iter()
+        .rev()
+        .find(|g| g.frames.iter().any(|(_, a)| a == address))?;
+    let frames: Vec<(usize, String)> = g
+        .frames
+        .iter()
+        .filter(|(_, a)| open.contains(a))
+        .cloned()
+        .collect();
+    (frames.len() >= 2).then(|| Group {
+        layout: g.layout.clone(),
+        frames,
+    })
+}
+
+/// Puts the focused frame's group back together on its display, each frame
+/// in its zone, and leaves the focused one focused. Says how many moved.
+pub fn restore_group(settings: &Map<String, Value>) -> Result<usize> {
+    let active = hyprctl_json("activewindow")?;
+    let Some(address) = active
+        .get("address")
+        .and_then(Value::as_str)
+        .filter(|a| valid_address(a))
+        .map(str::to_string)
+    else {
+        return Ok(0);
+    };
+    let open: Vec<String> = hyprctl_json("clients")?
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.get("address").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let Some(group) = group_of(&read_groups(), &address, &open) else {
+        return Ok(0);
+    };
+    for (zone, a) in group.frames.iter().filter(|(_, a)| *a != address) {
+        put(settings, &group.layout, *zone, Some(a))?;
+    }
+    // The focused frame last, so it ends focused.
+    if let Some((zone, _)) = group.frames.iter().find(|(_, a)| *a == address) {
+        put(settings, &group.layout, *zone, Some(&address))?;
+    }
+    Ok(group.frames.len())
 }
 
 fn valid_address(a: &str) -> bool {
@@ -486,6 +684,83 @@ pub fn move_focused(settings: &Map<String, Value>, dir: Dir) -> Result<Option<Zo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn custom(name: &str, display: &str, zones: Vec<[f64; 4]>) -> Custom {
+        Custom {
+            name: name.into(),
+            display: display.into(),
+            zones,
+        }
+    }
+
+    #[test]
+    fn own_layouts_are_checked_and_offered_where_they_belong() {
+        let good = custom(
+            "Wide left",
+            "DP-1",
+            vec![[0.0, 0.0, 0.7, 1.0], [0.7, 0.0, 1.0, 1.0]],
+        );
+        assert!(valid_custom(&good));
+        for bad in [
+            custom("halves", "", vec![[0.0, 0.0, 1.0, 1.0]]),
+            custom("", "", vec![[0.0, 0.0, 1.0, 1.0]]),
+            custom("a\"b", "", vec![[0.0, 0.0, 1.0, 1.0]]),
+            custom("x", "DP-1;rm", vec![[0.0, 0.0, 1.0, 1.0]]),
+            custom("x", "", vec![]),
+            custom("x", "", vec![[0.0, 0.0, 1.5, 1.0]]),
+            custom("x", "", vec![[0.5, 0.0, 0.52, 1.0]]),
+            custom("x", "", vec![[0.0, 0.0, 1.0, 1.0]; 9]),
+        ] {
+            assert!(!valid_custom(&bad), "{bad:?}");
+        }
+        let everywhere = custom(
+            "Thirds",
+            "",
+            vec![
+                [0.0, 0.0, 0.33, 1.0],
+                [0.33, 0.0, 0.66, 1.0],
+                [0.66, 0.0, 1.0, 1.0],
+            ],
+        );
+        let own = vec![good.clone(), everywhere];
+        let names = |d| {
+            layouts_for(d, &own)
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect::<Vec<_>>()
+        };
+        assert!(names(Some("DP-1")).contains(&"Wide left".to_string()));
+        assert!(!names(Some("HDMI-A-1")).contains(&"Wide left".to_string()));
+        assert!(names(Some("HDMI-A-1")).contains(&"Thirds".to_string()));
+        assert_eq!(names(None).len(), LAYOUTS.len() + 1);
+    }
+
+    #[test]
+    fn a_frame_belongs_to_its_newest_group() {
+        let g = |frames: &[(usize, &str)]| Group {
+            layout: "halves".into(),
+            frames: frames.iter().map(|(z, a)| (*z, a.to_string())).collect(),
+        };
+        let mut groups = add_group(vec![], g(&[(0, "0xa"), (1, "0xb")]));
+        groups = add_group(groups, g(&[(0, "0xc"), (1, "0xd")]));
+        // 0xb joins a new group: the first is left with one frame, and goes.
+        groups = add_group(groups, g(&[(0, "0xb"), (1, "0xe")]));
+        assert_eq!(groups.len(), 2);
+        let open = ["0xb", "0xc", "0xd", "0xe"].map(String::from);
+        let found = group_of(&groups, "0xb", &open).unwrap();
+        assert_eq!(found.frames, vec![(0, "0xb".into()), (1, "0xe".into())]);
+        // A group with one frame still open isn't a group.
+        assert!(group_of(&groups, "0xc", &["0xc".to_string()]).is_none());
+        assert!(group_of(&groups, "0xa", &open).is_none());
+        for i in 0..20 {
+            groups = add_group(
+                groups,
+                g(&[(0, &format!("0x{i}a")), (1, &format!("0x{i}b"))]),
+            );
+        }
+        assert_eq!(groups.len(), MAX_GROUPS);
+    }
+
     use serde_json::json;
 
     const AREA: Rect = Rect {

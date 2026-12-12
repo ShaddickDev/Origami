@@ -48,6 +48,7 @@ No setup is needed after installing: turn things on from inside the app.
 | `Super` + `Alt` + `.` | Flyout picker for themes and wallpapers (once it's on, on the Themes page) |
 | `Super` + `Ctrl` + `Alt` + arrows | Snap the focused frame to halves, quarters or the whole display (frame organiser) |
 | `Super` + `Ctrl` + `Alt` + `S` | Snap layouts, then fill the rest with your other frames (frame organiser) |
+| `Super` + `Ctrl` + `Alt` + `G` | Put the last snap group back together (frame organiser) |
 
 ### In the app
 
@@ -122,7 +123,8 @@ No setup is needed after installing: turn things on from inside the app.
 - **Flyout picker:** themes and wallpapers from Super + Alt + Period, without
   opening the app.
 - **Frame organiser:** snap a frame to halves, quarters or the whole display,
-  or pick a layout and fill it.
+  or pick a layout (built in or your own) and fill it; snap groups come back
+  together on one key, and on niri the keys set column widths.
 - **Lock screen styles** for Omarchy's own lock screen, and a login theme
   where there's a separate login screen.
 - **Colours from the wallpaper:** Matugen palettes for Origami alone or the

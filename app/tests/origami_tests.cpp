@@ -30,6 +30,7 @@
 #include "motion.h"
 #include "movingbrowser.h"
 #include "origamiclient.h"
+#include "ownlayouts.h"
 #include "prefixkeys.h"
 #include "rail.h"
 #include "search.h"
@@ -837,6 +838,43 @@ private slots:
         catalog->setSourcesShown(false);
         QCOMPARE(catalog->source(), QString());
         QVERIFY(client.calls.last().startsWith("searchCatalog"));
+    }
+
+    void ownSnapLayoutsAreMadeSavedAndRemoved() {
+        // Columns scale to the whole width; the last splits into rows.
+        const auto z = OwnLayouts::zones("2 1", 2);
+        QCOMPARE(z.size(), 3);
+        QCOMPARE(z[0].right(), 2.0 / 3);
+        QCOMPARE(z[2], QRectF(QPointF(2.0 / 3, 0.5), QPointF(1, 1)));
+        QVERIFY(OwnLayouts::zones("50 x", 1).isEmpty());
+        QVERIFY(OwnLayouts::zones("97 3", 1).isEmpty());
+        QVERIFY(OwnLayouts::zones("", 1).isEmpty());
+
+        QTemporaryDir config;
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+        DemoOrigamiClient client;
+        OwnLayouts own(&client);
+        QStringList problems;
+        connect(&own, &OwnLayouts::said, &own, [&](const QString &m, bool p) {
+            if (p)
+                problems << m;
+        });
+        own.nameField()->setText("halves");
+        QVERIFY(!own.add());
+        own.nameField()->setText("Wide left");
+        own.columnsField()->setText("70 30");
+        QVERIFY(own.add());
+        QCOMPARE(problems.size(), 1);
+        const auto saved = OwnLayouts::load();
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(saved[0].name, QString("Wide left"));
+        QCOMPARE(saved[0].zones.size(), 2);
+        own.nameField()->setText("Wide left");
+        QVERIFY(!own.add());
+        QVERIFY(own.removeButton("Wide left"));
+        own.remove("Wide left");
+        QVERIFY(OwnLayouts::load().isEmpty());
+        qunsetenv("XDG_CONFIG_HOME");
     }
 
     void appColoursPickASchemeAndColours() {

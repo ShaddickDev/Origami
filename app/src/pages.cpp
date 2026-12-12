@@ -27,6 +27,7 @@
 #include "settings.h"
 #include "shellcard.h"
 #include "liquidcard.h"
+#include "ownlayouts.h"
 #include "solidapps.h"
 #include "themecatalog.h"
 #include "wallpaperpage.h"
@@ -714,7 +715,9 @@ QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<v
     col->addWidget(moduleRow(client, "origami.organiser", tr("Frame organiser on Super + Ctrl + Alt + arrows"),
                              tr("Snap the focused frame to half the display, then a quarter, or all of it. Down from "
                                 "the whole display puts it back in the middle; Super + T tiles it again. Super + Ctrl + "
-                                "Alt + S shows snap layouts, then offers your other frames to fill the rest.")));
+                                "Alt + S shows snap layouts, then offers your other frames to fill the rest; frames "
+                                "snapped together come back together with Super + Ctrl + Alt + G. On niri the arrows "
+                                "make the focused column narrower, wider, the whole display or half of it.")));
 
     // The displays the frames sit on, dropping down from one line.
     auto *displays = new DisplayManager(client);
@@ -762,6 +765,11 @@ QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<v
             stage->setBorder(s->intValue(k));
     });
     col->addWidget(section(tr("Layout"), stageCard, tr("Drag the gaps and corners right on the picture, or turn the dials.")));
+
+    auto *own = new OwnLayouts(client);
+    own->setObjectName(QStringLiteral("ownLayouts"));
+    QObject::connect(own, &OwnLayouts::said, own, say);
+    col->addWidget(own);
 
     return page(tr("Frames"), tr("Gaps, corners and borders, shaped by hand."), body,
                 tr("Saved as you go, and on your desktop while Frames on your desktop is on."));

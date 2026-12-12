@@ -527,7 +527,11 @@ fn the_organiser_binds_its_keys_and_leaves_no_trace() {
     let file = home.path(".local/state/omarchy/toggles/hypr/origami-organiser.lua");
     home.run(&["module", "add", "origami.organiser"]);
     let lua = fs::read_to_string(&file).unwrap();
-    assert_eq!(lua.matches("hl.bind(").count(), 5, "{lua}");
+    assert_eq!(lua.matches("hl.bind(").count(), 6, "{lua}");
+    assert!(
+        lua.contains("exec_cmd(\"origamid frame group restore\")"),
+        "{lua}"
+    );
     assert!(lua.contains("exec_cmd(\"origami-snap\")"), "{lua}");
     assert!(
         lua.contains("hl.unbind(\"SUPER + CTRL + ALT + LEFT\")"),
@@ -806,6 +810,27 @@ fn lock_styles_reach_hyprlock_and_swaylock_and_leave_no_trace() {
     let text = fs::read_to_string(home.path(".config/swaylock/config")).unwrap();
     assert!(text.contains("indicator-radius=90\n"), "{text}");
     assert!(!home.path(".config/hypr").exists());
+    home.run_on(Some("niri"), &["uninstall"]);
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn the_organiser_sets_niri_column_widths_and_leaves_no_trace() {
+    let home = Home::new(false);
+    let config = home.path(".config/niri/config.kdl");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "binds {\n    Mod+T { spawn \"foot\"; }\n}\n").unwrap();
+    let before = home.snapshot();
+    home.run_on(Some("niri"), &["module", "add", "origami.organiser"]);
+    let kdl = fs::read_to_string(home.path(".config/niri/origami-organiser.kdl")).unwrap();
+    assert!(kdl.contains("Mod+Ctrl+Alt+Up hotkey-overlay-title=\"Column fills the display\" { maximize-column; }"), "{kdl}");
+    assert_eq!(kdl.matches('{').count(), kdl.matches('}').count());
+    assert!(fs::read_to_string(&config)
+        .unwrap()
+        .contains("include \"origami-organiser.kdl\""));
+    assert!(!home.path(".local/state/omarchy").exists());
     home.run_on(Some("niri"), &["uninstall"]);
     let mut after = home.snapshot();
     after.retain(|p, _| !p.starts_with(".config/origami"));

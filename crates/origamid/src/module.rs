@@ -152,6 +152,8 @@ pub enum FileGenerator {
     MangoGlass,
     /// hyprlock's look, for Hyprland without Omarchy: see [`crate::lock`].
     Hyprlock,
+    /// The frame organiser's column keys on niri.
+    NiriOrganiser,
 }
 
 impl FileGenerator {
@@ -164,6 +166,7 @@ impl FileGenerator {
             FileGenerator::MangoFrames => "mango-frames",
             FileGenerator::MangoGlass => "mango-glass",
             FileGenerator::Hyprlock => "hyprlock",
+            FileGenerator::NiriOrganiser => "niri-organiser",
         }
     }
 
@@ -176,6 +179,7 @@ impl FileGenerator {
             FileGenerator::MangoFrames => crate::elsewhere::mango_frames(settings),
             FileGenerator::MangoGlass => crate::elsewhere::mango_glass(settings),
             FileGenerator::Hyprlock => crate::lock::hyprlock(settings, home),
+            FileGenerator::NiriOrganiser => crate::elsewhere::niri_organiser(),
         }
     }
 }
@@ -199,6 +203,8 @@ pub enum BlockGenerator {
     Hyprlock,
     /// swaylock's options, for niri and Mango.
     Swaylock,
+    /// The line in niri's config that brings in the organiser's keys.
+    NiriOrganiser,
 }
 
 impl BlockGenerator {
@@ -213,6 +219,7 @@ impl BlockGenerator {
             BlockGenerator::MangoGlass => "glass",
             BlockGenerator::Hyprlock => "hyprlock",
             BlockGenerator::Swaylock => "swaylock",
+            BlockGenerator::NiriOrganiser => "organiser",
         }
     }
 
@@ -233,6 +240,9 @@ impl BlockGenerator {
             }
             BlockGenerator::Hyprlock => crate::lock::hyprlock_source(settings),
             BlockGenerator::Swaylock => crate::lock::swaylock(settings, home),
+            BlockGenerator::NiriOrganiser => {
+                crate::elsewhere::niri_include(home, "origami-organiser.kdl")
+            }
         }
     }
 }

@@ -181,6 +181,22 @@ pub fn mango_glass(s: &Map<String, Value>) -> String {
     out
 }
 
+/// The frame organiser on niri, which lays windows out in scrolling
+/// columns: Super + Ctrl + Alt + Left and Right make the focused column
+/// narrower or wider, Up fills the display, Down halves it, C centres it.
+pub fn niri_organiser() -> String {
+    format!(
+        "{NIRI_HEAD}// The frame organiser: column widths on Super + Ctrl + Alt.\n\
+         binds {{\n    \
+         Mod+Ctrl+Alt+Left hotkey-overlay-title=\"Narrower column\" {{ set-column-width \"-10%\"; }}\n    \
+         Mod+Ctrl+Alt+Right hotkey-overlay-title=\"Wider column\" {{ set-column-width \"+10%\"; }}\n    \
+         Mod+Ctrl+Alt+Up hotkey-overlay-title=\"Column fills the display\" {{ maximize-column; }}\n    \
+         Mod+Ctrl+Alt+Down hotkey-overlay-title=\"Column takes half\" {{ set-column-width \"50%\"; }}\n    \
+         Mod+Ctrl+Alt+C hotkey-overlay-title=\"Centre the column\" {{ center-column; }}\n\
+         }}\n"
+    )
+}
+
 /// The line at the end of niri's config that includes `file`, or nothing
 /// while there's no config of the user's to add it to.
 pub fn niri_include(home: &Path, file: &str) -> String {

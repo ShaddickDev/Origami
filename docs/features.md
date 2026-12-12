@@ -205,6 +205,21 @@ there; then the other frames on the workspace are offered, one zone at a
 time, to fill the rest. Esc finishes. From a terminal:
 `origamid frame put <layout> <zone> [<address>]`.
 
+**Your own layouts** are made on the Frames page: a name, the columns as
+percentages (such as `60 40`), the last column whole or split in two or
+three, and every display or one by name. They show beside the built-in ones
+in the snap layouts, on the displays they're for.
+
+**Snap groups:** two frames or more placed together from the snap layouts
+are remembered as a group. **Super + Ctrl + Alt + G** puts the last group
+back together, each frame in its zone, after you've moved them about. From a
+terminal: `origamid frame group restore`.
+
+**On niri**, which lays windows out in scrolling columns, the same keys set
+the focused column's width instead: left and right make it narrower or
+wider, up fills the display, down halves it, and C centres it. They live in
+a file of Origami's included from the end of `config.kdl`.
+
 ## Moving wallpapers
 
 Omarchy plays video backgrounds itself, with owe. With "Play moving

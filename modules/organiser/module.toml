@@ -1,9 +1,22 @@
 id = "origami.organiser"
 name = "Frame organiser"
 version = "0.1.0"
-description = "Super + Ctrl + Alt + arrows snap the focused frame to halves, quarters or the whole display; Super + Ctrl + Alt + S opens the snap layouts."
-hosts = ["omarchy", "hyprland"]
+description = "Super + Ctrl + Alt + arrows snap the focused frame to halves, quarters or the whole display (on niri, set its column's width); Super + Ctrl + Alt + S opens the snap layouts and G puts a snap group back together."
+hosts = ["omarchy", "hyprland", "niri"]
 reload = ["hyprland"]
 
 [[hyprland]]
 generator = "organiser"
+hosts = ["omarchy", "hyprland"]
+
+# niri: column widths on the same keys, from a file of Origami's included at
+# the end of config.kdl (only when config.kdl is already there).
+[[generated]]
+file = "~/.config/niri/origami-organiser.kdl"
+generator = "niri-organiser"
+hosts = ["niri"]
+
+[[block]]
+file = "~/.config/niri/config.kdl"
+generator = "niri-organiser"
+hosts = ["niri"]

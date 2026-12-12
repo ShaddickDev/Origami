@@ -88,15 +88,29 @@ int main(int argc, char *argv[]) {
         layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
         layer->setWantsToBeOnActiveScreen(true);
     }
-    QObject::connect(view, &SnapView::put, &app, [preview](const QString &layout, int zone, const QString &address) {
-        if (preview)
-            return;
-        QStringList args{"frame", "put", layout, QString::number(zone)};
-        if (!address.isEmpty())
-            args << address;
-        QProcess::execute(qEnvironmentVariable("ORIGAMID", QStringLiteral("origamid")), args);
+    // What was placed where, to remember as a snap group.
+    QString placedLayout;
+    QStringList placed;
+    const QString focused = frames.isEmpty() ? QString() : frames.first().address;
+    QObject::connect(view, &SnapView::put, &app,
+                     [preview, focused, &placedLayout, &placed](const QString &layout, int zone, const QString &address) {
+                         if (preview)
+                             return;
+                         QStringList args{"frame", "put", layout, QString::number(zone)};
+                         if (!address.isEmpty())
+                             args << address;
+                         QProcess::execute(qEnvironmentVariable("ORIGAMID", QStringLiteral("origamid")), args);
+                         placedLayout = layout;
+                         placed << QStringLiteral("%1=%2").arg(zone).arg(address.isEmpty() ? focused : address);
+                     });
+    // Two frames or more snapped together make a group: Super + Ctrl + Alt +
+    // G puts it back together later.
+    QObject::connect(view, &SnapView::finished, &app, [&placedLayout, &placed] {
+        if (placed.size() >= 2)
+            QProcess::execute(qEnvironmentVariable("ORIGAMID", QStringLiteral("origamid")),
+                              QStringList{"frame", "group", "save", placedLayout} + placed);
+        QCoreApplication::quit();
     });
-    QObject::connect(view, &SnapView::finished, &app, &QCoreApplication::quit);
     // The view grows when it starts offering frames.
     QObject::connect(view, &SnapView::put, &window, [&window, view] {
         QTimer::singleShot(0, &window, [&window, view] { window.resize(view->sizeHint()); });

@@ -326,12 +326,27 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             )?
         }
         ["frame", "here"] => json(&origamid::organiser::frames_here()?)?,
-        ["frame", "layouts"] => json(
-            &origamid::organiser::LAYOUTS
-                .iter()
-                .map(|(n, z)| (n.to_string(), z.to_vec()))
-                .collect::<Vec<_>>(),
-        )?,
+        ["frame", "layouts"] => json(&origamid::organiser::layouts_for(
+            origamid::organiser::focused_display().as_deref(),
+            &origamid::organiser::customs(),
+        ))?,
+        ["frame", "group", "save", layout, frames @ ..] => {
+            let mut parsed = Vec::new();
+            for f in frames {
+                let (zone, address) = f
+                    .split_once('=')
+                    .ok_or_else(|| origamid::error::Error(format!("{f:?} isn't ZONE=ADDRESS")))?;
+                let zone: usize = zone
+                    .parse()
+                    .map_err(|_| origamid::error::Error(format!("{zone:?} isn't a zone number")))?;
+                parsed.push((zone, address.to_string()));
+            }
+            origamid::organiser::save_group(layout, &parsed)?
+        }
+        ["frame", "group", "restore"] => {
+            let n = origamid::organiser::restore_group(&origamid::organiser::saved_settings())?;
+            println!("{n}")
+        }
         ["login", "status"] => json(&origamid::login::status())?,
         ["login", "apply"] => origamid::login::apply(&origamid::ctx::Ctx::from_env()?)?,
         ["login", "remove"] => origamid::login::remove()?,
