@@ -74,6 +74,10 @@ Network calls return a token at once; `Done` carries the answer.
 | `Set(s id)` → `u` | method | Download it (once) and make it the background |
 | `UseSaved(s file)` → `u` | method | Make a downloaded one the background |
 | `MakeTheme(s source, b put_on)` → `u` | method | Fold `collection:<id>:<name>` or `downloaded` into an Omarchy theme; Done's JSON is its id |
+| `ThemeCatalog(s query, s hue, u page, b refresh)` → `u` | method | A page of omarchytheme.com's catalog; Done's JSON is the page |
+| `InstallTheme(s slug, b accepted)` → `u` | method | Install with Omarchy (which puts it on); one with warnings needs `accepted` |
+| `RemoveTheme(s slug)` → `u` | method | Remove a theme Origami installed from the catalog |
+| `ConvertBase16(s file)` → `s` | method | A base16 scheme into an Omarchy theme; returns its id |
 | `MadeThemes()` → `s` | method | The themes Origami made: `id`, `before` |
 | `Saved()` → `s` | method | Downloaded pictures: `id`, `file`, `page`, `current` |
 | `Forget(s id)` | method | Delete a downloaded one (not the background in use) |

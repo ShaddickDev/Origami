@@ -23,6 +23,7 @@
 #include "prefixkeys.h"
 #include "settings.h"
 #include "shellcard.h"
+#include "themecatalog.h"
 #include "wallpaperpage.h"
 #include "specimen.h"
 #include "stage.h"
@@ -294,7 +295,7 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     return page(hello, tr("Here's your desktop at a glance."), body);
 }
 
-QWidget *Pages::themes(OrigamiClient *client) {
+QWidget *Pages::themes(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
@@ -305,8 +306,11 @@ QWidget *Pages::themes(OrigamiClient *client) {
     auto *shelf = new ThemeShelf(client);
     col->addWidget(section(tr("Omarchy's themes"), shelf,
                            tr("Click a theme to put it on. Omarchy applies it, just as from its own switcher.")));
-    col->addWidget(new Ink(tr("More sources are coming: the official extra themes, omarchytheme.com, and themes folded from a wallpaper collection."),
-                           13, QFont::Normal, Ink::Faint));
+    auto *catalog = new ThemeCatalog(client);
+    QObject::connect(catalog, &ThemeCatalog::said, catalog, say);
+    col->addWidget(section(tr("More themes"), catalog,
+                           tr("The community's themes, from omarchytheme.com's catalog. Omarchy installs them, just as "
+                              "from its own menu, and they stay yours.")));
     return page(tr("Themes"), tr("Put on any theme, and Ctrl + Z puts the last one back."), body);
 }
 

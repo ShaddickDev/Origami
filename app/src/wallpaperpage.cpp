@@ -329,7 +329,7 @@ void TileGrid::place() {
 }
 
 // A text field drawn as a strip of paper.
-static QLineEdit *paperField(const QString &placeholder, QWidget *parent) {
+QLineEdit *paperField(const QString &placeholder, QWidget *parent) {
     auto *f = new QLineEdit(parent);
     f->setPlaceholderText(placeholder);
     f->setAccessibleName(placeholder);

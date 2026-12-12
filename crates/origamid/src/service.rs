@@ -290,6 +290,52 @@ impl WallpapersService {
         }))
     }
 
+    /// A page of omarchytheme.com's catalog (most stars first), filtered by
+    /// words and a colour ("blue", or empty). Done's JSON is the page.
+    fn theme_catalog(
+        &self,
+        query: String,
+        hue: String,
+        page: u32,
+        refresh: bool,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            crate::theme_sources::ThemeSources::from_env()?.catalog(&query, &hue, page, refresh)
+        })
+    }
+
+    /// Installs a catalog theme with Omarchy, which puts it on; one with
+    /// warnings needs `accepted`. Done's JSON is the theme's id.
+    fn install_theme(
+        &self,
+        slug: String,
+        accepted: bool,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            crate::theme_sources::ThemeSources::from_env()?.install(&slug, accepted)
+        })
+    }
+
+    /// Removes a theme installed from the catalog. Done's JSON is null.
+    fn remove_theme(
+        &self,
+        slug: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            crate::theme_sources::ThemeSources::from_env()?.remove(&slug)
+        })
+    }
+
+    /// Converts a base16 scheme file into an Omarchy theme; returns its id.
+    fn convert_base16(&self, file: String) -> fdo::Result<String> {
+        crate::theme_sources::ThemeSources::from_env()
+            .and_then(|s| s.convert_base16(std::path::Path::new(&file)))
+            .map_err(failed)
+    }
+
     /// The themes Origami made, as JSON.
     fn made_themes(&self) -> fdo::Result<String> {
         to_json(

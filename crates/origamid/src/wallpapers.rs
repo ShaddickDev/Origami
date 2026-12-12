@@ -168,7 +168,7 @@ fn encode(s: &str) -> String {
 }
 
 /// A JPEG, PNG or WebP, by its first bytes: anything else is not kept.
-fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("jpg")
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -180,14 +180,14 @@ fn picture_kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn curl() -> Result<PathBuf> {
+pub(crate) fn curl() -> Result<PathBuf> {
     env::var_os("ORIGAMI_CURL")
         .map(PathBuf::from)
         .or_else(|| find_in_path("curl"))
         .ok_or_else(|| Error("wallpapers need curl, which isn't installed".into()))
 }
 
-fn base_args(max: u64) -> Vec<String> {
+pub(crate) fn base_args(max: u64) -> Vec<String> {
     [
         "--silent",
         "--show-error",
@@ -214,6 +214,11 @@ fn base_args(max: u64) -> Vec<String> {
 
 /// Fetches one URL, sending the key (if any) on standard input.
 fn get(url: &str, key: Option<&str>, max: u64) -> Result<Vec<u8>> {
+    get_from("Wallhaven", url, key, max)
+}
+
+/// Fetches one URL from a site, named in what goes wrong.
+pub(crate) fn get_from(site: &str, url: &str, key: Option<&str>, max: u64) -> Result<Vec<u8>> {
     let mut args = base_args(max);
     if key.is_some() {
         args.extend(["--header".into(), "@-".into()]);
@@ -235,13 +240,13 @@ fn get(url: &str, key: Option<&str>, max: u64) -> Result<Vec<u8>> {
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(Error(if why.contains("401") {
-            "Wallhaven didn't accept the API key".into()
+            format!("{site} didn't accept the API key")
         } else if why.contains("429") {
-            "Wallhaven asks to slow down: try again in a minute".into()
+            format!("{site} asks to slow down: try again in a minute")
         } else if why.is_empty() {
-            "Wallhaven couldn't be reached".into()
+            format!("{site} couldn't be reached")
         } else {
-            format!("Wallhaven couldn't be reached: {why}")
+            format!("{site} couldn't be reached: {why}")
         }));
     }
     Ok(out.stdout)

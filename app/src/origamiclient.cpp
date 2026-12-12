@@ -612,6 +612,14 @@ void DBusOrigamiClient::wallpaperCall(const QString &method, const QVariantList 
                 setSettingWallpaper({});
             if (kind == "theme")
                 m_makingTheme = false;
+            if (kind.startsWith("catalog")) {
+                emit catalogProblem(reply.error().message());
+                return;
+            }
+            if (kind.startsWith("install:") || kind.startsWith("remove:")) {
+                emit catalogThemeDone(kind.section(':', 1), kind.startsWith("install:"), false, reply.error().message());
+                return;
+            }
             emit wallpaperProblem(reply.error().message());
             return;
         }
@@ -619,6 +627,9 @@ void DBusOrigamiClient::wallpaperCall(const QString &method, const QVariantList 
         if (kind == "page" || kind == "more")
             for (auto it = m_wallpaperTokens.begin(); it != m_wallpaperTokens.end();)
                 it = (it.value() == "page" || it.value() == "more") ? m_wallpaperTokens.erase(it) : std::next(it);
+        if (kind.startsWith("catalog"))
+            for (auto it = m_wallpaperTokens.begin(); it != m_wallpaperTokens.end();)
+                it = it.value().startsWith("catalog") ? m_wallpaperTokens.erase(it) : std::next(it);
         m_wallpaperTokens.insert(reply.value(), kind);
         if (m_early.contains(reply.value())) {
             const Early e = m_early.take(reply.value());
@@ -633,6 +644,18 @@ void DBusOrigamiClient::searchWallpapers(const QString &query, const QString &so
 
 void DBusOrigamiClient::openCollection(qint64 id, int page) {
     wallpaperCall("Collection", {quint64(id), uint(qMax(1, page))}, page > 1 ? "more" : "page");
+}
+
+void DBusOrigamiClient::searchCatalog(const QString &query, const QString &hue, int page, bool refresh) {
+    wallpaperCall("ThemeCatalog", {query, hue, uint(qMax(1, page)), refresh}, page > 1 ? "catalog-more" : "catalog");
+}
+
+void DBusOrigamiClient::installCatalogTheme(const QString &slug, bool accepted) {
+    wallpaperCall("InstallTheme", {slug, accepted}, "install:" + slug);
+}
+
+void DBusOrigamiClient::removeCatalogTheme(const QString &slug) {
+    wallpaperCall("RemoveTheme", {slug}, "remove:" + slug);
 }
 
 void DBusOrigamiClient::makeTheme(const QString &source, bool putOn) {
@@ -721,6 +744,18 @@ void DBusOrigamiClient::onWallpapersDone(uint token, bool ok, const QString &err
         return;
     }
     const QString kind = m_wallpaperTokens.take(token);
+    if (kind == "catalog" || kind == "catalog-more") {
+        if (ok)
+            emit catalogFound(parseCatalogPage(json.toUtf8()), kind == "catalog-more");
+        else
+            emit catalogProblem(error);
+        return;
+    }
+    if (kind.startsWith("install:") || kind.startsWith("remove:")) {
+        emit catalogThemeDone(kind.section(':', 1), kind.startsWith("install:"), ok, error);
+        refreshThemes();
+        return;
+    }
     if (kind == "theme") {
         m_makingTheme = false;
         const QString id = QJsonDocument::fromJson("[" + json.toUtf8() + "]").array().first().toString();
@@ -1229,4 +1264,96 @@ void DemoOrigamiClient::makeTheme(const QString &source, bool putOn) {
     calls << QStringLiteral("makeTheme %1 %2").arg(source, putOn ? "on" : "off");
     QString name = source == "downloaded" ? QStringLiteral("downloads") : source.section(':', 2).toLower();
     emit themeMade("wallhaven-" + name, true, {});
+}
+
+OrigamiClient::CatalogPage OrigamiClient::parseCatalogPage(const QByteArray &json) {
+    CatalogPage out;
+    const QJsonObject o = QJsonDocument::fromJson(json).object();
+    out.page = o.value("page").toInt(1);
+    out.lastPage = o.value("last_page").toInt(1);
+    out.total = o.value("total").toInteger();
+    for (const QJsonValue &v : o.value("themes").toArray()) {
+        const QJsonObject t = v.toObject();
+        CatalogTheme c;
+        c.slug = t.value("slug").toString();
+        c.id = t.value("id").toString();
+        c.name = t.value("name").toString();
+        c.author = t.value("author").toString();
+        c.description = t.value("description").toString();
+        c.repository = t.value("repository").toString();
+        c.hue = t.value("hue").toString();
+        c.preview = t.value("preview").toString();
+        c.stars = t.value("stars").toInteger();
+        c.installed = t.value("installed").toBool();
+        const QJsonObject colors = t.value("colors").toObject();
+        for (auto it = colors.begin(); it != colors.end(); ++it)
+            c.colors.insert(it.key(), QColor(it.value().toString()));
+        for (const QJsonValue &w : t.value("warnings").toArray())
+            c.warnings << w.toString();
+        if (!c.slug.isEmpty())
+            out.themes << c;
+    }
+    return out;
+}
+
+void DemoOrigamiClient::searchCatalog(const QString &query, const QString &hue, int page, bool refresh) {
+    calls << QStringLiteral("searchCatalog %1|%2|%3%4").arg(query, hue).arg(page).arg(refresh ? " refresh" : "");
+    if (demoCatalog.isEmpty()) {
+        const struct {
+            const char *slug, *name, *author, *hue, *bg, *fg, *accent;
+            int stars;
+            bool warn;
+        } made[] = {
+            {"calm-sea", "Calm Sea", "sam", "blue", "#0f1b2a", "#d6e4f0", "#5aa0e6", 412, false},
+            {"ember-glow", "Ember Glow", "kit", "orange", "#1c1210", "#f1dccb", "#f08a3c", 280, true},
+            {"paper-fern", "Paper Fern", "ada", "green", "#f4f1e8", "#2c3328", "#5b8a3a", 196, false},
+            {"night-orchid", "Night Orchid", "lee", "purple", "#17121f", "#e6dcf2", "#b077e0", 133, false},
+            {"salt-flat", "Salt Flat", "noa", "grey", "#eceef0", "#2a2e33", "#6b7580", 88, false},
+            {"red-dune", "Red Dune", "ray", "red", "#22100f", "#f2d6cf", "#e05a47", 61, false},
+        };
+        for (const auto &m : made) {
+            CatalogTheme t;
+            t.slug = m.slug;
+            t.id = m.slug;
+            t.name = m.name;
+            t.author = m.author;
+            t.hue = m.hue;
+            t.stars = m.stars;
+            t.description = QStringLiteral("A made-up theme for the demo.");
+            t.repository = QStringLiteral("https://github.com/%1/omarchy-%2-theme").arg(m.author, m.slug);
+            t.colors = {{"background", QColor(m.bg)}, {"foreground", QColor(m.fg)}, {"accent", QColor(m.accent)},
+                        {"color1", QColor("#e06c75")}, {"color2", QColor("#98c379")}, {"color3", QColor("#e5c07b")},
+                        {"color4", QColor("#61afef")}, {"color5", QColor("#c678dd")}};
+            if (m.warn)
+                t.warnings << QStringLiteral("suspicious file: install.sh");
+            demoCatalog << t;
+        }
+    }
+    CatalogPage out;
+    for (const CatalogTheme &t : demoCatalog)
+        if ((hue.isEmpty() || t.hue == hue) && (query.isEmpty() || t.name.contains(query, Qt::CaseInsensitive)))
+            out.themes << t;
+    out.total = out.themes.size();
+    emit catalogFound(out, page > 1);
+}
+
+void DemoOrigamiClient::installCatalogTheme(const QString &slug, bool accepted) {
+    calls << QStringLiteral("installCatalogTheme %1%2").arg(slug, accepted ? " accepted" : "");
+    for (CatalogTheme &t : demoCatalog)
+        if (t.slug == slug) {
+            if (!t.warnings.isEmpty() && !accepted) {
+                emit catalogThemeDone(slug, true, false, QStringLiteral("it does more than set colours"));
+                return;
+            }
+            t.installed = true;
+        }
+    emit catalogThemeDone(slug, true, true, {});
+}
+
+void DemoOrigamiClient::removeCatalogTheme(const QString &slug) {
+    calls << QStringLiteral("removeCatalogTheme %1").arg(slug);
+    for (CatalogTheme &t : demoCatalog)
+        if (t.slug == slug)
+            t.installed = false;
+    emit catalogThemeDone(slug, false, true, {});
 }

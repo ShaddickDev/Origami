@@ -8,6 +8,7 @@ use std::sync::Arc;
 use origamid::colors::{Colors, Mode};
 use origamid::desktop::Desktop;
 use origamid::made_themes::{MadeThemes, Source};
+use origamid::theme_sources::ThemeSources;
 use origamid::wallpapers::{Sort, Wallpapers};
 use origamid::{compositor, host, service, Ctx, Error, Origami, Result, Session};
 
@@ -44,6 +45,9 @@ const USAGE: &str = "usage:
   origamid serve [--address <dbus address>]   the D-Bus service
   origamid theme make collection:<id>:<name> | downloaded [--put-on]   a theme from wallpapers
   origamid theme made | forget <id>  the themes Origami made
+  origamid theme catalog [words] [--hue blue] [--page N] [--refresh]   omarchytheme.com's themes
+  origamid theme install <slug> [--accept-warnings] | uninstall <slug>   with Omarchy
+  origamid theme convert base16 <scheme.yaml>   a base16 scheme into an Omarchy theme
   origamid uninstall [--keep-wallpapers] [--keep-themes] [--dry-run]   remove Origami and everything it changed";
 
 fn json(value: &impl serde::Serialize) -> Result<()> {
@@ -215,6 +219,33 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
                 MadeThemes::from_env()?.make(&Source::parse(source)?, !rest.is_empty())?
             )
         }
+        ["theme", "catalog", rest @ ..] => {
+            let mut query = Vec::new();
+            let (mut hue, mut page, mut refresh) = (String::new(), 1, false);
+            let mut it = rest.iter();
+            while let Some(a) = it.next() {
+                match *a {
+                    "--hue" => hue = it.next().map(|s| s.to_string()).unwrap_or_default(),
+                    "--page" => page = it.next().and_then(|p| p.parse().ok()).unwrap_or(1),
+                    "--refresh" => refresh = true,
+                    w => query.push(w),
+                }
+            }
+            json(&ThemeSources::from_env()?.catalog(&query.join(" "), &hue, page, refresh)?)?
+        }
+        ["theme", "install", slug, rest @ ..]
+            if rest.is_empty() || rest == ["--accept-warnings"] =>
+        {
+            println!(
+                "{}",
+                ThemeSources::from_env()?.install(slug, !rest.is_empty())?
+            )
+        }
+        ["theme", "uninstall", slug] => ThemeSources::from_env()?.remove(slug)?,
+        ["theme", "convert", "base16", file] => println!(
+            "{}",
+            ThemeSources::from_env()?.convert_base16(std::path::Path::new(file))?
+        ),
         ["theme", "made"] => json(&MadeThemes::from_env()?.list())?,
         ["theme", "forget", id] => MadeThemes::from_env()?.forget(id)?,
         ["wallpaper", "search", rest @ ..] => {

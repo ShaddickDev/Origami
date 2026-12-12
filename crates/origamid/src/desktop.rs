@@ -282,6 +282,30 @@ impl Desktop {
         })
     }
 
+    /// Runs `omarchy theme <verb> <arg>`, which installs a theme from a git
+    /// repository (and puts it on) or removes a user's theme.
+    pub fn omarchy_theme(&self, verb: &str, arg: &str) -> Result<()> {
+        let omarchy = self
+            .omarchy
+            .as_ref()
+            .ok_or_else(|| Error("themes need Omarchy".into()))?;
+        let out = run_output(omarchy, &["theme", verb, arg])
+            .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let mut why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if why.is_empty() {
+            why = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        }
+        let why = why.lines().last().unwrap_or("").to_string();
+        Err(Error(if why.is_empty() {
+            format!("omarchy theme {verb} failed")
+        } else {
+            format!("omarchy theme {verb} failed: {why}")
+        }))
+    }
+
     pub fn set_theme(&self, id: &str) -> Result<()> {
         let omarchy = self
             .omarchy

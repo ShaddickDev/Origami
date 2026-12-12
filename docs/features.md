@@ -63,6 +63,16 @@
   from their pictures or their own colours. Arrows look, Enter puts one on,
   Tab switches to your downloaded wallpapers, Escape closes. Its key is in
   Hyprland only while it runs, and it never takes a key already in use.
+- **More themes:** the Themes page browses omarchytheme.com's catalog of
+  community themes (searched by words and colour, most stars first), with
+  each theme's preview or palette. Omarchy installs the chosen one from its
+  repository (`omarchy theme install`), just as from its own menu. A theme
+  the catalog flags for doing more than set colours shows what it does
+  beside the button that installs it. Origami never installs over a theme
+  of yours, removes only the themes it installed, and leaves installed
+  themes behind when it's removed. Under Advanced, `origamid theme convert
+  base16 <scheme.yaml>` turns a base16 scheme (Tinted Theming's format, or
+  the older one) into an Omarchy theme that keeps its name and author.
 - **Themes from wallpaper collections:** an open Wallhaven collection, or
   your downloaded wallpapers, fold into an Omarchy theme of their own
   (`wallhaven-<name>`): the pictures copied in as its backgrounds and

@@ -20,6 +20,7 @@ pub mod made_themes;
 pub mod module;
 pub mod service;
 pub mod shells;
+pub mod theme_sources;
 pub mod wallpapers;
 
 pub use ctx::Ctx;

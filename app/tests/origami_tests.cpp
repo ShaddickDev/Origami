@@ -28,6 +28,7 @@
 #include "search.h"
 #include "settings.h"
 #include "shellcard.h"
+#include "themecatalog.h"
 #include "wallpaperpage.h"
 #include "specimen.h"
 #include "spotlightview.h"
@@ -886,6 +887,42 @@ private slots:
         QCOMPARE(client.calls.last(), QString("changePackages remove matugen"));
         QVERIFY(card.swatches().isEmpty());
         QVERIFY(said.isEmpty());
+    }
+
+    void catalogThemesShowWhatTheyDoBeforeInstalling() {
+        DemoOrigamiClient client;
+        ThemeCatalog catalog(&client);
+        QSignalSpy said(&catalog, &ThemeCatalog::said);
+        catalog.resize(900, 900);
+        catalog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&catalog));
+        // Asked once it's looked at.
+        QCOMPARE(client.calls.filter("searchCatalog").size(), 1);
+        QCOMPARE(catalog.results()->tiles().size(), 6);
+        QVERIFY(!catalog.detail()->isVisible());
+
+        // One that runs scripts says so, beside the button that installs it.
+        catalog.choose("ember-glow");
+        QVERIFY(catalog.detail()->isVisible());
+        QVERIFY(catalog.warnings().contains("install.sh"));
+        emit catalog.install()->clicked();
+        QCOMPARE(client.calls.last(), QString("installCatalogTheme ember-glow accepted"));
+        QCOMPARE(said.last().first().toString(), QString("Installed Ember Glow and put it on"));
+        QVERIFY(catalog.remove()->isVisible());
+        emit catalog.remove()->clicked();
+        QCOMPARE(client.calls.last(), QString("removeCatalogTheme ember-glow"));
+
+        // One that only sets colours doesn't ask.
+        catalog.choose("calm-sea");
+        QVERIFY(catalog.warnings().isEmpty());
+        QVERIFY(!catalog.remove()->isVisible());
+        emit catalog.install()->clicked();
+        QCOMPARE(client.calls.last(), QString("installCatalogTheme calm-sea"));
+
+        // Colours narrow the list.
+        emit catalog.hues()->picked("green");
+        QCOMPARE(catalog.results()->tiles().size(), 1);
+        QVERIFY(catalog.status().contains("1 theme"));
     }
 
     void flyoutLooksThenPutsOn() {

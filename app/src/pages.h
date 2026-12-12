@@ -16,7 +16,7 @@ public:
     // A quick landing page; `go` turns to another page by its id.
     static QWidget *home(Settings *settings, OrigamiClient *client, const std::function<void(const QString &)> &go);
     // Every Omarchy theme, to put on with a click.
-    static QWidget *themes(OrigamiClient *client);
+    static QWidget *themes(OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *bar(Settings *settings, OrigamiClient *client);
     // `say` puts a message in the toast (true when it's a problem).
     static QWidget *frames(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);

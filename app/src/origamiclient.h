@@ -84,6 +84,20 @@ public:
         QString label;
         qint64 count = 0;
     };
+    // A community theme from omarchytheme.com's catalog.
+    struct CatalogTheme {
+        QString slug, id, name, author, description, repository, hue, preview;
+        qint64 stars = 0;
+        bool installed = false;
+        QMap<QString, QColor> colors;
+        QStringList warnings;
+        QColor color(const QString &key, const QColor &fallback = {}) const { return colors.value(key, fallback); }
+    };
+    struct CatalogPage {
+        int page = 1, lastPage = 1;
+        qint64 total = 0;
+        QList<CatalogTheme> themes;
+    };
     // A custom shell Origami offers, as origamid's Shells1 List() has it.
     struct Shell {
         QString id, name, description, repo, commit, licence;
@@ -103,6 +117,15 @@ public:
     static WallpaperPage parseWallpaperPage(const QByteArray &json, bool *ok = nullptr);
     static QList<SavedWallpaper> parseSavedWallpapers(const QByteArray &json);
     static QList<WallhavenCollection> parseCollections(const QByteArray &json);
+    static CatalogPage parseCatalogPage(const QByteArray &json);
+    // omarchytheme.com's themes: a page of a search, answered as catalogFound
+    // or catalogProblem.
+    virtual void searchCatalog(const QString &query, const QString &hue, int page, bool refresh) = 0;
+    // Installs one with Omarchy (which puts it on), or removes one Origami
+    // installed; catalogThemeDone says how it went. A theme with warnings
+    // needs `accepted`: the user was shown them.
+    virtual void installCatalogTheme(const QString &slug, bool accepted) = 0;
+    virtual void removeCatalogTheme(const QString &slug) = 0;
     // A search (sort: top, latest, random…) or one of the user's collections
     // (collection > 0); the answer arrives as wallpapersFound or wallpaperProblem.
     virtual void searchWallpapers(const QString &query, const QString &sort, int page, const QString &seed) = 0;
@@ -205,6 +228,9 @@ signals:
     void wallhavenAccountChanged();
     void wallpaperSet(const QString &id, bool ok, const QString &error);
     void themeMade(const QString &id, bool ok, const QString &error);
+    void catalogFound(const OrigamiClient::CatalogPage &page, bool more);
+    void catalogProblem(const QString &error);
+    void catalogThemeDone(const QString &slug, bool installed, bool ok, const QString &error);
     // A shell action finished: what it did, or why it couldn't.
     void shellDone(const QString &id, bool ok, const QString &error, const QStringList &report);
     // The terminal installing or removing packages closed.
@@ -281,6 +307,9 @@ public:
     void useSavedWallpaper(const QString &file) override;
     void forgetWallpaper(const QString &id) override;
     void refreshSavedWallpapers() override;
+    void searchCatalog(const QString &query, const QString &hue, int page, bool refresh) override;
+    void installCatalogTheme(const QString &slug, bool accepted) override;
+    void removeCatalogTheme(const QString &slug) override;
     void makeTheme(const QString &source, bool putOn) override;
     void setWallhavenAccount(const QString &username, const QString &key) override;
     void installShell(const QString &id, const QStringList &got) override;
@@ -358,6 +387,10 @@ public:
     void forgetWallpaper(const QString &id) override;
     void setWallhavenAccount(const QString &username, const QString &key) override;
     void makeTheme(const QString &source, bool putOn) override;
+    void searchCatalog(const QString &query, const QString &hue, int page, bool refresh) override;
+    void installCatalogTheme(const QString &slug, bool accepted) override;
+    void removeCatalogTheme(const QString &slug) override;
+    QList<CatalogTheme> demoCatalog;
     // When false, setTheme fails the way Omarchy might.
     bool themesWork = true;
     QStringList calls;

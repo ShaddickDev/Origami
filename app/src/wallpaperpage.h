@@ -14,6 +14,9 @@ class Ink;
 class PaperButton;
 class QLineEdit;
 
+// A text field drawn as a strip of paper.
+QLineEdit *paperField(const QString &placeholder, QWidget *parent);
+
 // One picture: its thumbnail, its size, and whether it's the background.
 // Click, Enter or Space picks it; arrows move between tiles; Delete forgets a
 // downloaded one.
