@@ -640,6 +640,13 @@ impl Origami {
         self.begin()?;
         // Shells first: they keep things outside Origami's folders too.
         let mut report = self.shells_remove_all()?;
+        report.extend(
+            crate::colors::Colors::new(
+                self.ctx.clone(),
+                crate::desktop::Desktop::from_env().with_home(self.ctx.home.clone()),
+            )
+            .leave()?,
+        );
         report.extend(walls.leave(keep_wallpapers)?);
         let ids: Vec<String> = self
             .reg

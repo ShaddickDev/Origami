@@ -204,6 +204,74 @@ impl Desktop {
         }
     }
 
+    /// Switches to one of the user's themes and keeps the picture on screen
+    /// (`OMARCHY_THEME_SKIP_BACKGROUND`): for a theme made from that picture.
+    pub fn set_theme_keeping_background(&self, id: &str) -> Result<()> {
+        let omarchy = self
+            .omarchy
+            .as_ref()
+            .ok_or_else(|| Error("themes need Omarchy".into()))?;
+        if !valid_id(id) {
+            return Err(Error(format!("there is no theme called {id:?}")));
+        }
+        if logged(&format!("omarchy theme set {id} (keeping the background)")) {
+            return Ok(());
+        }
+        let out = Command::new(omarchy)
+            .args(["theme", "set", id])
+            .env("OMARCHY_THEME_SKIP_BACKGROUND", "1")
+            .output()
+            .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(Error(format!("omarchy theme set {id} failed")))
+        }
+    }
+
+    /// Whether the theme in use is a light one.
+    pub fn current_theme_light(&self) -> bool {
+        let dir = self.home.join(".local/state/omarchy/current/theme");
+        if dir.join("light.mode").exists() {
+            return true;
+        }
+        fs::read_to_string(dir.join("colors.toml")).is_ok_and(|t| {
+            t.lines().any(|l| {
+                let l = l.split('#').next().unwrap_or("").trim();
+                l.starts_with("mode") && l.contains("light")
+            })
+        })
+    }
+
+    /// The folder of the user's own themes.
+    pub fn user_themes(&self) -> PathBuf {
+        self.home.join(".config/omarchy/themes")
+    }
+
+    /// Every background a theme has: its own, and those the user added.
+    pub fn theme_backgrounds(&self, id: &str) -> Vec<PathBuf> {
+        if !valid_id(id) {
+            return Vec::new();
+        }
+        let dirs = [
+            self.omarchy_path
+                .join("themes")
+                .join(id)
+                .join("backgrounds"),
+            self.user_themes().join(id).join("backgrounds"),
+            self.home.join(".config/omarchy/backgrounds").join(id),
+        ];
+        let mut out: Vec<PathBuf> = dirs
+            .iter()
+            .flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten())
+            .filter_map(|e| fs::canonicalize(e.path()).ok())
+            .filter(|p| p.is_file())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// Moves Omarchy on to the theme's next background.
     pub fn next_background(&self) -> bool {
         if logged("omarchy theme bg next") {

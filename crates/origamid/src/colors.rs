@@ -1,0 +1,589 @@
+//! Wallpaper colours: a palette Matugen makes from the picture on screen.
+//!
+//! - **Origami:** only Origami takes the colours. The palette is written to
+//!   Origami's state folder (`wallpaper-colors.toml`), which the app, the
+//!   bar and Spotlight read in place of the Omarchy theme's.
+//! - **Everything:** Origami makes an Omarchy theme, `origami-wallpaper`,
+//!   from the palette and the backgrounds of the theme that was in use, and
+//!   switches to it, keeping the picture on screen. Picking another theme
+//!   turns this off (that choice wins); turning it off, or removing Origami,
+//!   goes back to the theme from before and deletes the made one.
+//!
+//! The palette follows the wallpaper: `origamid serve` watches Omarchy's
+//! `current` folder and remakes it when the background changes. UI colours
+//! are Material roles; the terminal hues are the usual red, green and so on,
+//! leaned a little toward the wallpaper's accent so they belong with it.
+//! `ORIGAMI_MATUGEN` names another matugen (tests).
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::ctx::Ctx;
+use crate::desktop::{find_in_path, Desktop};
+use crate::error::{fail, At, Error, Result};
+
+pub const THEME: &str = "origami-wallpaper";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Off,
+    Origami,
+    Everything,
+}
+
+impl Mode {
+    pub fn parse(s: &str) -> Result<Mode> {
+        Ok(match s {
+            "off" => Mode::Off,
+            "origami" => Mode::Origami,
+            "everything" => Mode::Everything,
+            _ => {
+                return fail(format!(
+                    "{s:?}: wallpaper colours are off, origami or everything"
+                ))
+            }
+        })
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Remembered {
+    #[serde(default)]
+    mode: Mode,
+    /// The picture the palette was made from.
+    #[serde(default)]
+    source: Option<PathBuf>,
+    /// The theme to go back to from Everything, and whether it was light.
+    #[serde(default)]
+    previous_theme: Option<String>,
+    #[serde(default)]
+    light: bool,
+    /// Everything has switched to the made theme.
+    #[serde(default)]
+    applied: bool,
+    /// Matugen was installed for this, so it may go when this is off.
+    #[serde(default)]
+    installed_matugen: bool,
+}
+
+/// What the app shows.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Status {
+    pub mode: Mode,
+    pub matugen: bool,
+    pub source: Option<PathBuf>,
+    /// The palette in use, by Omarchy key.
+    pub palette: BTreeMap<String, String>,
+}
+
+pub struct Colors {
+    ctx: Ctx,
+    desktop: Desktop,
+}
+
+fn matugen() -> Option<PathBuf> {
+    env::var_os("ORIGAMI_MATUGEN")
+        .map(PathBuf::from)
+        .or_else(|| find_in_path("matugen"))
+}
+
+fn is_video(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "gif"
+        )
+    })
+}
+
+fn hex(c: &str) -> Option<(f64, f64, f64)> {
+    let c = c.strip_prefix('#')?;
+    if c.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(c, 16).ok()?;
+    Some((
+        ((v >> 16) & 255) as f64 / 255.0,
+        ((v >> 8) & 255) as f64 / 255.0,
+        (v & 255) as f64 / 255.0,
+    ))
+}
+
+fn to_hex((r, g, b): (f64, f64, f64)) -> String {
+    let c = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", c(r), c(g), c(b))
+}
+
+fn hue_of((r, g, b): (f64, f64, f64)) -> f64 {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    if d < 1e-9 {
+        return 0.0;
+    }
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h * 60.0
+}
+
+fn from_hsl(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match (h.rem_euclid(360.0) / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    (r + m, g + m, b + m)
+}
+
+/// A usual terminal hue, leaned toward the accent's by at most 15 degrees,
+/// at a lightness that reads on the background.
+fn harmonized(hue: f64, accent: f64, light: bool) -> String {
+    let mut d = (accent - hue).rem_euclid(360.0);
+    if d > 180.0 {
+        d -= 360.0;
+    }
+    let lean = d.signum() * (d.abs() / 2.0).min(15.0);
+    let l = if light { 0.40 } else { 0.68 };
+    to_hex(from_hsl(hue + lean, 0.60, l))
+}
+
+/// Matugen's roles → an Omarchy colors.toml palette.
+pub fn palette_from(matugen_json: &Value, light: bool) -> Result<BTreeMap<String, String>> {
+    let scheme = if light { "light" } else { "dark" };
+    let role = |name: &str| -> Result<String> {
+        matugen_json
+            .pointer(&format!("/colors/{name}/{scheme}/color"))
+            .and_then(Value::as_str)
+            .filter(|c| hex(c).is_some())
+            .map(|c| c.to_ascii_lowercase())
+            .ok_or_else(|| Error(format!("Matugen gave no {name} colour")))
+    };
+    let mut p = BTreeMap::new();
+    p.insert("mode".into(), scheme.to_string());
+    for (key, name) in [
+        ("accent", "primary"),
+        ("background", "surface"),
+        ("foreground", "on_surface"),
+        ("selection", "primary_container"),
+        ("selection_foreground", "on_primary_container"),
+        ("muted", "outline"),
+        ("dark_background", "surface_container_lowest"),
+        ("lighter_background", "surface_container_high"),
+        ("dark_foreground", "on_surface_variant"),
+        ("red", "error"),
+    ] {
+        p.insert(key.to_string(), role(name)?);
+    }
+    let accent = hue_of(hex(&p["accent"]).unwrap_or((0.5, 0.5, 0.5)));
+    for (key, hue) in [
+        ("orange", 28.0),
+        ("yellow", 48.0),
+        ("green", 125.0),
+        ("cyan", 185.0),
+        ("blue", 218.0),
+        ("magenta", 295.0),
+    ] {
+        p.insert(key.to_string(), harmonized(hue, accent, light));
+    }
+    Ok(p)
+}
+
+fn toml_text(p: &BTreeMap<String, String>) -> String {
+    let mut out = String::from("# Made by Origami from the wallpaper with Matugen.\n");
+    for (k, v) in p {
+        out.push_str(&format!("{k} = \"{v}\"\n"));
+    }
+    out
+}
+
+impl Colors {
+    pub fn new(ctx: Ctx, desktop: Desktop) -> Colors {
+        Colors { ctx, desktop }
+    }
+
+    pub fn from_env() -> Result<Colors> {
+        let ctx = Ctx::from_env()?;
+        let desktop = Desktop::from_env().with_home(ctx.home.clone());
+        Ok(Colors::new(ctx, desktop))
+    }
+
+    fn state_file(&self) -> PathBuf {
+        self.ctx.state.join("wallpaper-colors.json")
+    }
+
+    /// The palette Origami alone reads, in Origami mode.
+    pub fn published(&self) -> PathBuf {
+        self.ctx.state.join("wallpaper-colors.toml")
+    }
+
+    fn theme_dir(&self) -> PathBuf {
+        self.desktop.user_themes().join(THEME)
+    }
+
+    fn load(&self) -> Remembered {
+        fs::read(self.state_file())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, r: &Remembered) -> Result<()> {
+        fs::create_dir_all(&self.ctx.state).at(&self.ctx.state)?;
+        let f = self.state_file();
+        fs::write(&f, serde_json::to_vec_pretty(r)?).at(&f)
+    }
+
+    pub fn status(&self) -> Status {
+        let r = self.load();
+        let file = match r.mode {
+            Mode::Origami => self.published(),
+            Mode::Everything => self.theme_dir().join("colors.toml"),
+            Mode::Off => PathBuf::new(),
+        };
+        let palette = fs::read_to_string(file)
+            .ok()
+            .and_then(|t| toml::from_str::<BTreeMap<String, String>>(&t).ok())
+            .unwrap_or_default();
+        Status {
+            mode: r.mode,
+            matugen: matugen().is_some(),
+            source: r.source,
+            palette,
+        }
+    }
+
+    /// Makes a palette from a picture.
+    pub fn palette(&self, picture: &Path, light: bool) -> Result<BTreeMap<String, String>> {
+        let matugen = matugen()
+            .ok_or_else(|| Error("wallpaper colours need Matugen, which isn't installed".into()))?;
+        // An empty config, so the user's own Matugen templates never run.
+        fs::create_dir_all(&self.ctx.cache).at(&self.ctx.cache)?;
+        let config = self.ctx.cache.join("matugen.toml");
+        fs::write(&config, "[config]\n").at(&config)?;
+        let mut child = Command::new(matugen)
+            .arg("image")
+            .arg(picture)
+            .args([
+                "--mode",
+                if light { "light" } else { "dark" },
+                "--json",
+                "hex",
+                "--dry-run",
+                "--source-color-index",
+                "0",
+                "--config",
+            ])
+            .arg(&config)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| Error(format!("could not run matugen: {e}")))?;
+        let started = Instant::now();
+        loop {
+            if child.try_wait()?.is_some() {
+                break;
+            }
+            if started.elapsed() > Duration::from_secs(60) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return fail("Matugen took too long with that picture");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let out = child.wait_with_output()?;
+        let v: Value = serde_json::from_slice(&out.stdout)
+            .map_err(|_| Error("Matugen couldn't read that picture".into()))?;
+        palette_from(&v, light)
+    }
+
+    /// Turns wallpaper colours off, or on for Origami or everything. `got`
+    /// names packages the app just installed for it (matugen).
+    pub fn set_mode(&self, mode: Mode, got: &[String]) -> Result<Vec<String>> {
+        let mut r = self.load();
+        if got.iter().any(|g| g == "matugen") {
+            r.installed_matugen = true;
+        }
+        let mut report = Vec::new();
+        if mode != Mode::Off && matugen().is_none() {
+            return fail("wallpaper colours need Matugen, which isn't installed");
+        }
+        // Leaving Everything: back to the theme from before.
+        if r.mode == Mode::Everything && mode != Mode::Everything {
+            report.extend(self.leave_theme(&mut r)?);
+        }
+        if mode == Mode::Everything && r.mode != Mode::Everything {
+            let now = self.desktop.current_theme().filter(|t| t != THEME);
+            r.light = self.desktop.current_theme_light();
+            r.previous_theme = now;
+            r.applied = false;
+        }
+        r.mode = mode;
+        r.source = None;
+        let _ = fs::remove_file(self.published());
+        self.save(&r)?;
+        if mode == Mode::Off {
+            report.push("wallpaper colours are off".into());
+            return Ok(report);
+        }
+        report.extend(self.sync(true)?);
+        Ok(report)
+    }
+
+    fn leave_theme(&self, r: &mut Remembered) -> Result<Vec<String>> {
+        let mut report = Vec::new();
+        if r.applied && self.desktop.current_theme().as_deref() == Some(THEME) {
+            if let Some(back) = r.previous_theme.clone() {
+                self.desktop.set_theme(&back)?;
+                report.push(format!("back to the theme {back}"));
+            }
+        }
+        let dir = self.theme_dir();
+        if dir.exists() {
+            fs::remove_dir_all(&dir).at(&dir)?;
+            report.push(format!("deleted {}", self.ctx.show(&dir)));
+        }
+        r.applied = false;
+        r.previous_theme = None;
+        Ok(report)
+    }
+
+    /// Remakes the palette if the wallpaper changed (or always, with `force`).
+    pub fn sync(&self, force: bool) -> Result<Vec<String>> {
+        let mut r = self.load();
+        if r.mode == Mode::Off || matugen().is_none() {
+            return Ok(Vec::new());
+        }
+        // Another theme was picked while everything followed the wallpaper:
+        // that choice wins.
+        if r.mode == Mode::Everything
+            && r.applied
+            && self.desktop.current_theme().as_deref() != Some(THEME)
+        {
+            let dir = self.theme_dir();
+            let _ = fs::remove_dir_all(&dir);
+            r = Remembered {
+                installed_matugen: r.installed_matugen,
+                ..Default::default()
+            };
+            self.save(&r)?;
+            return Ok(vec![
+                "another theme was picked, so wallpaper colours are off".into(),
+            ]);
+        }
+        let Some(picture) = self.desktop.current_background() else {
+            return Ok(Vec::new());
+        };
+        if !force && r.source.as_ref() == Some(&picture) {
+            return Ok(Vec::new());
+        }
+        // Remembered even when nothing comes of it, so it isn't tried again.
+        r.source = Some(picture.clone());
+        self.save(&r)?;
+        if is_video(&picture) {
+            return Ok(vec!["the background is a video, so the colours stay".into()]);
+        }
+        let light = match r.mode {
+            Mode::Everything => r.light,
+            _ => self.desktop.current_theme_light(),
+        };
+        let palette = self.palette(&picture, light)?;
+        let text = toml_text(&palette);
+        match r.mode {
+            Mode::Origami => {
+                let f = self.published();
+                let tmp = f.with_extension("tmp");
+                fs::write(&tmp, &text).at(&tmp)?;
+                fs::rename(&tmp, &f).at(&f)?;
+                Ok(vec![format!("colours from {}", self.ctx.show(&picture))])
+            }
+            Mode::Everything => {
+                let dir = self.theme_dir();
+                fs::create_dir_all(&dir).at(&dir)?;
+                fs::write(dir.join("colors.toml"), &text).at(&dir)?;
+                if !r.applied {
+                    self.link_backgrounds(r.previous_theme.as_deref(), &picture)?;
+                }
+                self.desktop.set_theme_keeping_background(THEME)?;
+                r.applied = true;
+                self.save(&r)?;
+                Ok(vec![format!(
+                    "the theme {THEME} now takes its colours from {}",
+                    self.ctx.show(&picture)
+                )])
+            }
+            Mode::Off => Ok(Vec::new()),
+        }
+    }
+
+    /// The made theme cycles through the old theme's backgrounds, and has
+    /// at least the one on screen.
+    fn link_backgrounds(&self, from: Option<&str>, on_screen: &Path) -> Result<()> {
+        let dir = self.theme_dir().join("backgrounds");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).at(&dir)?;
+        let mut pictures = from
+            .map(|t| self.desktop.theme_backgrounds(t))
+            .unwrap_or_default();
+        if !pictures.iter().any(|p| p == on_screen) {
+            pictures.push(on_screen.to_path_buf());
+        }
+        for p in pictures {
+            if let Some(name) = p.file_name() {
+                let link = dir.join(name);
+                if !link.exists() {
+                    std::os::unix::fs::symlink(&p, &link).at(&link)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Matugen, when Origami installed it, it's off, and nothing needs it.
+    pub fn leftovers(&self) -> Vec<String> {
+        let r = self.load();
+        if !r.installed_matugen || r.mode != Mode::Off {
+            return Vec::new();
+        }
+        match crate::shells::unneeded_packages() {
+            Some(u) if u.contains("matugen") => vec!["matugen".into()],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Before uninstalling: back to the theme from before, without the made one.
+    pub fn leave(&self) -> Result<Vec<String>> {
+        let mut r = self.load();
+        let mut report = self.leave_theme(&mut r)?;
+        if r.installed_matugen && matugen().is_some() {
+            report.push("Matugen was installed for wallpaper colours: `sudo pacman -Rns matugen` removes it".into());
+        }
+        Ok(report)
+    }
+}
+
+/// Follows the wallpaper and the theme: remakes the palette whenever
+/// Omarchy's `current` folder changes, until the process ends. `changed` is
+/// told when something was remade. Watches the nearest folder that exists,
+/// so Omarchy coming later is noticed too.
+pub fn follow(home: &Path, colors: &dyn Fn() -> Result<Colors>, changed: &dyn Fn()) {
+    use rustix::event::{poll, PollFd, PollFlags};
+    use rustix::fs::inotify;
+    let current = home.join(".local/state/omarchy/current");
+    loop {
+        let Ok(fd) = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)
+        else {
+            return;
+        };
+        let mut watched = current.clone();
+        while !watched.exists() {
+            match watched.parent() {
+                Some(p) => watched = p.to_path_buf(),
+                None => return,
+            }
+        }
+        let there = watched == current;
+        let flags = inotify::WatchFlags::CREATE
+            | inotify::WatchFlags::MOVED_TO
+            | inotify::WatchFlags::CLOSE_WRITE
+            | inotify::WatchFlags::DELETE_SELF
+            | inotify::WatchFlags::MOVE_SELF;
+        if inotify::add_watch(&fd, &watched, flags).is_err() {
+            return;
+        }
+        let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
+        // Waits for a change, then lets a burst (a theme switch writes many
+        // files) settle before remaking once.
+        let wait = |timeout: Option<&rustix::event::Timespec>| -> bool {
+            let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+            matches!(poll(&mut fds, timeout), Ok(n) if n > 0)
+        };
+        let mut relevant = false;
+        let settle = rustix::event::Timespec {
+            tv_sec: 0,
+            tv_nsec: 400_000_000,
+        };
+        if !wait(None) {
+            continue;
+        }
+        loop {
+            let mut reader = inotify::Reader::new(&fd, &mut buf);
+            while let Ok(e) = reader.next() {
+                let name = e
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if !there || matches!(name.as_str(), "background" | "theme.name" | "theme") {
+                    relevant = true;
+                }
+            }
+            if !wait(Some(&settle)) {
+                break;
+            }
+        }
+        if there && relevant {
+            if let Ok(c) = colors() {
+                if c.sync(false).is_ok_and(|r| !r.is_empty()) {
+                    changed();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn material_roles_become_omarchy_keys() {
+        let mut colors = serde_json::Map::new();
+        for (role, c) in [
+            ("primary", "#ffb3ae"),
+            ("surface", "#1a1111"),
+            ("on_surface", "#f1dedd"),
+            ("primary_container", "#733330"),
+            ("on_primary_container", "#ffdad7"),
+            ("outline", "#a08c8a"),
+            ("surface_container_lowest", "#140c0b"),
+            ("surface_container_high", "#322827"),
+            ("on_surface_variant", "#d8c2bf"),
+            ("error", "#ffb4ab"),
+        ] {
+            colors.insert(
+                role.into(),
+                serde_json::json!({"dark": {"color": c}, "light": {"color": "#FFFFFF"}}),
+            );
+        }
+        let v = serde_json::json!({ "colors": colors });
+        let p = palette_from(&v, false).unwrap();
+        assert_eq!(p["accent"], "#ffb3ae");
+        assert_eq!(p["background"], "#1a1111");
+        assert_eq!(p["mode"], "dark");
+        // Green stays green, leaned at most 15° toward the pink accent.
+        let g = hue_of(hex(&p["green"]).unwrap());
+        assert!((110.0..=126.0).contains(&g), "{g}");
+        assert_eq!(palette_from(&v, true).unwrap()["accent"], "#ffffff");
+        assert!(palette_from(&serde_json::json!({}), false).is_err());
+    }
+}

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use std::sync::Arc;
 
+use origamid::colors::{Colors, Mode};
 use origamid::desktop::Desktop;
 use origamid::wallpapers::{Sort, Wallpapers};
 use origamid::{compositor, host, service, Ctx, Error, Origami, Result, Session};
@@ -37,6 +38,8 @@ const USAGE: &str = "usage:
   origamid wallpaper saved | forget <id>
   origamid wallpaper account [set <username> (key on stdin) | clear]
   origamid wallpaper collections | collection <id>
+  origamid colors status | sync | leftovers
+  origamid colors set off|origami|everything [--got matugen]   wallpaper colours
   origamid serve [--address <dbus address>]   the D-Bus service
   origamid uninstall [--keep-wallpapers] [--dry-run]   remove Origami and everything it changed";
 
@@ -216,6 +219,24 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             json(&Wallpapers::from_env()?.search(&query.join(" "), sort, page, None)?)?
         }
         ["wallpaper", "set", id] => println!("{}", Wallpapers::from_env()?.set(id)?.display()),
+        ["colors", "status"] => json(&Colors::from_env()?.status())?,
+        ["colors", "set", mode, rest @ ..] => {
+            let got: Vec<String> = match rest {
+                [] => Vec::new(),
+                ["--got", list @ ..] => list.iter().map(|s| s.to_string()).collect(),
+                _ => return Ok(false),
+            };
+            print(
+                &Colors::from_env()?.set_mode(Mode::parse(mode)?, &got)?,
+                false,
+            )
+        }
+        ["colors", "sync"] => print(&Colors::from_env()?.sync(true)?, false),
+        ["colors", "leftovers"] => {
+            for p in Colors::from_env()?.leftovers() {
+                println!("{p}");
+            }
+        }
         ["wallpaper", "saved"] => json(&Wallpapers::from_env()?.saved())?,
         ["wallpaper", "forget", id] => Wallpapers::from_env()?.forget(id)?,
         ["wallpaper", "collections"] => json(&Wallpapers::from_env()?.collections()?)?,

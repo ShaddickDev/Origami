@@ -228,7 +228,7 @@ fn installed_packages(names: &[String]) -> BTreeSet<String> {
 /// (`pacman -Qdtq`): the app installs a shell's missing packages that way, so
 /// once the shell is gone pacman itself says they're free to go. None when
 /// pacman can't say (or in tests).
-fn unneeded_packages() -> Option<BTreeSet<String>> {
+pub(crate) fn unneeded_packages() -> Option<BTreeSet<String>> {
     if std::env::var_os("ORIGAMI_FAKE_PACKAGES").is_some() {
         return None;
     }

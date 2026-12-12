@@ -46,6 +46,7 @@ pub const DESKTOP_INTERFACE: &str = "io.github.shaddickdev.Origami.Desktop1";
 pub const MODULES_INTERFACE: &str = "io.github.shaddickdev.Origami.Modules1";
 pub const SHELLS_INTERFACE: &str = "io.github.shaddickdev.Origami.Shells1";
 pub const WALLPAPERS_INTERFACE: &str = "io.github.shaddickdev.Origami.Wallpapers1";
+pub const COLORS_INTERFACE: &str = "io.github.shaddickdev.Origami.Colors1";
 
 pub struct CompositorService {
     backend: Arc<dyn Backend>,
@@ -316,6 +317,51 @@ impl WallpapersService {
     ) -> zbus::Result<()>;
 }
 
+pub struct ColorsService;
+
+#[interface(name = "io.github.shaddickdev.Origami.Colors1")]
+impl ColorsService {
+    /// The mode, whether Matugen is there, the picture and the palette, as JSON.
+    fn status(&self) -> fdo::Result<String> {
+        to_json(&crate::colors::Colors::from_env().map_err(failed)?.status())
+    }
+
+    /// off, origami or everything; `got` names packages just installed for
+    /// it. Returns at once; ColorsChanged says how it went.
+    fn set_mode(
+        &self,
+        mode: String,
+        got: Vec<String>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let mode = crate::colors::Mode::parse(&mode).map_err(failed)?;
+        let emitter = emitter.into_owned();
+        thread::spawn(move || {
+            let done = crate::colors::Colors::from_env().and_then(|c| c.set_mode(mode, &got));
+            let (ok, error) = match done {
+                Ok(_) => (true, String::new()),
+                Err(e) => (false, e.0),
+            };
+            let _ = zbus::block_on(ColorsService::colors_changed(&emitter, ok, error));
+        });
+        Ok(())
+    }
+
+    /// Matugen, when Origami installed it and nothing needs it now.
+    fn leftovers(&self) -> fdo::Result<Vec<String>> {
+        Ok(crate::colors::Colors::from_env()
+            .map_err(failed)?
+            .leftovers())
+    }
+
+    #[zbus(signal)]
+    async fn colors_changed(
+        emitter: &SignalEmitter<'_>,
+        ok: bool,
+        error: String,
+    ) -> zbus::Result<()>;
+}
+
 pub struct ShellsService;
 
 /// Shell work that takes a while (fetching and building, removing) on its
@@ -480,6 +526,7 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
             .serve_at(PATH, ModulesService)
             .serve_at(PATH, ShellsService)
             .serve_at(PATH, WallpapersService::default())
+            .serve_at(PATH, ColorsService)
             .build()
             .await?;
         // Never wait in the queue for the name: a second origamid exits.
@@ -497,6 +544,15 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
         _ => Err(Error("another origamid is already running".into())),
     })?;
     let emitter = SignalEmitter::new(&conn, PATH).map_err(dbus)?.into_owned();
+    // Wallpaper colours follow the wallpaper while origamid runs.
+    if let Ok(ctx) = Ctx::from_env() {
+        let colors = emitter.clone();
+        thread::spawn(move || {
+            crate::colors::follow(&ctx.home, &crate::colors::Colors::from_env, &|| {
+                let _ = zbus::block_on(ColorsService::colors_changed(&colors, true, String::new()));
+            })
+        });
+    }
     let result = watch(backend.as_ref(), &emitter);
     drop(conn);
     result
