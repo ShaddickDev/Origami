@@ -1,12 +1,32 @@
 id = "origami.lock"
 name = "Lock screen style"
 version = "0.1.0"
-description = "Pick how Omarchy's lock screen looks, from the Lock screen page. Unlocking stays Omarchy's own."
-hosts = ["omarchy"]
+description = "Pick how the lock screen looks, from the Lock screen page. Unlocking stays the locker's own."
+hosts = ["omarchy", "hyprland", "niri", "mango"]
 
-# A marked [lock] block at the end of your own shell.toml, which wins over
-# the theme's. Turning the module off takes out only that block. Omarchy's
-# shell watches the file, so nothing needs reloading.
+# Omarchy: a marked [lock] block at the end of your own shell.toml, which
+# wins over the theme's. Turning the module off takes out only that block.
+# Omarchy's shell watches the file, so nothing needs reloading.
 [[block]]
 file = "~/.config/omarchy/shell.toml"
 generator = "lock"
+hosts = ["omarchy"]
+
+# Hyprland without Omarchy: hyprlock's look in a file of Origami's, sourced
+# from the end of hyprlock.conf. hyprlock reads it each time it locks.
+[[generated]]
+file = "~/.config/hypr/origami-hyprlock.conf"
+generator = "hyprlock"
+hosts = ["hyprland"]
+
+[[block]]
+file = "~/.config/hypr/hyprlock.conf"
+generator = "hyprlock"
+hosts = ["hyprland"]
+
+# niri and Mango: swaylock's colours and ring, as a marked block at the end
+# of its config, whose later options win.
+[[block]]
+file = "~/.config/swaylock/config"
+generator = "swaylock"
+hosts = ["niri", "mango"]

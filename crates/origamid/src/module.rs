@@ -150,6 +150,8 @@ pub enum FileGenerator {
     NiriGlass,
     MangoFrames,
     MangoGlass,
+    /// hyprlock's look, for Hyprland without Omarchy: see [`crate::lock`].
+    Hyprlock,
 }
 
 impl FileGenerator {
@@ -161,6 +163,7 @@ impl FileGenerator {
             FileGenerator::NiriGlass => "niri-glass",
             FileGenerator::MangoFrames => "mango-frames",
             FileGenerator::MangoGlass => "mango-glass",
+            FileGenerator::Hyprlock => "hyprlock",
         }
     }
 
@@ -172,6 +175,7 @@ impl FileGenerator {
             FileGenerator::NiriGlass => crate::elsewhere::niri_glass(settings),
             FileGenerator::MangoFrames => crate::elsewhere::mango_frames(settings),
             FileGenerator::MangoGlass => crate::elsewhere::mango_glass(settings),
+            FileGenerator::Hyprlock => crate::lock::hyprlock(settings, home),
         }
     }
 }
@@ -191,6 +195,10 @@ pub enum BlockGenerator {
     NiriGlass,
     MangoFrames,
     MangoGlass,
+    /// The line in hyprlock.conf that sources Origami's hyprlock file.
+    Hyprlock,
+    /// swaylock's options, for niri and Mango.
+    Swaylock,
 }
 
 impl BlockGenerator {
@@ -203,6 +211,8 @@ impl BlockGenerator {
             BlockGenerator::NiriGlass => "glass",
             BlockGenerator::MangoFrames => "frames",
             BlockGenerator::MangoGlass => "glass",
+            BlockGenerator::Hyprlock => "hyprlock",
+            BlockGenerator::Swaylock => "swaylock",
         }
     }
 
@@ -221,6 +231,8 @@ impl BlockGenerator {
             BlockGenerator::MangoGlass => {
                 crate::elsewhere::mango_source(home, "origami-glass.conf")
             }
+            BlockGenerator::Hyprlock => crate::lock::hyprlock_source(settings),
+            BlockGenerator::Swaylock => crate::lock::swaylock(settings, home),
         }
     }
 }
@@ -778,6 +790,10 @@ impl Origami {
         {
             let file = self.ctx.expand(&g.file)?;
             let text = g.generator.render(&settings, &self.ctx.home);
+            // Nothing to say (a locker's own look): no file at all.
+            if text.is_empty() {
+                continue;
+            }
             self.store
                 .write_file(&m.id, &file, text.as_bytes(), 0o644)?;
             report.push(format!("wrote {}", self.ctx.show(&file)));

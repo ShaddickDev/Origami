@@ -35,16 +35,21 @@ impl fmt::Display for Compositor {
     }
 }
 
+/// A variable that's set to something.
+fn set(name: &str) -> bool {
+    env::var_os(name).is_some_and(|v| !v.is_empty())
+}
+
 /// Which compositor this session runs on, from what each one sets in the
 /// environment of the programs it starts.
 pub fn detect() -> Compositor {
-    if env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+    if set("HYPRLAND_INSTANCE_SIGNATURE") {
         return Compositor::Hyprland;
     }
-    if env::var_os("NIRI_SOCKET").is_some() {
+    if set("NIRI_SOCKET") {
         return Compositor::Niri;
     }
-    if env::var_os("MANGO_INSTANCE_SIGNATURE").is_some() {
+    if set("MANGO_INSTANCE_SIGNATURE") {
         return Compositor::Mango;
     }
     let desktop = env::var("XDG_CURRENT_DESKTOP")

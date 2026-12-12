@@ -168,6 +168,12 @@ markers, so the theme's colours still apply and unlocking (password or
 fingerprint) stays Omarchy's. Turning the style off takes out only that
 block; anything else you keep in the file stays as you left it.
 
+Without Omarchy the same styles go to the locker there is, in the theme's
+colours: **hyprlock** on Hyprland (Origami's `~/.config/hypr/origami-hyprlock.conf`,
+sourced from a marked line at the end of `hyprlock.conf`) and **swaylock**
+on niri and Mango (a marked block of options at the end of
+`~/.config/swaylock/config`). "The locker's own" leaves either alone.
+
 The boot screen that unlocks the drive needs nothing from Origami: Omarchy
 recolours it from the theme on every `omarchy theme set`, and every theme
 Origami puts on (picked, installed, made from wallpapers or from wallpaper

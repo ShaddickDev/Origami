@@ -56,22 +56,8 @@ impl Home {
             .env_remove("XDG_STATE_HOME")
             .env_remove("XDG_DATA_HOME")
             .env_remove("XDG_CACHE_HOME")
-            .envs(match compositor {
-                Some("niri") => vec![("NIRI_SOCKET", "/nonexistent/niri.sock")],
-                Some("mango") => vec![("MANGO_INSTANCE_SIGNATURE", "/nonexistent/mango.sock")],
-                _ => vec![],
-            })
             .env("ORIGAMI_NIRI_VERSION", "niri 26.04")
-            .env_remove(if compositor.is_some() {
-                "HYPRLAND_INSTANCE_SIGNATURE"
-            } else {
-                "ORIGAMI_UNSET"
-            })
-            .env_remove(if compositor == Some("mango") {
-                "NIRI_SOCKET"
-            } else {
-                "ORIGAMI_UNSET"
-            })
+            .envs(session(compositor))
             .output()
             .unwrap();
         assert!(
@@ -128,6 +114,29 @@ impl Home {
 
 const FLAG: &str = ".local/state/omarchy/toggles/bar-off";
 const AUTOSTART: &str = ".config/autostart/origami-bar.desktop";
+
+/// The session variables for a compositor: its own set, the others' cleared
+/// (an empty value is no compositor, as origamid reads them). `None` keeps
+/// the environment the tests run in.
+fn session(compositor: Option<&str>) -> Vec<(&'static str, &'static str)> {
+    let Some(c) = compositor else {
+        return vec![];
+    };
+    let mut vars = vec![
+        ("HYPRLAND_INSTANCE_SIGNATURE", ""),
+        ("NIRI_SOCKET", ""),
+        ("MANGO_INSTANCE_SIGNATURE", ""),
+        ("XDG_CURRENT_DESKTOP", ""),
+    ];
+    let own = match c {
+        "hyprland" => ("HYPRLAND_INSTANCE_SIGNATURE", "origami-test"),
+        "niri" => ("NIRI_SOCKET", "/nonexistent/niri.sock"),
+        _ => ("MANGO_INSTANCE_SIGNATURE", "/nonexistent/mango.sock"),
+    };
+    vars.retain(|(k, _)| *k != own.0);
+    vars.push(own);
+    vars
+}
 
 #[test]
 fn shipped_bar_is_offered() {
@@ -758,4 +767,47 @@ fn no_config_of_their_own_means_no_line_in_it() {
     assert!(!home.path(".config/niri/config.kdl").exists());
     home.run_on(Some("niri"), &["uninstall"]);
     assert!(!home.path(".config/niri").exists());
+}
+
+#[test]
+fn lock_styles_reach_hyprlock_and_swaylock_and_leave_no_trace() {
+    // Hyprland without Omarchy: hyprlock sources Origami's file.
+    let home = Home::new(false);
+    let conf = home.path(".config/hypr/hyprlock.conf");
+    fs::create_dir_all(conf.parent().unwrap()).unwrap();
+    fs::write(&conf, "general {\n    hide_cursor = true\n}\n").unwrap();
+    let before = home.snapshot();
+    home.settings(r#"{"lock.style": "outline"}"#);
+    home.run_on(Some("hyprland"), &["module", "add", "origami.lock"]);
+    let text = fs::read_to_string(&conf).unwrap();
+    assert!(text.starts_with("general {"), "{text}");
+    assert!(
+        text.contains("source = ~/.config/hypr/origami-hyprlock.conf"),
+        "{text}"
+    );
+    let look = fs::read_to_string(home.path(".config/hypr/origami-hyprlock.conf")).unwrap();
+    assert!(look.contains("outline_thickness = 3"), "{look}");
+    assert!(!home.path(".config/omarchy/shell.toml").exists());
+    // The locker's own look: nothing of Origami's.
+    home.settings(r#"{"lock.style": "omarchy"}"#);
+    home.run_on(Some("hyprland"), &["module", "sync"]);
+    assert!(!home.path(".config/hypr/origami-hyprlock.conf").exists());
+    assert!(!fs::read_to_string(&conf).unwrap().contains("origami"));
+    home.run_on(Some("hyprland"), &["uninstall"]);
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
+
+    // niri: swaylock's config, made if it wasn't there and gone again after.
+    let home = Home::new(false);
+    let before = home.snapshot();
+    home.settings(r#"{"lock.style": "glass"}"#);
+    home.run_on(Some("niri"), &["module", "add", "origami.lock"]);
+    let text = fs::read_to_string(home.path(".config/swaylock/config")).unwrap();
+    assert!(text.contains("indicator-radius=90\n"), "{text}");
+    assert!(!home.path(".config/hypr").exists());
+    home.run_on(Some("niri"), &["uninstall"]);
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
 }

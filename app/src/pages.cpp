@@ -845,8 +845,9 @@ QWidget *Pages::lock(Settings *s, OrigamiClient *client) {
     col->setSpacing(14);
 
     col->addWidget(moduleRow(client, "origami.lock", tr("Origami's lock screen style"),
-                             tr("Adds a short block to your shell.toml for Omarchy's lock screen. Unlocking, with a "
-                                "password or a fingerprint, stays Omarchy's own. Turning it off takes the block out.")));
+                             tr("Styles the lock screen you have: Omarchy's, hyprlock on Hyprland, or swaylock on "
+                                "niri and Mango. Unlocking, with a password or a fingerprint, stays the locker's own. "
+                                "Turning it off puts the locker's own look back.")));
 
     auto *style = new SpecimenPicker;
     style->setAccessibleName(tr("Lock screen style"));

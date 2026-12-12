@@ -93,6 +93,15 @@ fn theme_colours(home: &Path) -> Map<String, Value> {
     out
 }
 
+/// One of the theme's colours as `rrggbb` (no `#`), or `fallback`.
+pub fn theme_hex(home: &Path, key: &str, fallback: &str) -> String {
+    theme_colours(home)
+        .get(key)
+        .and_then(Value::as_str)
+        .map(|v| v.trim_start_matches('#').to_lowercase())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
 /// The colours apps are drawn in.
 pub struct Palette {
     pub light: bool,

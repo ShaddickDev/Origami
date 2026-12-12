@@ -25,7 +25,7 @@ QString Settings::appSchemeName(const QString &scheme) {
 
 QString Settings::lockStyleName(const QString &style) {
     if (style == "omarchy")
-        return tr("Omarchy's own");
+        return tr("The locker's own");
     if (style == "paper")
         return tr("Paper");
     if (style == "outline")
