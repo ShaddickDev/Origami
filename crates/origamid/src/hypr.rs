@@ -191,6 +191,11 @@ fn organiser() -> String {
             "hl.unbind(\"{keys}\")\nhl.bind(\"{keys}\", hl.dsp.exec_cmd(\"origamid frame move {dir}\"), {{ description = \"{what}\" }})\n"
         ));
     }
+    // The snap-layout picker.
+    let keys = "SUPER + CTRL + ALT + S";
+    out.push_str(&format!(
+        "hl.unbind(\"{keys}\")\nhl.bind(\"{keys}\", hl.dsp.exec_cmd(\"origami-snap\"), {{ description = \"Snap layouts\" }})\n"
+    ));
     out
 }
 

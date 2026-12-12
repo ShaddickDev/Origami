@@ -156,6 +156,13 @@ zones keep the Frames page's gaps and leave room for bars. A tiled frame
 floats to take its zone; Super + T tiles it again. From a terminal:
 `origamid frame move left|right|up|down`.
 
+**Super + Ctrl + Alt + S** opens the snap layouts (`origami-snap`): halves,
+thirds, a wide left, a wide middle, quarters, and one side stacked. Pick a
+zone with the arrows and Enter, or a click, and the focused frame goes
+there; then the other frames on the workspace are offered, one zone at a
+time, to fill the rest. Esc finishes. From a terminal:
+`origamid frame put <layout> <zone> [<address>]`.
+
 ## Moving wallpapers
 
 Omarchy plays video backgrounds itself, with owe. With "Play moving

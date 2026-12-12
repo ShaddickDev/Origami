@@ -572,7 +572,8 @@ QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<v
                              tr("Use these gaps, corners and borders. Turning it off puts back Omarchy's own.")));
     col->addWidget(moduleRow(client, "origami.organiser", tr("Frame organiser on Super + Ctrl + Alt + arrows"),
                              tr("Snap the focused frame to half the display, then a quarter, or all of it. Down from "
-                                "the whole display puts it back in the middle; Super + T tiles it again.")));
+                                "the whole display puts it back in the middle; Super + T tiles it again. Super + Ctrl + "
+                                "Alt + S shows snap layouts, then offers your other frames to fill the rest.")));
 
     // The displays the frames sit on, dropping down from one line.
     auto *displays = new DisplayManager(client);

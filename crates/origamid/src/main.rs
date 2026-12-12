@@ -50,6 +50,8 @@ const USAGE: &str = "usage:
   origamid theme made | forget <id>  the themes Origami made
   origamid migrate omagami [--dry-run]   bring an old Omagami setup's settings over
   origamid frame move left|right|up|down   move the focused frame through its display's zones
+  origamid frame layouts | here            the snap layouts, and the frames on this workspace
+  origamid frame put <layout> <zone> [<address>]   put a frame (the focused one) in a layout's zone
   origamid extras font|icons [set <name>]   the monospace font and icon set, through Omarchy
   origamid profile list | save <name> | load <name> | forget <name>   whole setups
   origamid liquid status | rebuild   Origami Liquid against the running Hyprland
@@ -286,6 +288,24 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
         ["profile", "forget", name @ ..] => {
             origamid::extras::Profiles::from_env()?.forget(&name.join(" "))?
         }
+        ["frame", "put", layout, zone, rest @ ..] => {
+            let zone: usize = zone
+                .parse()
+                .map_err(|_| origamid::error::Error(format!("{zone:?} isn't a zone number")))?;
+            origamid::organiser::put(
+                &origamid::organiser::saved_settings(),
+                layout,
+                zone,
+                rest.first().copied(),
+            )?
+        }
+        ["frame", "here"] => json(&origamid::organiser::frames_here()?)?,
+        ["frame", "layouts"] => json(
+            &origamid::organiser::LAYOUTS
+                .iter()
+                .map(|(n, z)| (n.to_string(), z.to_vec()))
+                .collect::<Vec<_>>(),
+        )?,
         ["liquid", "status"] => json(&origamid::liquid::Liquid::from_env()?.status())?,
         ["liquid", "rebuild"] => print(&origamid::liquid::rebuild_and_reapply()?, false),
         ["theme", "made"] => json(&MadeThemes::from_env()?.list())?,

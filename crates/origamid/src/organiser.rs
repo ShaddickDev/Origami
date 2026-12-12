@@ -206,6 +206,214 @@ pub fn commands(address: &str, floating: bool, to: Rect) -> Vec<String> {
     out
 }
 
+/// The snap layouts the picker offers: each zone as fractions of the
+/// display (left, top, right, bottom).
+pub const LAYOUTS: &[(&str, &[[f64; 4]])] = &[
+    ("halves", &[[0.0, 0.0, 0.5, 1.0], [0.5, 0.0, 1.0, 1.0]]),
+    (
+        "thirds",
+        &[
+            [0.0, 0.0, 1.0 / 3.0, 1.0],
+            [1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0],
+            [2.0 / 3.0, 0.0, 1.0, 1.0],
+        ],
+    ),
+    (
+        "wide-left",
+        &[[0.0, 0.0, 2.0 / 3.0, 1.0], [2.0 / 3.0, 0.0, 1.0, 1.0]],
+    ),
+    (
+        "wide-middle",
+        &[
+            [0.0, 0.0, 0.25, 1.0],
+            [0.25, 0.0, 0.75, 1.0],
+            [0.75, 0.0, 1.0, 1.0],
+        ],
+    ),
+    (
+        "quarters",
+        &[
+            [0.0, 0.0, 0.5, 0.5],
+            [0.5, 0.0, 1.0, 0.5],
+            [0.0, 0.5, 0.5, 1.0],
+            [0.5, 0.5, 1.0, 1.0],
+        ],
+    ),
+    (
+        "side-stack",
+        &[
+            [0.0, 0.0, 0.5, 1.0],
+            [0.5, 0.0, 1.0, 0.5],
+            [0.5, 0.5, 1.0, 1.0],
+        ],
+    ),
+];
+
+/// A zone of a layout in the display's free area: gaps at the display's
+/// edges, half an inner gap on each side between zones.
+pub fn layout_rect(f: [f64; 4], area: Rect, outer: f64, inner: f64) -> Rect {
+    let x0 = area.x + outer;
+    let y0 = area.y + outer;
+    let w = (area.w - 2.0 * outer).max(1.0);
+    let h = (area.h - 2.0 * outer).max(1.0);
+    let edge = |start: f64, size: f64, frac: f64, lead: bool| {
+        let at = start + (size * frac).round();
+        if frac <= 0.0 || frac >= 1.0 {
+            at
+        } else if lead {
+            at + (inner / 2.0).ceil()
+        } else {
+            at - (inner / 2.0).floor()
+        }
+    };
+    let (l, t) = (edge(x0, w, f[0], true), edge(y0, h, f[1], true));
+    let (r, b) = (edge(x0, w, f[2], false), edge(y0, h, f[3], false));
+    Rect {
+        x: l,
+        y: t,
+        w: (r - l).max(1.0),
+        h: (b - t).max(1.0),
+    }
+}
+
+pub fn layout(name: &str) -> Result<&'static [[f64; 4]]> {
+    LAYOUTS
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, z)| *z)
+        .ok_or_else(|| Error(format!("{name:?} isn't a snap layout")))
+}
+
+fn valid_address(a: &str) -> bool {
+    a.len() > 2
+        && a.len() <= 20
+        && a.starts_with("0x")
+        && a[2..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A frame the picker can offer to fill a zone.
+#[derive(Clone, Debug, serde::Serialize, PartialEq)]
+pub struct Frame {
+    pub address: String,
+    pub class: String,
+    pub title: String,
+    pub focused: bool,
+}
+
+/// The frames on the focused frame's workspace, the focused one first.
+pub fn frames_here() -> Result<Vec<Frame>> {
+    let win = hyprctl_json("activewindow")?;
+    let focused = win
+        .get("address")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let ws = win
+        .get("workspace")
+        .and_then(|w| w.get("id"))
+        .and_then(Value::as_i64);
+    let clients = hyprctl_json("clients")?;
+    let mut out: Vec<Frame> = clients
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| {
+            c.get("workspace")
+                .and_then(|w| w.get("id"))
+                .and_then(Value::as_i64)
+                == ws
+        })
+        .filter(|c| c.get("mapped").and_then(Value::as_bool).unwrap_or(true))
+        .filter_map(|c| {
+            let address = c.get("address")?.as_str()?.to_string();
+            valid_address(&address).then(|| Frame {
+                focused: address == focused,
+                address,
+                class: c
+                    .get("class")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(60)
+                    .collect(),
+                title: c
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(120)
+                    .collect(),
+            })
+        })
+        .collect();
+    out.sort_by_key(|f| !f.focused);
+    Ok(out)
+}
+
+/// Puts a frame (the focused one when `address` is None) in a layout's zone
+/// on the focused frame's display.
+pub fn put(
+    settings: &Map<String, Value>,
+    name: &str,
+    zone: usize,
+    address: Option<&str>,
+) -> Result<()> {
+    let zones = layout(name)?;
+    let f = *zones
+        .get(zone)
+        .ok_or_else(|| Error(format!("the {name} layout has {} zones", zones.len())))?;
+    let active = hyprctl_json("activewindow")?;
+    let monitor_id = active.get("monitor").and_then(Value::as_i64);
+    let target = match address {
+        Some(a) if valid_address(a) => a.to_string(),
+        Some(_) => return fail("that isn't a frame's address"),
+        None => active
+            .get("address")
+            .and_then(Value::as_str)
+            .filter(|a| valid_address(a))
+            .ok_or_else(|| Error("no frame is focused".into()))?
+            .to_string(),
+    };
+    let clients = hyprctl_json("clients")?;
+    let floating = clients
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|c| c.get("address").and_then(Value::as_str) == Some(target.as_str()))
+        .ok_or_else(|| Error("that frame has gone".into()))?
+        .get("floating")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let monitors = hyprctl_json("monitors")?;
+    let monitor = monitors
+        .as_array()
+        .and_then(|a| {
+            a.iter()
+                .find(|m| m.get("id").and_then(Value::as_i64) == monitor_id)
+        })
+        .ok_or_else(|| Error("couldn't find the display".into()))?;
+    let area =
+        free_area(monitor).ok_or_else(|| Error("Hyprland didn't say the display's size".into()))?;
+    let (outer, inner) = gaps(settings);
+    let mut cmds = commands(&target, floating, layout_rect(f, area, outer, inner));
+    cmds.push(format!("hl.dsp.focus({{ window = \"address:{target}\" }})"));
+    let batch = cmds
+        .iter()
+        .map(|c| format!("dispatch {c}"))
+        .collect::<Vec<_>>()
+        .join(" ; ");
+    let ok = std::process::Command::new("hyprctl")
+        .args(["--batch", &batch])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok {
+        Ok(())
+    } else {
+        fail("Hyprland didn't move the frame")
+    }
+}
+
 /// Origami's saved settings, for the gaps.
 pub fn saved_settings() -> Map<String, Value> {
     crate::ctx::Ctx::from_env()
@@ -339,6 +547,42 @@ mod tests {
                 h: 1920.0
             })
         );
+    }
+
+    #[test]
+    fn layouts_tile_the_display_with_even_gaps() {
+        for (name, zones) in LAYOUTS {
+            let rects: Vec<Rect> = zones
+                .iter()
+                .map(|f| layout_rect(*f, AREA, 10.0, 6.0))
+                .collect();
+            for r in &rects {
+                assert!(
+                    r.x >= AREA.x + 10.0 && r.x + r.w <= AREA.x + AREA.w - 10.0,
+                    "{name} {r:?}"
+                );
+                assert!(
+                    r.y >= AREA.y + 10.0 && r.y + r.h <= AREA.y + AREA.h - 10.0,
+                    "{name} {r:?}"
+                );
+            }
+            for (i, a) in rects.iter().enumerate() {
+                for b in &rects[i + 1..] {
+                    let apart_x = b.x - (a.x + a.w) >= 6.0 || a.x - (b.x + b.w) >= 6.0;
+                    let apart_y = b.y - (a.y + a.h) >= 6.0 || a.y - (b.y + b.h) >= 6.0;
+                    assert!(apart_x || apart_y, "{name}: {a:?} and {b:?} touch");
+                }
+            }
+        }
+        let halves = layout("halves").unwrap();
+        // A frame put in a half by the picker counts as that half for the keys.
+        assert!(layout_rect(halves[0], AREA, 10.0, 5.0).near(&zone_rect(
+            Zone::Left,
+            AREA,
+            10.0,
+            5.0
+        )));
+        assert!(layout("spiral").is_err());
     }
 
     #[test]

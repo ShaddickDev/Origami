@@ -6,6 +6,7 @@
 #include "barview.h"
 #include "hotkey.h"
 #include "settings.h"
+#include "snapview.h"
 #include "style.h"
 #include "theme.h"
 
@@ -34,6 +35,44 @@ class BarTests : public QObject {
     }
 
 private slots:
+    void snapPicksAZoneThenFillsTheRest() {
+        SnapView v;
+        v.setLayouts({{"halves", {QRectF(0, 0, 0.5, 1), QRectF(0.5, 0, 0.5, 1)}},
+                      {"thirds", {QRectF(0, 0, 1. / 3, 1), QRectF(1. / 3, 0, 1. / 3, 1), QRectF(2. / 3, 0, 1. / 3, 1)}}});
+        v.setFrames({{"0x1", "Terminal", "~", true}, {"0x2", "Browser", "Docs", false}, {"0x3", "Editor", "notes", false}});
+        v.resize(v.sizeHint());
+        v.show();
+        QSignalSpy put(&v, &SnapView::put);
+        QSignalSpy done(&v, &SnapView::finished);
+        // Right three times: past the halves into the thirds' second zone.
+        for (int i = 0; i < 3; ++i)
+            QTest::keyClick(&v, Qt::Key_Right);
+        QCOMPARE(v.layoutIndex(), 1);
+        QCOMPARE(v.zoneIndex(), 1);
+        QTest::keyClick(&v, Qt::Key_Return);
+        QCOMPARE(put.size(), 1);
+        QCOMPARE(put[0], QVariantList({"thirds", 1, QString()}));
+        QVERIFY(v.isFilling());
+        QCOMPARE(v.fillingZone(), 0);
+        QTest::keyClick(&v, Qt::Key_Down);
+        QTest::keyClick(&v, Qt::Key_Return);
+        QCOMPARE(put[1], QVariantList({"thirds", 0, "0x3"}));
+        QCOMPARE(v.fillingZone(), 2);
+        // A click on the last frame left fills the last zone, and it's done.
+        v.resize(v.sizeHint());
+        QTest::mouseClick(&v, Qt::LeftButton, {}, v.frameRowRect(0).center().toPoint());
+        QCOMPARE(put[2], QVariantList({"thirds", 2, "0x2"}));
+        QCOMPARE(done.size(), 1);
+    }
+
+    void snapClosesOnEscape() {
+        SnapView v;
+        v.setLayouts({{"halves", {QRectF(0, 0, 0.5, 1), QRectF(0.5, 0, 0.5, 1)}}});
+        QSignalSpy done(&v, &SnapView::finished);
+        QTest::keyClick(&v, Qt::Key_Escape);
+        QCOMPARE(done.size(), 1);
+    }
+
     void initTestCase() {
         m_theme = new Theme(m_dir.filePath("theme"), this);
         Style::get().install(m_theme, nullptr);
