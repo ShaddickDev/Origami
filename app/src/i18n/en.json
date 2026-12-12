@@ -339,6 +339,7 @@
   "Origami's bar": "Origami's bar",
   "Origami's bar: style, position, autohide": "Origami's bar: style, position, autohide",
   "Origami's lock screen style": "Origami's lock screen style",
+  "Origami's login screen": "Origami's login screen",
   "Other apps": "Other apps",
   "Outline": "Outline",
   "Page Up / Down": "Page Up / Down",
@@ -490,6 +491,7 @@
   "Your Wallhaven collections": "Your Wallhaven collections",
   "Your desktop at a glance": "Your desktop at a glance",
   "Your desktop will show up here": "Your desktop will show up here",
+  "Your theme's colours on the login screen, with the time and one field for the password. Asks for admin rights; turning it off puts SDDM's own choice back.": "Your theme's colours on the login screen, with the time and one field for the password. Asks for admin rights; turning it off puts SDDM's own choice back.",
   "by %1 · ★ %2 · %3": "by %1 · ★ %2 · %3",
   "days": {
     "one": "day",

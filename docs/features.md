@@ -146,6 +146,15 @@ recolours it from the theme on every `omarchy theme set`, and every theme
 Origami puts on (picked, installed, made from wallpapers or from wallpaper
 colours) goes through that.
 
+A separate login screen is offered only where there is one: SDDM is the
+login manager and the drive isn't encrypted (with an encrypted drive, the
+drive's password at boot is the login). Then "Origami's login screen" puts
+Origami's SDDM theme on it in the colours of your theme, asking for admin
+rights. The only thing done as root is the small `origami-login` helper,
+which writes `/etc/sddm.conf.d/50-origami.conf` and the theme's colours, and
+deletes just those two when the switch goes off or Origami is uninstalled.
+From a terminal: `origamid login status|apply|remove`.
+
 ## Frame organiser
 
 With the organiser on (Frames page), **Super + Ctrl + Alt + arrows** snap

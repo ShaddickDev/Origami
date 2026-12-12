@@ -127,6 +127,26 @@ impl DesktopService {
         crate::extras::set(&self.desktop, k, &name).map_err(failed)
     }
 
+    /// Whether the login screen can take Origami's theme, and whether it has.
+    fn login_status(&self) -> fdo::Result<String> {
+        to_json(&crate::login::status())
+    }
+
+    /// Puts Origami's theme on the login screen, or SDDM's own back
+    /// (`on` false). Asks for admin rights; slow while the dialog is open.
+    async fn set_login(&self, on: bool) -> fdo::Result<()> {
+        let done = std::thread::spawn(move || {
+            if on {
+                crate::login::apply(&Ctx::from_env()?)
+            } else {
+                crate::login::remove()
+            }
+        })
+        .join()
+        .unwrap_or_else(|_| Err(Error("the login screen couldn't be changed".into())));
+        done.map_err(failed)
+    }
+
     fn profiles(&self) -> fdo::Result<Vec<String>> {
         Ok(crate::extras::Profiles::from_env().map_err(failed)?.list())
     }

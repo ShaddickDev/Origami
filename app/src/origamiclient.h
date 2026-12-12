@@ -167,6 +167,15 @@ public:
     // "font" or "icons": choiceFound answers; setChoice says how it went in choiceDone.
     virtual void refreshChoice(const QString &kind) = 0;
     virtual void setChoice(const QString &kind, const QString &name) = 0;
+    // The login screen: whether it's Origami's to theme, and whether it is.
+    struct LoginStatus {
+        bool offered = false, active = false, encrypted = false;
+        QString whyNot;
+    };
+    const LoginStatus &login() const { return m_login; }
+    virtual void refreshLogin() = 0;
+    // Asks for admin rights; loginDone says how it went.
+    virtual void setLogin(bool on) = 0;
     // Whole setups, saved and loaded again; profileDone says how each went.
     const QStringList &profiles() const { return m_profiles; }
     virtual void refreshProfiles() = 0;
@@ -271,6 +280,8 @@ signals:
     void choiceFound(const QString &kind, const OrigamiClient::Choice &choice);
     void choiceDone(const QString &kind, bool ok, const QString &error);
     void profilesChanged();
+    void loginChanged();
+    void loginDone(bool on, bool ok, const QString &error);
     void profileDone(const QString &what, const QString &name, bool ok, const QString &error);
     void collectionsChanged();
     void wallhavenAccountChanged();
@@ -328,6 +339,11 @@ protected:
     bool m_omagamiPending = false;
     bool m_hasPexelsKey = false;
     QStringList m_profiles;
+    LoginStatus m_login;
+    void setLoginStatus(const LoginStatus &l) {
+        m_login = l;
+        emit loginChanged();
+    }
     void setProfiles(const QStringList &p) {
         if (p == m_profiles)
             return;
@@ -388,6 +404,8 @@ public:
     void refreshChoice(const QString &kind) override;
     void setChoice(const QString &kind, const QString &name) override;
     void refreshProfiles() override;
+    void refreshLogin() override;
+    void setLogin(bool on) override;
     void saveProfile(const QString &name) override;
     void loadProfile(const QString &name) override;
     void forgetProfile(const QString &name) override;
@@ -480,6 +498,8 @@ public:
     void refreshChoice(const QString &kind) override;
     void setChoice(const QString &kind, const QString &name) override;
     void refreshProfiles() override;
+    void refreshLogin() override;
+    void setLogin(bool on) override;
     void saveProfile(const QString &name) override;
     void loadProfile(const QString &name) override;
     void forgetProfile(const QString &name) override;
@@ -495,6 +515,12 @@ public:
     void migrateOmagami() override;
     void setDemoOmagami(bool pending) { setOmagamiPending(pending); }
     QString demoFont = QStringLiteral("JetBrainsMono Nerd Font"), demoIcons = QStringLiteral("Papercraft");
+    void setDemoLogin(bool offered, bool encrypted) {
+        LoginStatus l;
+        l.offered = offered;
+        l.encrypted = encrypted;
+        setLoginStatus(l);
+    }
     // Liquid's state in the demo: ready, missing, stale, restart or unknown.
     void setDemoLiquid(const QString &state, bool canRebuild = true);
     // Whether the demo's rebuild finishes at once (tests) or stays busy.

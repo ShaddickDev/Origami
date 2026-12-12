@@ -384,6 +384,7 @@ void DBusOrigamiClient::connected() {
     refreshWallhavenAccount();
     refreshColors();
     refreshLiquid();
+    refreshLogin();
     {
         QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "HasPexelsKey");
         auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
@@ -787,6 +788,28 @@ void DBusOrigamiClient::setChoice(const QString &kind, const QString &name) {
     });
 }
 
+void DBusOrigamiClient::refreshLogin() {
+    askDesktop(this, "LoginStatus", {}, 5000, [this](const QDBusMessage &reply, const QString &error) {
+        if (!error.isEmpty() || reply.arguments().isEmpty())
+            return;
+        const QJsonObject o = QJsonDocument::fromJson(reply.arguments().first().toString().toUtf8()).object();
+        LoginStatus l;
+        l.offered = o["offered"].toBool();
+        l.active = o["active"].toBool();
+        l.encrypted = o["encrypted"].toBool();
+        l.whyNot = o["why_not"].toString();
+        setLoginStatus(l);
+    });
+}
+
+void DBusOrigamiClient::setLogin(bool on) {
+    // The admin dialog can stay open a while.
+    askDesktop(this, "SetLogin", {on}, 300000, [this, on](const QDBusMessage &, const QString &error) {
+        emit loginDone(on, error.isEmpty(), error);
+        refreshLogin();
+    });
+}
+
 void DBusOrigamiClient::refreshProfiles() {
     askDesktop(this, "Profiles", {}, 5000, [this](const QDBusMessage &reply, const QString &error) {
         if (error.isEmpty() && !reply.arguments().isEmpty())
@@ -1072,6 +1095,9 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
     setDemoLiquid(qEnvironmentVariable("ORIGAMI_DEMO_LIQUID", QStringLiteral("ready")));
     // ORIGAMI_DEMO_OMAGAMI=1 shows the card that brings an Omagami setup over.
     setOmagamiPending(qEnvironmentVariableIntValue("ORIGAMI_DEMO_OMAGAMI") == 1);
+    // ORIGAMI_DEMO_LOGIN=1 shows a login screen Origami can theme; otherwise
+    // the demo's drive is encrypted, as on Omarchy.
+    setDemoLogin(qEnvironmentVariableIntValue("ORIGAMI_DEMO_LOGIN") == 1, qEnvironmentVariableIntValue("ORIGAMI_DEMO_LOGIN") != 1);
     State s;
     s.compositor = "hyprland";
     s.monitors = {{"DP-1", QRect(0, 0, 2560, 1440), true, "2"}, {"HDMI-A-1", QRect(2560, 180, 1920, 1080), false, "6"}};
@@ -1648,4 +1674,14 @@ void DemoOrigamiClient::forgetProfile(const QString &name) {
     p.removeAll(name);
     setProfiles(p);
     emit profileDone("forget", name, true, {});
+}
+
+void DemoOrigamiClient::refreshLogin() {}
+
+void DemoOrigamiClient::setLogin(bool on) {
+    calls << QStringLiteral("setLogin %1").arg(on);
+    LoginStatus l = login();
+    l.active = on;
+    setLoginStatus(l);
+    emit loginDone(on, true, {});
 }

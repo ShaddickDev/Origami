@@ -788,6 +788,9 @@ impl Origami {
             } else if walls.saved().iter().any(|s| s.current) {
                 lines.push("put back the background from before Origami".into());
             }
+            if crate::login::is_active() {
+                lines.push("put SDDM's own login screen back (asks for admin rights)".into());
+            }
             for d in own.iter().filter(|d| d.exists()) {
                 lines.push(format!("delete {}", self.ctx.show(d)));
             }
@@ -797,6 +800,19 @@ impl Origami {
             return Ok(vec!["Origami is not installed; nothing to remove".into()]);
         }
         self.begin()?;
+        // The login screen is the system's: put SDDM's own choice back.
+        if crate::login::is_active() {
+            let mut lines = Vec::new();
+            match crate::login::remove() {
+                Ok(()) => lines.push("put SDDM's own login screen back".to_string()),
+                Err(e) => lines.push(format!(
+                    "note: the login screen: {e}; run origamid login remove"
+                )),
+            }
+            for l in lines {
+                eprintln!("{l}");
+            }
+        }
         // Shells first: they keep things outside Origami's folders too.
         let mut report = self.shells_remove_all()?;
         report.extend(

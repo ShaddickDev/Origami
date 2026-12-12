@@ -1,0 +1,10 @@
+[SddmGreeterTheme]
+Name=Origami
+Description=Origami's login screen: your theme's colours, on paper.
+Author=Origami
+License=GPL-3.0-or-later
+Type=sddm-theme
+Version=0.1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+QtVersion=6

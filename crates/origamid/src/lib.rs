@@ -19,6 +19,7 @@ pub mod jsonptr;
 pub mod ledger;
 pub mod liquid;
 pub mod lock;
+pub mod login;
 pub mod made_themes;
 pub mod migrate;
 pub mod module;

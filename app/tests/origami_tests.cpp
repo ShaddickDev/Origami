@@ -1,3 +1,4 @@
+#include <memory>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -792,6 +793,25 @@ private slots:
         emit card->button("yes")->clicked();
         QCOMPARE(client.calls.last(), QString("changePackages remove cliphist"));
         QVERIFY(card->button("install")->isVisible());
+    }
+
+    void loginScreenOnlyWhereThereIsOneToTheme() {
+        QTemporaryDir dir;
+        Settings settings(dir.filePath("settings.json"));
+        DemoOrigamiClient client;
+        client.setDemoLogin(false, true);
+        std::unique_ptr<QWidget> page(Pages::lock(&settings, &client));
+        page->resize(1000, 900);
+        page->show();
+        auto *row = page->findChild<FoldRow *>("loginRow");
+        QVERIFY(row);
+        QVERIFY(!row->isVisible());
+        client.setDemoLogin(true, false);
+        QVERIFY(row->isVisible());
+        row->fold()->flip();
+        QVERIFY(!client.calls.isEmpty());
+        QCOMPARE(client.calls.last(), QString("setLogin 1"));
+        QVERIFY(client.login().active);
     }
 
     void profilesSaveLoadAndForget() {

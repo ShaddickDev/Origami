@@ -1,0 +1,35 @@
+#!/bin/bash
+# origami-login: the one thing Origami does as root, run through pkexec by
+# `origamid login apply|remove`. It writes or deletes exactly two files:
+#   /etc/sddm.conf.d/50-origami.conf   (picks the Origami theme)
+#   <theme>/theme.conf.user            (the colours of the user's theme)
+# and takes only three colours as arguments, checked to be #rrggbb.
+set -euo pipefail
+export PATH=/usr/bin:/bin
+
+conf=/etc/sddm.conf.d/50-origami.conf
+theme=/usr/share/sddm/themes/origami
+
+case "${1:-}" in
+  apply)
+    [[ $# -eq 4 ]] || { echo "usage: origami-login apply <background> <foreground> <accent>" >&2; exit 2; }
+    for c in "$2" "$3" "$4"; do
+      [[ $c =~ ^#[0-9a-fA-F]{6}$ ]] || { echo "not a colour: $c" >&2; exit 2; }
+    done
+    [[ -f $theme/Main.qml ]] || { echo "Origami's login theme isn't installed" >&2; exit 1; }
+    install -d -m 0755 /etc/sddm.conf.d
+    printf '# Written by Origami; removed by origamid login remove.\n[Theme]\nCurrent=origami\n' >"$conf.part"
+    chmod 0644 "$conf.part"
+    mv -f "$conf.part" "$conf"
+    printf '[General]\nbackground=%s\nforeground=%s\naccent=%s\n' "$2" "$3" "$4" >"$theme/theme.conf.user.part"
+    chmod 0644 "$theme/theme.conf.user.part"
+    mv -f "$theme/theme.conf.user.part" "$theme/theme.conf.user"
+    ;;
+  remove)
+    rm -f "$conf" "$theme/theme.conf.user"
+    ;;
+  *)
+    echo "usage: origami-login apply <background> <foreground> <accent> | remove" >&2
+    exit 2
+    ;;
+esac

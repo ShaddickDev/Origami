@@ -17,6 +17,8 @@ optdepends=(
   'gcc: rebuilding Origami Liquid after a Hyprland update'
   'matugen: colours from the wallpaper'
   'xdg-terminal-exec: installing what a custom shell needs'
+  "sddm: Origami's login screen, where the drive isn't encrypted"
+  'polkit: asking for admin rights to change the login screen'
 )
 install=origami.install
 source=("origami::git+${ORIGAMI_SOURCE:-$url.git}#${ORIGAMI_REF:-tag=v$pkgver}")

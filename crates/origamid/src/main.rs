@@ -54,6 +54,7 @@ const USAGE: &str = "usage:
   origamid frame put <layout> <zone> [<address>]   put a frame (the focused one) in a layout's zone
   origamid extras font|icons [set <name>]   the monospace font and icon set, through Omarchy
   origamid profile list | save <name> | load <name> | forget <name>   whole setups
+  origamid login status | apply | remove   Origami's SDDM theme (where there's a login screen to theme)
   origamid liquid status | rebuild   Origami Liquid against the running Hyprland
   origamid theme catalog [words] [--hue blue] [--page N] [--refresh]   omarchytheme.com's themes
   origamid theme install <slug> [--accept-warnings] | uninstall <slug>   with Omarchy
@@ -306,6 +307,9 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
                 .map(|(n, z)| (n.to_string(), z.to_vec()))
                 .collect::<Vec<_>>(),
         )?,
+        ["login", "status"] => json(&origamid::login::status())?,
+        ["login", "apply"] => origamid::login::apply(&origamid::ctx::Ctx::from_env()?)?,
+        ["login", "remove"] => origamid::login::remove()?,
         ["liquid", "status"] => json(&origamid::liquid::Liquid::from_env()?.status())?,
         ["liquid", "rebuild"] => print(&origamid::liquid::rebuild_and_reapply()?, false),
         ["theme", "made"] => json(&MadeThemes::from_env()?.list())?,

@@ -19,6 +19,9 @@ add_subdirectory(shell)
 # origamid, the Rust backend: built by cargo, installed beside the app, and
 # started by D-Bus on the first call to its name.
 include(GNUInstallDirs)
+# Origami's SDDM theme, and the narrow helper that picks it (through pkexec).
+install(DIRECTORY data/sddm/origami DESTINATION ${CMAKE_INSTALL_DATADIR}/sddm/themes)
+install(PROGRAMS data/login/origami-login DESTINATION lib/origami)
 option(ORIGAMI_BUILD_ORIGAMID "Build and install origamid with cargo" ON)
 if(ORIGAMI_BUILD_ORIGAMID)
   find_program(CARGO cargo REQUIRED)

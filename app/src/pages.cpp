@@ -724,7 +724,26 @@ QWidget *Pages::lock(Settings *s, OrigamiClient *client) {
                             "each time the theme changes, including every theme Origami puts on."),
                          13, QFont::Normal, Ink::Soft);
     boot->setWordWrap(true);
-    col->addWidget(section(tr("At boot"), boot));
+    QWidget *bootSection = section(tr("At boot"), boot);
+    col->addWidget(bootSection);
+
+    // A login screen of its own (SDDM, no encrypted drive): Origami's theme for it.
+    auto *loginRow = new FoldRow(tr("Origami's login screen"),
+                                 tr("Your theme's colours on the login screen, with the time and one field for the "
+                                    "password. Asks for admin rights; turning it off puts SDDM's own choice back."));
+    loginRow->setObjectName("loginRow");
+    col->addWidget(loginRow);
+    const auto refreshLogin = [client, loginRow, bootSection] {
+        const auto &l = client->login();
+        loginRow->setVisible(l.offered);
+        loginRow->fold()->blockSignals(true);
+        loginRow->fold()->setChecked(l.active);
+        loginRow->fold()->blockSignals(false);
+        bootSection->setVisible(l.encrypted);
+    };
+    refreshLogin();
+    QObject::connect(client, &OrigamiClient::loginChanged, loginRow, refreshLogin);
+    QObject::connect(loginRow->fold(), &FoldSwitch::toggled, client, [client](bool on) { client->setLogin(on); });
 
     return page(tr("Lock screen"), tr("How the lock screen looks while it waits for you."), body,
                 tr("Saved as you go, and on your lock screen while the style is on."));
