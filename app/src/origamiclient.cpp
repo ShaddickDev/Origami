@@ -104,6 +104,60 @@ void OrigamiClient::setModules(const QList<Module> &modules) {
     emit modulesChanged();
 }
 
+QSize OrigamiClient::Display::logical() const {
+    const int w = int(qRound(width / scale)), h = int(qRound(height / scale));
+    return transform % 2 ? QSize(h, w) : QSize(w, h);
+}
+
+QString OrigamiClient::Display::mode() const {
+    // The listed mode closest to what it runs at now.
+    QString best;
+    double gap = 1e9;
+    for (const QString &m : modes) {
+        const QString size = m.section('@', 0, 0);
+        const double rate = m.section('@', 1).remove("Hz").toDouble();
+        if (size == QStringLiteral("%1x%2").arg(width).arg(height) && qAbs(rate - refresh) < gap) {
+            gap = qAbs(rate - refresh);
+            best = m;
+        }
+    }
+    return best;
+}
+
+QList<OrigamiClient::Display> OrigamiClient::parseDisplays(const QByteArray &json, bool *ok) {
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
+    if (ok)
+        *ok = err.error == QJsonParseError::NoError && doc.isArray();
+    QList<Display> out;
+    for (const QJsonValue &v : doc.array()) {
+        const QJsonObject o = v.toObject();
+        Display d;
+        d.name = o.value("name").toString();
+        d.make = o.value("make").toString();
+        d.model = o.value("model").toString();
+        d.focused = o.value("focused").toBool();
+        d.width = o.value("width").toInt();
+        d.height = o.value("height").toInt();
+        d.x = o.value("x").toInt();
+        d.y = o.value("y").toInt();
+        d.transform = o.value("transform").toInt();
+        d.refresh = o.value("refreshRate").toDouble();
+        d.scale = o.value("scale").toDouble(1);
+        for (const QJsonValue &m : o.value("availableModes").toArray())
+            if (!d.modes.contains(m.toString()))
+                d.modes << m.toString();
+        if (!d.name.isEmpty() && d.width > 0 && d.height > 0 && d.scale > 0)
+            out << d;
+    }
+    return out;
+}
+
+void OrigamiClient::setDisplays(const QList<Display> &displays) {
+    m_displays = displays;
+    emit displaysChanged();
+}
+
 void OrigamiClient::setThemes(const Themes &themes) {
     m_themes = themes;
     emit themesChanged();
@@ -138,6 +192,7 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     }
     bus.connect(kService, kPath, kInterface, "Changed", this, SLOT(onChanged(QStringList)));
     bus.connect(kService, kPath, kDesktop, "ThemeApplied", this, SLOT(onThemeApplied(QString, bool, QString)));
+    bus.connect(kService, kPath, kDesktop, "DisplaysApplied", this, SLOT(onDisplaysApplied(bool, QString)));
     bus.connect(kService, kPath, kModules, "ModulesChanged", this, SLOT(refreshModulesSlot()));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
@@ -177,6 +232,7 @@ void DBusOrigamiClient::connected() {
     refresh();
     refreshThemes();
     refreshModules();
+    refreshDisplays();
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Uptime");
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
@@ -227,6 +283,48 @@ void DBusOrigamiClient::onThemeApplied(const QString &id, bool ok, const QString
     m_applyingFrom.clear();
     emit themeApplied(id, from, ok, error);
     refreshThemes();
+}
+
+void DBusOrigamiClient::refreshDisplays() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Displays");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 10000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError())
+            return;
+        bool ok = false;
+        const auto list = parseDisplays(reply.value().toUtf8(), &ok);
+        if (ok)
+            setDisplays(list);
+    });
+}
+
+void DBusOrigamiClient::setDisplay(const QString &name, const QString &what, const QString &value) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "SetDisplay");
+    msg.setArguments({name, what, value});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (w->isError())
+            onDisplaysApplied(false, w->error().message());
+    });
+}
+
+void DBusOrigamiClient::arrangeDisplays(const QString &layout) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "ArrangeDisplays");
+    msg.setArguments({layout});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (w->isError())
+            onDisplaysApplied(false, w->error().message());
+    });
+}
+
+void DBusOrigamiClient::onDisplaysApplied(bool ok, const QString &error) {
+    emit displaysApplied(ok, error);
+    refreshDisplays();
 }
 
 void DBusOrigamiClient::onChanged(const QStringList &) { refresh(); }
@@ -351,6 +449,27 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
     setModules({{"origami.bar", "Origami bar", "Origami's own bar.", true, false, false},
                 {"origami.spotlight", "Spotlight", "Search from Super + Period.", true, false, false}});
     setUptime(3 * 86400 + 4 * 3600 + 17 * 60);
+    // Two made-up displays: a wide one and a smaller one beside it.
+    Display a;
+    a.name = "DP-1";
+    a.make = "Paper Co";
+    a.model = "Fold 27";
+    a.focused = true;
+    a.width = 2560;
+    a.height = 1440;
+    a.refresh = 143.99;
+    a.modes = {"2560x1440@143.99Hz", "2560x1440@60.00Hz", "1920x1080@143.99Hz", "1920x1080@60.00Hz"};
+    Display b;
+    b.name = "HDMI-A-1";
+    b.make = "Crane";
+    b.model = "Sheet 24";
+    b.width = 1920;
+    b.height = 1080;
+    b.refresh = 60;
+    b.x = 2560;
+    b.y = 180;
+    b.modes = {"1920x1080@60.00Hz", "1280x720@60.00Hz"};
+    setDisplays({a, b});
     setStatus(Status::Ready);
 }
 
@@ -410,4 +529,37 @@ void DemoOrigamiClient::moveWindow(const QString &window, const QString &workspa
         if (w.id == window)
             w.workspace = workspace;
     setState(s);
+}
+
+void DemoOrigamiClient::setDisplay(const QString &name, const QString &what, const QString &value) {
+    calls << QStringLiteral("setDisplay %1 %2 %3").arg(name, what, value);
+    QList<Display> list = displays();
+    for (Display &d : list) {
+        if (d.name != name)
+            continue;
+        if (what == "mode") {
+            d.width = value.section('x', 0, 0).toInt();
+            d.height = value.section('x', 1).section('@', 0, 0).toInt();
+            d.refresh = value.section('@', 1).remove("Hz").toDouble();
+        } else if (what == "scale") {
+            d.scale = value.toDouble();
+        } else if (what == "rotation") {
+            d.transform = value.toInt() / 90;
+        }
+    }
+    setDisplays(list);
+    emit displaysApplied(true, {});
+}
+
+void DemoOrigamiClient::arrangeDisplays(const QString &layout) {
+    calls << "arrangeDisplays " + layout;
+    QList<Display> list = displays();
+    for (const QString &place : layout.split(' ', Qt::SkipEmptyParts))
+        for (Display &d : list)
+            if (d.name == place.section('=', 0, 0)) {
+                d.x = place.section('=', 1).section('x', 0, 0).toInt();
+                d.y = place.section('=', 1).section('x', 1).toInt();
+            }
+    setDisplays(list);
+    emit displaysApplied(true, {});
 }

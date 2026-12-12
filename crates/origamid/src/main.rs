@@ -23,6 +23,9 @@ const USAGE: &str = "usage:
   origamid compositor focus-window <id> | focus-workspace <id>
   origamid desktop uptime | themes
   origamid desktop set-theme <id>    apply an Omarchy theme, by folder name
+  origamid desktop displays          the displays, as JSON
+  origamid desktop set-display <name> mode|scale|rotation <value>
+  origamid desktop arrange <name>=<x>x<y>...   place displays
   origamid serve [--address <dbus address>]   the D-Bus service
   origamid uninstall [--dry-run]     remove Origami and everything it changed";
 
@@ -125,6 +128,21 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             );
         }
         ["desktop", "set-theme", id] => Desktop::from_env().set_theme(id)?,
+        ["desktop", "displays"] => {
+            let displays = Desktop::from_env().displays()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&displays).map_err(|e| Error(e.to_string()))?
+            );
+        }
+        ["desktop", "set-display", name, what, value] => Desktop::from_env().set_display(
+            name,
+            origamid::desktop::DisplayPart::parse(what)?,
+            value,
+        )?,
+        ["desktop", "arrange", places @ ..] if !places.is_empty() => {
+            Desktop::from_env().arrange_displays(&places.join(" "))?
+        }
         ["uninstall"] => print(&open()?.uninstall(dry_run)?, dry_run),
         _ => return Ok(false),
     }

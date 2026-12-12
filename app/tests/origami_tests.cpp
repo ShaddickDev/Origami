@@ -15,6 +15,7 @@
 #include "chrome.h"
 #include "desktopmap.h"
 #include "dial.h"
+#include "displaymanager.h"
 #include "foldswitch.h"
 #include "home.h"
 #include "prismmark.h"
@@ -659,6 +660,106 @@ private slots:
         m_settings->set("interface.motion", "off");
     }
 
+    void displaysReadAsOmarchyListsThem() {
+        bool ok = false;
+        const auto list = OrigamiClient::parseDisplays(
+            R"([{"name":"DP-3","width":2560,"height":1440,"refreshRate":279.961,"scale":1.25,"x":1920,"y":0,"transform":1,
+                 "availableModes":["2560x1440@279.96Hz","2560x1440@60.00Hz","2560x1440@279.96Hz"]},
+                {"name":"","width":1,"height":1},{"name":"DP-4","width":0,"height":1080}])",
+            &ok);
+        QVERIFY(ok);
+        // Nameless or sizeless entries are dropped, repeated modes once.
+        QCOMPARE(list.size(), 1);
+        const auto &d = list.first();
+        QCOMPARE(d.modes.size(), 2);
+        QCOMPARE(d.mode(), QString("2560x1440@279.96Hz"));
+        // Scaled, then turned a quarter.
+        QCOMPARE(d.logical(), QSize(1152, 2048));
+        OrigamiClient::parseDisplays("not json", &ok);
+        QVERIFY(!ok);
+        // Only scales that give whole pixels, and the one in use.
+        OrigamiClient::Display odd = d;
+        odd.width = 1920;
+        odd.height = 1080;
+        odd.scale = 1.1;
+        const auto scales = DisplayManager::scalesFor(odd);
+        QVERIFY(scales.contains(1.25));
+        QVERIFY(scales.contains(1.5));
+        QVERIFY(!scales.contains(1.75));
+        QVERIFY(scales.contains(1.1));
+    }
+
+    void displaysSnapEdgeToEdge() {
+        DemoOrigamiClient client;
+        auto all = client.displays();
+        // Dropped overlapping the first, it lands touching its nearest side.
+        QCOMPARE(DisplayArranger::snap(all, "HDMI-A-1", {2400, 500}), QPoint(2560, 500));
+        // Near the middle, the middles line up.
+        QCOMPARE(DisplayArranger::snap(all, "HDMI-A-1", {2700, 200}), QPoint(2560, 180));
+        // Near the top edge, the tops line up.
+        QCOMPARE(DisplayArranger::snap(all, "HDMI-A-1", {2700, 30}), QPoint(2560, 0));
+        // Dragged under it, it sits below.
+        QCOMPARE(DisplayArranger::snap(all, "HDMI-A-1", {900, 1500}), QPoint(900, 1440));
+        // Layouts start at 0,0 whatever was dragged left of it.
+        all[1].x = -1920;
+        all[1].y = 100;
+        QCOMPARE(DisplayArranger::layout(all), QString("DP-1=1920x0 HDMI-A-1=0x100"));
+    }
+
+    void displayChangesAskToBeKept() {
+        DemoOrigamiClient client;
+        DisplayManager manager(&client);
+        manager.resize(800, 700);
+        manager.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&manager));
+        QVERIFY(!manager.isOpen());
+        QTest::keyClick(manager.header(), Qt::Key_Space);
+        QVERIFY(manager.isOpen());
+        QCOMPARE(manager.arranger()->selected(), QString("DP-1"));
+
+        // A new mode goes through and waits to be kept; left alone it goes back.
+        manager.modes()->setFocus();
+        QTest::keyClick(manager.modes(), Qt::Key_Down);
+        QCOMPARE(client.calls.last(), QString("setDisplay DP-1 mode 2560x1440@60.00Hz"));
+        QCOMPARE(client.displays().first().refresh, 60.0);
+        QCOMPARE(manager.countdown(), 12);
+        QSignalSpy said(&manager, &DisplayManager::said);
+        manager.goBack();
+        QCOMPARE(client.calls.last(), QString("setDisplay DP-1 mode 2560x1440@143.99Hz"));
+        QCOMPARE(manager.countdown(), 0);
+        QCOMPARE(said.last().first().toString(), QString("Display settings put back"));
+
+        // Kept, it stays.
+        manager.scales()->setFocus();
+        QTest::keyClick(manager.scales(), Qt::Key_Right);
+        QCOMPARE(client.calls.last(), QString("setDisplay DP-1 scale 1.25"));
+        manager.keep();
+        QCOMPARE(client.displays().first().scale, 1.25);
+        QCOMPARE(said.last().first().toString(), QString("Display settings kept"));
+
+        // Another display picked with the arrows; turned a quarter.
+        manager.arranger()->setFocus();
+        QTest::keyClick(manager.arranger(), Qt::Key_Right);
+        QCOMPARE(manager.arranger()->selected(), QString("HDMI-A-1"));
+        QTest::mouseClick(manager.rotations(), Qt::LeftButton, {}, manager.rotations()->chipRect(1).center().toPoint());
+        QCOMPARE(client.calls.last(), QString("setDisplay HDMI-A-1 rotation 90"));
+        manager.keep();
+
+        // Dragging a display across arranges them, snapped.
+        const QRectF hdmi = manager.arranger()->tileRect("HDMI-A-1");
+        const QRectF dp = manager.arranger()->tileRect("DP-1");
+        QTest::mousePress(manager.arranger(), Qt::LeftButton, {}, hdmi.center().toPoint());
+        QMouseEvent move(QEvent::MouseMove, QPointF(dp.left() - hdmi.width() / 2 - 30, hdmi.center().y()),
+                         manager.arranger()->mapToGlobal(QPointF(0, 0)), Qt::NoButton, Qt::LeftButton, {});
+        QApplication::sendEvent(manager.arranger(), &move);
+        QTest::mouseRelease(manager.arranger(), Qt::LeftButton, {}, move.position().toPoint());
+        QVERIFY2(client.calls.last().startsWith("arrangeDisplays DP-1=1080x"), qPrintable(client.calls.last()));
+        QVERIFY2(client.calls.last().contains(" HDMI-A-1=0x"), qPrintable(client.calls.last()));
+        QCOMPARE(manager.countdown(), 12);
+        manager.goBack();
+        QCOMPARE(client.calls.last(), QString("arrangeDisplays DP-1=0x0 HDMI-A-1=2560x180"));
+    }
+
     void homeTilesSayHowThingsAreAndGoThere() {
         QTemporaryDir dir;
         Settings settings(dir.filePath("settings.json"));
@@ -968,6 +1069,15 @@ private slots:
             QVERIFY(spotSwitch);
             spotSwitch->fold()->flip();
             QCOMPARE(client.calls.last(), QString("setModule origami.spotlight on"));
+
+            // Home is a landing page: no map of the frames on it.
+            QVERIFY(!window.pages()->page(0)->findChild<DesktopMap *>());
+            // "displays" turns to Frames with the display manager dropped.
+            window.ShowPage("displays");
+            QCOMPARE(window.pageId(window.page()), QString("frames"));
+            auto *displays = window.pages()->page(window.page())->findChild<DisplayManager *>();
+            QVERIFY(displays);
+            QVERIFY(displays->isOpen());
 
             // Every page draws.
             for (int i = 0; i < window.pageCount(); ++i) {

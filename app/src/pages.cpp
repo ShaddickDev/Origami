@@ -14,8 +14,8 @@
 
 #include "barplacer.h"
 #include "chrome.h"
-#include "desktopmap.h"
 #include "dial.h"
+#include "displaymanager.h"
 #include "foldswitch.h"
 #include "home.h"
 #include "prismmark.h"
@@ -264,26 +264,6 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     QObject::connect(tiles, &QuickTiles::chosen, tiles, go);
     col->addWidget(tiles);
 
-    auto *mapCard = new Card;
-    auto *mapCol = new QVBoxLayout(mapCard);
-    mapCol->setContentsMargins(18, 16, 18, 18);
-    auto *map = new DesktopMap(client);
-    map->setMinimumHeight(230);
-    mapCol->addWidget(map, 1);
-    auto *start = new PaperButton(tr("Start origamid"), true);
-    auto *startRow = new QHBoxLayout;
-    startRow->addStretch(1);
-    startRow->addWidget(start);
-    startRow->addStretch(1);
-    mapCol->addLayout(startRow);
-    const auto showStart = [client, start] { start->setVisible(client->status() == OrigamiClient::Status::Missing); };
-    showStart();
-    QObject::connect(client, &OrigamiClient::statusChanged, start, showStart);
-    QObject::connect(start, &PaperButton::clicked, client, [client] { client->start(); });
-    col->addWidget(mapCard);
-    col->addWidget(new Ink(tr("Click a frame to focus it, or a workspace to go there. Drag a frame onto a workspace to send it there."),
-                           13, QFont::Normal, Ink::Faint));
-
     const int hour = QTime::currentTime().hour();
     const QString name = userName();
     QString hello;
@@ -417,11 +397,16 @@ QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::functio
     return page(tr("Spotlight"), tr("One search for your whole desktop."), body);
 }
 
-QWidget *Pages::frames(Settings *s) {
+QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
+
+    // The displays the frames sit on, dropping down from one line.
+    auto *displays = new DisplayManager(client);
+    QObject::connect(displays, &DisplayManager::said, displays, say);
+    col->addWidget(displays);
 
     auto *stageCard = new QWidget;
     auto *row = new QHBoxLayout(stageCard);

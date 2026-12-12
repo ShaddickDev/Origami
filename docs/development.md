@@ -39,6 +39,9 @@ in `~/.local/state/origami` and `~/.local/share/origami`.
 origamid --detect                      # the compositor and whether this is Omarchy
 origamid compositor state | watch      # the desktop as JSON, or its changes
 origamid desktop uptime | themes       # uptime, Omarchy's themes
+origamid desktop displays              # the displays, as JSON
+origamid desktop set-display <name> mode|scale|rotation <value>
+origamid desktop arrange <name>=<x>x<y> ...
 origamid module available | list       # shipped modules, installed modules
 origamid module add <id> | remove <id> [--dry-run]
 origamid module sync                   # follow changed settings

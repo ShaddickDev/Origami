@@ -344,6 +344,7 @@ QList<Hit> Search::pages() {
         {"home", tr("Home"), tr("Your desktop at a glance")},
         {"bar", tr("Bar"), tr("Origami's bar: style, position, autohide")},
         {"frames", tr("Frames"), tr("Gaps, corners and borders")},
+        {"displays", tr("Displays"), tr("Resolution, refresh, scale and arrangement")},
         {"glass", tr("Glass"), tr("Frost, clarity and liquid glass")},
         {"interface", tr("Interface"), tr("Motion and paper bursts")},
         {"spotlight", tr("Spotlight"), tr("This search: its key and prefixes")},

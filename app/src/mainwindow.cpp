@@ -1,5 +1,7 @@
 #include "mainwindow.h"
 
+#include "displaymanager.h"
+
 #include <QApplication>
 #include <QHBoxLayout>
 #include <QKeySequence>
@@ -158,7 +160,9 @@ void MainWindow::build() {
         else if (e.id == "bar")
             w = Pages::bar(m_settings, m_client);
         else if (e.id == "frames")
-            w = Pages::frames(m_settings);
+            w = Pages::frames(m_settings, m_client, [this](const QString &message, bool problem) {
+                m_toast->say(message, {}, problem);
+            });
         else if (e.id == "glass")
             w = Pages::glass(m_settings);
         else if (e.id == "interface")
@@ -282,9 +286,13 @@ SpotlightOverlay *MainWindow::spotlight() {
 }
 
 void MainWindow::ShowPage(const QString &id) {
-    const int i = int(m_ids.indexOf(id));
+    // "displays" is the Frames page with its display manager dropped open.
+    const int i = int(m_ids.indexOf(id == "displays" ? QStringLiteral("frames") : id));
     if (i >= 0)
         goTo(i);
+    if (id == "displays")
+        if (auto *d = findChild<DisplayManager *>(); d && !d->isOpen())
+            d->setOpen(true);
     if (!isActiveWindow()) {
         show();
         raise();

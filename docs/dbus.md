@@ -33,6 +33,10 @@ before it reaches the compositor.
 | `Themes()` → `s` | method | Omarchy's themes as JSON (below) |
 | `SetTheme(s id)` | method | Put a theme on through `omarchy theme set`. Returns at once; only a theme `Themes()` lists is accepted |
 | `ThemeApplied(s id, b ok, s error)` | signal | How `SetTheme` went, a few seconds later |
+| `Displays()` → `s` | method | The displays as JSON, as `omarchy monitor state` lists them (name, make, model, focused, width, height, refreshRate, scale, x, y, transform, availableModes) |
+| `SetDisplay(s name, s what, s value)` | method | Changes a display's `mode` (`2560x1440@143.99`), `scale` or `rotation` (0, 90, 180, 270) through `omarchy hyprland monitor`, which applies it and saves it for that monitor. Only a listed display and one of its own modes is accepted. Returns at once |
+| `ArrangeDisplays(s layout)` | method | Places displays: `"DP-1=0x0 HDMI-A-1=2560x180"`, in layout pixels |
+| `DisplaysApplied(b ok, s error)` | signal | How `SetDisplay` or `ArrangeDisplays` went |
 
 ```json
 {

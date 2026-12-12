@@ -8,12 +8,18 @@
 - **Home, a quick landing page:** how long the machine has been up, as flip
   tiles; the theme you're wearing, with *Every theme* and *Surprise me*; a
   tile for each part of Origami (the bar, Spotlight, frames, glass and themes)
-  saying how it's set, one click from its page; and a live map of your
-  monitors, workspaces and frames. Click a frame to focus it, or drag it onto
-  a workspace to move it.
+  saying how it's set, one click from its page.
 - **Themes:** every Omarchy theme, put on with a click or the keyboard.
   Omarchy applies it just as its own switcher does. Undo, or Ctrl+Z, puts the
   last one back.
+- **Displays, on the Frames page:** a card that drops down from one line
+  (how many displays, and the one you're on) to your monitors drawn where they
+  sit. Drag one and it snaps edge to edge against the others; pick one to set
+  its resolution and refresh, scale (only scales that come out to whole
+  pixels) and rotation. Omarchy applies each change and saves it for that
+  monitor, then Origami asks *Keep these display settings?*: left alone for
+  12 seconds, it goes back by itself, so a mode your screen can't show undoes
+  itself. `origami --page displays` or Spotlight's *Displays* opens it.
 - **The Prism:** Origami's iridescent mark turns in the corner, and flaps when
   you point at it, click it or turn the page.
 - **Settings you handle, not toggles:** fold switches you peel or flick, dials

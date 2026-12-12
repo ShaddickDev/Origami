@@ -51,6 +51,17 @@ public:
         QString current;
         QList<Theme> list;
     };
+    // A display, as Omarchy's monitor panel sees it.
+    struct Display {
+        QString name, make, model;
+        bool focused = false;
+        int width = 0, height = 0, x = 0, y = 0, transform = 0;
+        double refresh = 0, scale = 1;
+        QStringList modes;
+        // Its size in the layout: after scale and a quarter turn.
+        QSize logical() const;
+        QString mode() const;
+    };
     struct Module {
         QString id, name, description;
         bool fits = true, installed = false, enabled = false;
@@ -61,6 +72,14 @@ public:
 
     // origamid's State() JSON.
     static State parse(const QByteArray &json, bool *ok = nullptr);
+    // origamid's Displays() JSON.
+    static QList<Display> parseDisplays(const QByteArray &json, bool *ok = nullptr);
+    const QList<Display> &displays() const { return m_displays; }
+    // Changes a display's "mode", "scale" or "rotation" through Omarchy.
+    virtual void setDisplay(const QString &name, const QString &what, const QString &value) = 0;
+    // Places displays: "NAME=XxY NAME=XxY".
+    virtual void arrangeDisplays(const QString &layout) = 0;
+    virtual void refreshDisplays() {}
     // origamid's Themes() JSON.
     static Themes parseThemes(const QByteArray &json, bool *ok = nullptr);
 
@@ -96,6 +115,9 @@ signals:
     void stateChanged();
     void statusChanged();
     void themesChanged();
+    void displaysChanged();
+    // A display change went through, or didn't.
+    void displaysApplied(bool ok, const QString &error);
     void bootTimeChanged();
     void modulesChanged();
     // A module was added or removed (ok), or couldn't be.
@@ -107,11 +129,13 @@ protected:
     void setState(const State &state);
     void setStatus(Status status, const QString &problem = {});
     void setThemes(const Themes &themes);
+    void setDisplays(const QList<Display> &displays);
     void setUptime(qint64 seconds);
     void setModules(const QList<Module> &modules);
 
     State m_state;
     Themes m_themes;
+    QList<Display> m_displays;
     QString m_applying, m_applyingFrom;
     QDateTime m_boot;
     QList<Module> m_modules;
@@ -132,12 +156,16 @@ public:
     bool start() override;
     void setTheme(const QString &id) override;
     void refreshThemes() override;
+    void setDisplay(const QString &name, const QString &what, const QString &value) override;
+    void arrangeDisplays(const QString &layout) override;
+    void refreshDisplays() override;
     void setModule(const QString &id, bool on) override;
     void syncModules() override;
 
 private slots:
     void onChanged(const QStringList &topics);
     void onThemeApplied(const QString &id, bool ok, const QString &error);
+    void onDisplaysApplied(bool ok, const QString &error);
     void refreshModulesSlot();
 
 private:
@@ -161,6 +189,8 @@ public:
     void setTheme(const QString &id) override;
     void setModule(const QString &id, bool on) override;
     void syncModules() override { calls << "syncModules"; }
+    void setDisplay(const QString &name, const QString &what, const QString &value) override;
+    void arrangeDisplays(const QString &layout) override;
     // When false, setTheme fails the way Omarchy might.
     bool themesWork = true;
     QStringList calls;

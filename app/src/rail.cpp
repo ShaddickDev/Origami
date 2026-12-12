@@ -72,6 +72,10 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
         p.drawRoundedRect(QRectF(P(0.1, 0.18), P(0.52, 0.82)), 1.5, 1.5);
         p.drawRoundedRect(QRectF(P(0.6, 0.18), P(0.9, 0.46)), 1.5, 1.5);
         p.drawRoundedRect(QRectF(P(0.6, 0.54), P(0.9, 0.82)), 1.5, 1.5);
+    } else if (id == "displays") {
+        p.drawRoundedRect(QRectF(P(0.1, 0.18), P(0.9, 0.68)), 1.5, 1.5);
+        p.drawLine(P(0.5, 0.68), P(0.5, 0.82));
+        p.drawLine(P(0.32, 0.84), P(0.68, 0.84));
     } else if (id == "glass") {
         p.drawPolygon(QPolygonF({P(0.5, 0.1), P(0.88, 0.42), P(0.5, 0.9), P(0.12, 0.42)}));
         p.drawLine(P(0.12, 0.42), P(0.88, 0.42));

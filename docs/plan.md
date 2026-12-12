@@ -108,8 +108,11 @@ The app opens on Home, a quick landing page:
   (to the Themes page) and "Surprise me".
 - **Quick tiles:** the bar, Spotlight, frames, glass and themes, each saying
   how it's set, one click from its page.
-- **Desktop map:** monitors, workspaces and frames, live; click to focus,
-  drag a frame onto a workspace to move it.
+
+Home stays a landing page: the live map of frames left it, and displays live
+on the Frames page, in a drop-down display manager (arrange, resolution and
+refresh, scale, rotation, keep or go back in 12 s), applied and saved per
+monitor by Omarchy's own `omarchy hyprland monitor` commands.
 
 The theme manager is the Themes page: a shelf of every Omarchy theme to put
 on with a click or the keyboard. Omarchy applies the theme (`omarchy theme
@@ -193,6 +196,14 @@ theme.
   On Omarchy, Omarchy's bar steps aside through its own `bar-off` flag, which
   removal puts back exactly. The Bar page's first switch adds or removes the
   module through `Modules1` on D-Bus.
+- **Displays (done):** the Frames page's drop-down display manager.
+  `Desktop1` gains `Displays`, `SetDisplay` and `ArrangeDisplays` (and
+  `origamid desktop displays | set-display | arrange`), which read `omarchy
+  monitor state` and call `omarchy hyprland monitor resolution | scaling |
+  rotate | layout`; only listed displays and their own modes get through.
+  Omarchy saves each change for that monitor, never in the user's
+  `monitors.lua`. Every change waits 12 s to be kept, then goes back.
+  Hyprland on Omarchy for now; niri and Mango later.
 - **Spotlight (done):** `origami-spotlight`, waiting in the background on
   Super + Period (added to Hyprland while it runs, never written to a file,
   and left alone if Omarchy ever takes the key), and the same search inside

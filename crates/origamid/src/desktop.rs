@@ -186,6 +186,189 @@ impl Desktop {
     }
 }
 
+/// A display as Omarchy's monitor panel sees it.
+#[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Display {
+    pub name: String,
+    #[serde(default)]
+    pub make: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub focused: bool,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub refresh_rate: f64,
+    #[serde(default = "one")]
+    pub scale: f64,
+    #[serde(default)]
+    pub x: i32,
+    #[serde(default)]
+    pub y: i32,
+    #[serde(default)]
+    pub transform: u8,
+    #[serde(default)]
+    pub available_modes: Vec<String>,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+/// What `SetDisplay` can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayPart {
+    /// WIDTHxHEIGHT@RATE
+    Mode,
+    /// A number such as 1.25
+    Scale,
+    /// 0, 90, 180 or 270
+    Rotation,
+}
+
+impl DisplayPart {
+    pub fn parse(what: &str) -> Result<DisplayPart> {
+        match what {
+            "mode" => Ok(DisplayPart::Mode),
+            "scale" => Ok(DisplayPart::Scale),
+            "rotation" => Ok(DisplayPart::Rotation),
+            _ => Err(Error(format!("a display has no {what:?} to set"))),
+        }
+    }
+}
+
+impl Desktop {
+    /// The displays, from `omarchy monitor state` (its last line is them as
+    /// JSON).
+    pub fn displays(&self) -> Result<Vec<Display>> {
+        let omarchy = self
+            .omarchy
+            .as_ref()
+            .ok_or_else(|| Error("displays need Omarchy".into()))?;
+        let out = run_output(omarchy, &["monitor", "state"])
+            .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        if !out.status.success() {
+            return Err(Error("omarchy monitor state failed".into()));
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let json = text
+            .lines()
+            .rev()
+            .find(|l| l.trim_start().starts_with('['))
+            .ok_or_else(|| Error("omarchy monitor state listed no displays".into()))?;
+        serde_json::from_str(json).map_err(|e| Error(format!("could not read the displays: {e}")))
+    }
+
+    /// Changes one thing about a display through Omarchy, which applies it
+    /// and saves it for that monitor. Only a listed display, and a value of
+    /// the right shape, ever reaches the command line.
+    pub fn set_display(&self, name: &str, what: DisplayPart, value: &str) -> Result<()> {
+        let display = self.listed(name)?;
+        let (command, value) = match what {
+            DisplayPart::Mode => {
+                // Hyprland lists modes as 2560x1440@279.96Hz; Omarchy takes them without the unit.
+                let mode = value.trim_end_matches("Hz");
+                let known = display
+                    .available_modes
+                    .iter()
+                    .any(|m| m.trim_end_matches("Hz") == mode);
+                if !known || !valid_mode(mode) {
+                    return Err(Error(format!("{name} has no mode {value:?}")));
+                }
+                ("resolution", mode.to_string())
+            }
+            DisplayPart::Scale => {
+                let scale: f64 = value
+                    .parse()
+                    .ok()
+                    .filter(|s: &f64| (0.25..=4.0).contains(s))
+                    .ok_or_else(|| Error(format!("{value:?} isn't a scale")))?;
+                ("scaling", format_scale(scale))
+            }
+            DisplayPart::Rotation => {
+                if !["0", "90", "180", "270"].contains(&value) {
+                    return Err(Error(format!("{value:?} isn't a rotation")));
+                }
+                ("rotate", value.to_string())
+            }
+        };
+        self.omarchy_run(&["hyprland", "monitor", command, "--monitor", name, &value])
+    }
+
+    /// Places displays: `NAME=XxY` for each, in Hyprland's layout space.
+    pub fn arrange_displays(&self, layout: &str) -> Result<()> {
+        let mut args = vec!["hyprland".to_string(), "monitor".into(), "layout".into()];
+        for place in layout.split_whitespace() {
+            let (name, at) = place
+                .split_once('=')
+                .ok_or_else(|| Error(format!("{place:?} isn't NAME=XxY")))?;
+            self.listed(name)?;
+            let (x, y) = at
+                .split_once('x')
+                .and_then(|(x, y)| Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?)))
+                .filter(|(x, y)| x.abs() <= 100_000 && y.abs() <= 100_000)
+                .ok_or_else(|| Error(format!("{at:?} isn't a position")))?;
+            args.push(format!("{name}={x}x{y}"));
+        }
+        if args.len() == 3 {
+            return Err(Error("nothing to arrange".into()));
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.omarchy_run(&args)
+    }
+
+    fn listed(&self, name: &str) -> Result<Display> {
+        self.displays()?
+            .into_iter()
+            .find(|d| d.name == name)
+            .ok_or_else(|| Error(format!("there is no display called {name:?}")))
+    }
+
+    fn omarchy_run(&self, args: &[&str]) -> Result<()> {
+        let omarchy = self
+            .omarchy
+            .as_ref()
+            .ok_or_else(|| Error("this needs Omarchy".into()))?;
+        let out =
+            run_output(omarchy, args).map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let why = String::from_utf8_lossy(&out.stderr);
+        let why = why.trim();
+        let what = format!("omarchy {}", args.join(" "));
+        Err(Error(if why.is_empty() {
+            format!("{what} failed")
+        } else {
+            format!("{what} failed: {why}")
+        }))
+    }
+}
+
+/// WIDTHxHEIGHT@RATE, as Omarchy accepts it.
+fn valid_mode(mode: &str) -> bool {
+    let (size, rate) = mode.split_once('@').unwrap_or((mode, "1"));
+    let Some((w, h)) = size.split_once('x') else {
+        return false;
+    };
+    let digits = |t: &str| !t.is_empty() && t.len() <= 6 && t.bytes().all(|b| b.is_ascii_digit());
+    let rate_ok = {
+        let (a, b) = rate.split_once('.').unwrap_or((rate, "0"));
+        digits(a) && digits(b)
+    };
+    digits(w) && digits(h) && rate_ok
+}
+
+/// 1.25 → "1.25", 2.0 → "2".
+fn format_scale(scale: f64) -> String {
+    let s = format!("{scale:.6}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 fn find_in_path(command: &str) -> Option<PathBuf> {
     env::split_paths(&env::var_os("PATH")?)
         .map(|dir| dir.join(command))
@@ -434,6 +617,18 @@ impl Helper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modes_and_scales_are_checked() {
+        assert!(valid_mode("2560x1440@279.96"));
+        assert!(valid_mode("1920x1080"));
+        assert!(!valid_mode("1920x1080@60;rm"));
+        assert!(!valid_mode("x1080@60"));
+        assert!(!valid_mode("--monitor"));
+        assert_eq!(format_scale(1.25), "1.25");
+        assert_eq!(format_scale(2.0), "2");
+        assert_eq!(format_scale(1.0 + 2.0 / 3.0), "1.666667");
+    }
 
     #[test]
     fn colours_read_every_way_themes_write_them() {

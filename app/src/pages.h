@@ -18,7 +18,8 @@ public:
     // Every Omarchy theme, to put on with a click.
     static QWidget *themes(OrigamiClient *client);
     static QWidget *bar(Settings *settings, OrigamiClient *client);
-    static QWidget *frames(Settings *settings);
+    // `say` puts a message in the toast (true when it's a problem).
+    static QWidget *frames(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *glass(Settings *settings);
     static QWidget *interface(Settings *settings);
     // `tryIt` opens Spotlight over the app.

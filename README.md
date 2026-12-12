@@ -13,7 +13,7 @@ and Mango.
 <details>
 <summary>📸 Screenshot: Home</summary>
 
-![Origami's Home page: uptime, the theme being worn, quick tiles and a live map of the desktop](docs/images/home.png)
+![Origami's Home page: uptime, the theme being worn and quick tiles](docs/images/home.png)
 
 </details>
 
@@ -87,7 +87,9 @@ No setup is needed after installing: turn things on from inside the app.
 - **Themes:** every Omarchy theme, one click to put on.
 - **Origami's bar:** strip, island or floating, on any edge.
 - **Spotlight:** one search for the whole desktop.
-- **Frames:** gaps, corners and borders, dragged by hand.
+- **Frames:** gaps, corners and borders, dragged by hand, with a drop-down
+  display manager: arrange monitors, and set resolution, refresh, scale and
+  rotation, each kept only if you say so.
 - **Follows Omarchy:** theme, language and rounding, live.
 
 More about each in [docs/features.md](docs/features.md).
@@ -99,7 +101,7 @@ More about each in [docs/features.md](docs/features.md).
 
 ![Spotlight: apps, Origami's pages, themes and frames in one list](docs/images/spotlight.png)
 
-![The Frames page: gaps and corners dragged on the frames, and dials](docs/images/frames.png)
+![The Frames page: the displays dropped down, then gaps and corners dragged on the frames](docs/images/frames.png)
 
 </details>
 

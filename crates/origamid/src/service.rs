@@ -92,6 +92,24 @@ pub struct DesktopService {
     desktop: Desktop,
 }
 
+/// Display changes move monitors and take a moment: done on their own
+/// thread, then announced.
+fn displays_in_background(
+    emitter: SignalEmitter<'_>,
+    work: impl FnOnce() -> Result<()> + Send + 'static,
+) {
+    let emitter = emitter.into_owned();
+    thread::spawn(move || {
+        let (ok, error) = match work() {
+            Ok(()) => (true, String::new()),
+            Err(e) => (false, e.0),
+        };
+        if let Err(e) = zbus::block_on(DesktopService::displays_applied(&emitter, ok, error)) {
+            eprintln!("origamid: could not send DisplaysApplied: {e}");
+        }
+    });
+}
+
 #[interface(name = "io.github.shaddickdev.Origami.Desktop1")]
 impl DesktopService {
     fn uptime(&self) -> fdo::Result<u64> {
@@ -123,6 +141,44 @@ impl DesktopService {
         });
         Ok(())
     }
+
+    fn displays(&self) -> fdo::Result<String> {
+        let displays = self.desktop.displays().map_err(failed)?;
+        serde_json::to_string(&displays).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    /// Changes a display's mode, scale or rotation; `DisplaysApplied` says how
+    /// it went.
+    fn set_display(
+        &self,
+        name: String,
+        what: String,
+        value: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let part = crate::desktop::DisplayPart::parse(&what).map_err(failed)?;
+        let desktop = self.desktop.clone();
+        displays_in_background(emitter, move || desktop.set_display(&name, part, &value));
+        Ok(())
+    }
+
+    /// Places displays: "NAME=XxY NAME=XxY".
+    fn arrange_displays(
+        &self,
+        layout: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let desktop = self.desktop.clone();
+        displays_in_background(emitter, move || desktop.arrange_displays(&layout));
+        Ok(())
+    }
+
+    #[zbus(signal)]
+    async fn displays_applied(
+        emitter: &SignalEmitter<'_>,
+        ok: bool,
+        error: String,
+    ) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn theme_applied(
