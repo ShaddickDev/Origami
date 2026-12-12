@@ -136,7 +136,7 @@ Origami is removed. The page later adds the other sources and installing.
 | Real liquid glass | Refraction and lit edges, on Origami's own surfaces and, through the Hyprland plugin, on app frames. A separate option because it uses more GPU. |
 | Frame organiser | A Windows-style snap-layout drop-down: shortcut or drag to the top edge, fill the remaining zones, snap groups, custom layouts per display. **Super+Ctrl+Alt+arrows** move a window through the zones; that is free in Omarchy. On tiling desktops it uses tiling arrangements, and on niri column widths. |
 | Lock screen picker | hyprlock or swaylock styles, or Origami's own. |
-| Login theme | SDDM or greetd, offered only when Omarchy's own login and lock are not in use. Asks for admin rights. |
+| Login theme | SDDM or greetd, offered only when the user has a display manager installed and enabled, and never when the drive is encrypted (the disk password is then the login, with no greeter). Asks for admin rights. |
 
 Extras still to decide: cursor, icon and font themes; app theming
 (GTK/Qt, terminals, browser, Spotify); boot screen (Plymouth); wallpaper
