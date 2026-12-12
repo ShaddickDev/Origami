@@ -1,5 +1,7 @@
 #include "settings.h"
 
+#include <QRegularExpression>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -25,6 +27,10 @@ const QList<Settings::Spec> &Settings::specs() {
         {"glass.style", "frosted", 0, 0, {"frosted", "liquid", "clear"}},
         {"glass.blur", 12, 0, 40, {}},
         {"glass.opacity", 85, 40, 100, {}},
+        // Apps that stay solid: games and video by kind, others by class.
+        {"glass.solidGames", true, 0, 0, {}},
+        {"glass.solidVideo", true, 0, 0, {}},
+        {"glass.solid", "", 0, 0, {}},
         {"interface.motion", "full", 0, 0, {"full", "reduced", "off"}},
         {"interface.bursts", true, 0, 0, {}},
         // Spotlight: one symbol each, typed first to search just one kind.
@@ -81,6 +87,21 @@ QVariant Settings::normalise(const Spec &s, const QVariant &value, bool *ok) con
     default:
         if (s.choices.contains(value.toString()))
             return value.toString();
+        // Window classes, space-separated: plain characters only, each once,
+        // at most forty (origamid holds them to the same).
+        if (s.key == "glass.solid") {
+            static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9._-]{1,80}$"));
+            QStringList out;
+            for (const QString &c : value.toString().split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                if (!plain.match(c).hasMatch()) {
+                    *ok = false;
+                    return s.fallback;
+                }
+                if (!out.contains(c) && out.size() < 40)
+                    out << c;
+            }
+            return out.join(QLatin1Char(' '));
+        }
         // A prefix: one symbol, never a letter, digit or space, so it can't
         // swallow the start of an ordinary search.
         if (s.choices.isEmpty() && s.key.startsWith("spotlight.prefix.")) {
@@ -182,6 +203,12 @@ QString Settings::describe(const QString &key) const {
         return tr("Frost: %1").arg(v.toInt());
     if (key == "glass.opacity")
         return tr("Clarity: %1%").arg(v.toInt());
+    if (key == "glass.solidGames")
+        return onOff(tr("Games stay solid"), tr("Games get glass"));
+    if (key == "glass.solidVideo")
+        return onOff(tr("Video stays solid"), tr("Video gets glass"));
+    if (key == "glass.solid")
+        return tr("Apps that stay solid: %1").arg(v.toString().isEmpty() ? tr("none") : v.toString());
     if (key == "interface.motion")
         return tr("Motion: %1").arg(v.toString() == "off" ? tr("Off") : v.toString() == "reduced" ? tr("Reduced")
                                                                                                     : tr("Full"));

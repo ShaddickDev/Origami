@@ -24,6 +24,7 @@
 #include "settings.h"
 #include "shellcard.h"
 #include "liquidcard.h"
+#include "solidapps.h"
 #include "themecatalog.h"
 #include "wallpaperpage.h"
 #include "specimen.h"
@@ -531,6 +532,21 @@ QWidget *Pages::glass(Settings *s, OrigamiClient *client, const std::function<vo
             refresh();
     });
     col->addWidget(section(tr("Frost and clarity"), tune, tr("More frost blurs what's behind; more clarity keeps text readable.")));
+
+    // Apps that stay solid: games and video by kind, others by class.
+    auto *solid = new QWidget;
+    auto *solidCol = new QVBoxLayout(solid);
+    solidCol->setContentsMargins(0, 0, 0, 0);
+    solidCol->setSpacing(10);
+    auto *games = new FoldRow(tr("Games"), tr("Every game Omarchy knows as one stays solid, with no glass to draw."));
+    bindFold(games->fold(), s, "glass.solidGames");
+    solidCol->addWidget(games);
+    auto *video = new FoldRow(tr("Video"), tr("Windows showing video say so, and stay solid while they play."));
+    bindFold(video->fold(), s, "glass.solidVideo");
+    solidCol->addWidget(video);
+    solidCol->addWidget(new SolidApps(s, client));
+    col->addWidget(section(tr("Apps that stay solid"), solid,
+                           tr("Fully opaque, and never liquid, whatever the clarity says.")));
 
     return page(tr("Glass"), tr("How much of the wallpaper shows through, and how it bends."), body,
                 tr("Saved as you go, and on your desktop while Glass on your desktop is on."));

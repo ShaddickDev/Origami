@@ -29,6 +29,7 @@
 #include "search.h"
 #include "settings.h"
 #include "shellcard.h"
+#include "solidapps.h"
 #include "themecatalog.h"
 #include "wallpaperpage.h"
 #include "specimen.h"
@@ -888,6 +889,30 @@ private slots:
         QCOMPARE(client.calls.last(), QString("changePackages remove matugen"));
         QVERIFY(card.swatches().isEmpty());
         QVERIFY(said.isEmpty());
+    }
+
+    void someAppsStaySolid() {
+        QTemporaryDir dir;
+        Settings s(dir.filePath("settings.json"));
+        QVERIFY(s.boolValue("glass.solidGames") && s.boolValue("glass.solidVideo"));
+        DemoOrigamiClient client;
+        SolidApps apps(&s, &client);
+        QVERIFY(apps.apps().isEmpty());
+
+        // From the apps open now, or typed; never twice, never odd names.
+        const QString open = client.state().windows.first().appId;
+        emit apps.open()->picked(open);
+        apps.field()->setText("org.gimp.GIMP");
+        emit apps.field()->returnPressed();
+        apps.add(open);
+        apps.add("bad\"name");
+        QCOMPARE(apps.apps(), QStringList({open, "org.gimp.GIMP"}));
+        QCOMPARE(s.text("glass.solid"), open + " org.gimp.GIMP");
+        QVERIFY(!s.set("glass.solid", "ok $(x)"));
+
+        emit apps.removeButton(open)->clicked();
+        QCOMPARE(apps.apps(), QStringList({"org.gimp.GIMP"}));
+        QVERIFY(!apps.removeButton(open));
     }
 
     void liquidSaysWhereItStandsAndRebuilds() {

@@ -68,6 +68,33 @@ fn int(settings: &Map<String, Value>, key: &str, default: i64, lo: i64, hi: i64)
         .clamp(lo, hi)
 }
 
+fn flag(settings: &Map<String, Value>, key: &str, default: bool) -> bool {
+    settings
+        .get(key)
+        .and_then(Value::as_bool)
+        .unwrap_or(default)
+}
+
+/// The apps that stay solid: window classes of plain characters only (they
+/// go into a pattern), at most forty.
+pub fn solid_classes(settings: &Map<String, Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in settings
+        .get("glass.solid")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .split_whitespace()
+    {
+        let ok = c.len() <= 80
+            && c.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+        if ok && !out.iter().any(|o| o == c) && out.len() < 40 {
+            out.push(c.to_string());
+        }
+    }
+    out
+}
+
 fn word<'a>(
     settings: &Map<String, Value>,
     key: &str,
@@ -148,6 +175,33 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
         let a = clarity as f64 / 100.0;
         out += &format!("o.window(\".*\", {{ opacity = \"{a:.2} {a:.2}\" }})\n");
     }
+    if clarity < 100 || drawn_by_liquid {
+        // Apps that stay solid: fully opaque, and no liquid glass on them.
+        let solid =
+            "{ opacity = \"1.0 override 1.0 override\", tag = \"+origami_liquid_disabled\" }";
+        let mut rules = Vec::new();
+        if flag(s, "glass.solidGames", true) {
+            rules.push("{ tag = \"game\" }".to_string());
+        }
+        if flag(s, "glass.solidVideo", true) {
+            rules.push("{ content = \"video\" }".to_string());
+        }
+        let classes = solid_classes(s);
+        if !classes.is_empty() {
+            let pattern = classes
+                .iter()
+                .map(|c| c.replace('.', "\\\\."))
+                .collect::<Vec<_>>()
+                .join("|");
+            rules.push(format!("\"^({pattern})$\""));
+        }
+        if !rules.is_empty() {
+            out += "-- Apps that stay solid, from the Glass page.\n";
+            for r in rules {
+                out += &format!("o.window({r}, {solid})\n");
+            }
+        }
+    }
     if !drawn_by_liquid {
         let blurred = style != "clear" && frost > 0;
         out += &format!(
@@ -214,6 +268,29 @@ mod tests {
         );
         assert!(!odd.contains("os.execute"));
         assert!(odd.contains("Glass: frosted"));
+    }
+
+    #[test]
+    fn some_apps_stay_solid() {
+        let lua = Generator::Glass.render(
+            &map(json!({"glass.solid": "mpv org.gimp.GIMP mpv bad\"name"})),
+            &Found::default(),
+        );
+        assert!(lua.contains("o.window({ tag = \"game\" }, { opacity = \"1.0 override 1.0 override\", tag = \"+origami_liquid_disabled\" })"), "{lua}");
+        assert!(lua.contains("o.window({ content = \"video\" }"), "{lua}");
+        assert!(
+            lua.contains("o.window(\"^(mpv|org\\\\.gimp\\\\.GIMP)$\""),
+            "{lua}"
+        );
+        assert!(!lua.contains("bad"), "{lua}");
+        // The solid rules come after the see-through one, so they win.
+        assert!(lua.find("o.window(\".*\"").unwrap() < lua.find("tag = \"game\"").unwrap());
+
+        let none = Generator::Glass.render(
+            &map(json!({"glass.solidGames": false, "glass.solidVideo": false})),
+            &Found::default(),
+        );
+        assert!(!none.contains("Apps that stay solid"), "{none}");
     }
 
     #[test]

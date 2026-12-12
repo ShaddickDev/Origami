@@ -29,6 +29,10 @@
   When Hyprland updates, origamid rebuilds Liquid from its source into its
   own folder at the next login, and glass picks the new copy up; where it
   can't (no headers, no make), the page names what's missing.
+  Some apps stay solid whatever the glass: games (as Omarchy tags them) and
+  windows showing video by default, and any app added on the Glass page,
+  from the apps open now or by its class. They're fully opaque and never
+  drawn as liquid.
   Origami never edits your Hyprland files: it adds one file of its own to
   Omarchy's toggles folder, and turning the switch off deletes it.
 - **Displays, on the Frames page:** a card that drops down from one line
