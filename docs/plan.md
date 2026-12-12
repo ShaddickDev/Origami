@@ -166,12 +166,14 @@ piece of work ([milestones](https://github.com/ShaddickDev/Origami/milestones)):
 
 | Wave | Phase | Issues |
 |---|---|---|
-| 6 · Frames and Glass on the desktop | 5 | #1–#5 |
+| 6 · Frames and Glass on the desktop (Hyprland and Omarchy done; niri and Mango left) | 5 | #1–#5 |
 | 7 · Shell manager (live Tide Island test left) | 3 | #6–#8 |
-| 8 · Themes and wallpapers (in progress) | 4 | #9–#13 |
-| 9 · Animated wallpapers | 6 | #14–#15 |
-| 10 · Frame organiser, lock and login | 7 | #16–#19 |
-| 11 · Publish | 8 | #20–#26 |
+| 8 · Themes and wallpapers (done; more theme sources left) | 4 | #9–#13 |
+| 9 · Animated wallpapers (done; Wallpaper Engine left) | 6 | #14–#15 |
+| 10 · Frame organiser, lock and login (done; hyprlock, swaylock and snap groups left) | 7 | #16–#19 |
+| 11 · Publish (Arch package and the Omagami plugin done; going public left) | 8 | #20–#26 |
+
+What 0.1.0 has and leaves out is in [CHANGELOG.md](../CHANGELOG.md).
 
 Choices still open are issues labelled `decision`: #19, #21, #22 and #26.
 
@@ -257,9 +259,18 @@ Choices still open are issues labelled `decision`: #19, #21, #22 and #26.
   `origami-glass.lua` (Frost sets its blur; the bar and Spotlight get
   contour glass, one edge per shape); picking anything else, or turning
   glass off, lets Hyprland drop it and `origamid` unloads it to be sure.
-- **Next in wave 6:** try Liquid live and tune its look; rebuild Origami
-  Liquid when Hyprland updates; Glass on niri, Mango and plain Hyprland;
-  a per-app glass list.
+- **Waves 6 to 11, for 0.1.0:** Liquid rebuilds itself after a Hyprland
+  update, apps can stay solid, and Frames and Glass work on plain Hyprland.
+  niri has a backend. Wallhaven, Openverse, Pexels and MotionBGs give
+  pictures and moving wallpapers, and Origami sets the rules for when moving
+  ones rest. The theme catalog gains palettes from Tinted Theming and Noctalia,
+  plus fonts, icons, day and night themes, a slideshow and profiles. The
+  organiser gets snap zones and layouts, Omarchy's lock screen gets styles,
+  and the login screen is themed where there is one. Also: the Arch package,
+  the Omagami plugin that installs Origami, and bringing an Omagami setup over.
+- **After 0.1.0:** live Liquid tuning; niri and Mango Glass and Frames, and
+  a Mango backend; hyprlock and swaylock styles; snap groups; more theme
+  sources; Fedora and Nix packages; going public with prebuilt binaries.
 
 ## Open decisions
 

@@ -26,7 +26,8 @@ and Mango.
 omarchy plugin add https://github.com/ShaddickDev/Origami --enable
 ```
 
-**Anywhere else:** a package for your distro, coming with the first release.
+**On Arch without Omarchy:** build the package in `packaging/arch`
+(`makepkg -si` there). Other distros: build from source, below.
 
 **Remove it**, along with everything it ever changed:
 
@@ -45,6 +46,8 @@ No setup is needed after installing: turn things on from inside the app.
 |---|---|
 | `Super` + `.` | Spotlight (once it's on, on the Spotlight page) |
 | `Super` + `Alt` + `.` | Flyout picker for themes and wallpapers (once it's on, on the Themes page) |
+| `Super` + `Ctrl` + `Alt` + arrows | Snap the focused frame to halves, quarters or the whole display (frame organiser) |
+| `Super` + `Ctrl` + `Alt` + `S` | Snap layouts, then fill the rest with your other frames (frame organiser) |
 
 ### In the app
 
@@ -97,7 +100,10 @@ No setup is needed after installing: turn things on from inside the app.
   ("Up late, Sam?", "Good morning, Sam!") and shows how long your machine has been awake,
   the theme you're wearing (*Every theme*, *Surprise me*), and a tile for
   each part of Origami saying how it's set, one click away.
-- **Themes:** every Omarchy theme, one click to put on.
+- **Themes:** every Omarchy theme, one click to put on, plus the community
+  catalog from omarchytheme.com (and, under Advanced, base16 and Noctalia
+  palettes). Day and night themes, Omarchy's font and icons, and profiles
+  that save a whole setup.
 - **Origami's bar:** strip, island or floating, on any edge.
 - **Spotlight:** one search for the whole desktop.
 - **Frames:** gaps, corners and borders, dragged by hand and put on your
@@ -108,19 +114,23 @@ No setup is needed after installing: turn things on from inside the app.
   own Hyprland plugin: what's behind bends at the edges, splits into colour
   and catches the light, on frames, the bar and Spotlight.
 - **Wallpapers:** Wallhaven's safe-for-work pictures, searched and set in one
-  click, and your own collections with a key.
+  click, your own collections with a key, and a slideshow. Under Advanced:
+  Openverse and Pexels Photos, and moving wallpapers that rest when covered
+  or on battery.
 - **Flyout picker:** themes and wallpapers from Super + Alt + Period, without
   opening the app.
-- **Frame organiser:** Super + Ctrl + Alt + arrows snap a frame to halves,
-  quarters or the whole display.
-- **Lock screen styles** for Omarchy's own lock screen.
+- **Frame organiser:** snap a frame to halves, quarters or the whole display,
+  or pick a layout and fill it.
+- **Lock screen styles** for Omarchy's own lock screen, and a login theme
+  where there's a separate login screen.
 - **Colours from the wallpaper:** Matugen palettes for Origami alone or the
   whole desktop, following the wallpaper.
 - **Shells:** install custom shells from GitHub (Tide Island first), pinned
   to a commit, and remove them without a trace.
 - **Follows Omarchy:** theme, language and rounding, live.
 
-More about each in [docs/features.md](docs/features.md).
+More about each in [docs/features.md](docs/features.md); what's new in
+[CHANGELOG.md](CHANGELOG.md).
 
 <details>
 <summary>📸 Screenshots: the bar, Spotlight and Frames</summary>
