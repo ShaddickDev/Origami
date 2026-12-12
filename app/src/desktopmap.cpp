@@ -205,10 +205,6 @@ void DesktopMap::paintEvent(QPaintEvent *) {
         p.setPen(QPen(w->focused ? st.accent() : hot ? Style::alpha(st.ink(), 0.5) : st.line(), w->focused ? 1.6 : 1));
         p.setBrush(hot ? Style::mix(st.paperHi(), st.ink(), 0.06) : Style::mix(st.ground(), st.paperHi(), 0.7));
         p.drawRoundedRect(r, 2, 2);
-        p.setPen(Qt::NoPen);
-        p.setBrush(st.line());
-        for (int l = 0; l < 4 && r.height() > 60 && r.top() + 34 + l * 10 < r.bottom() - 6; ++l)
-            p.drawRoundedRect(QRectF(r.left() + 8, r.top() + 32 + l * 10, (r.width() - 16) * (l % 2 ? 0.55 : 0.8), 3), 1.5, 1.5);
         // An initial, and the app's name when there's room.
         const QString label = w->appId.isEmpty() ? w->title : w->appId;
         const qreal disc = qMin<qreal>(18, qMin(r.width(), r.height()) * 0.5);

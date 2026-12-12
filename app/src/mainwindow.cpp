@@ -58,6 +58,8 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     m_help = new HelpOverlay(this);
 
     connect(m_rail, &Rail::currentChanged, m_pages, &PageStack::setCurrent);
+    // The Prism flaps as the page turns.
+    connect(m_rail, &Rail::currentChanged, mark, &PrismMark::flap);
     connect(m_settings, &Settings::changed, this, [this](const QString &key) {
         if (!m_quiet) {
             m_themeBefore.clear();
@@ -133,11 +135,11 @@ void MainWindow::build() {
     const QList<Entry> entries = {
         {"home", tr("Home"), false, {}},
         {"bar", tr("Bar"), false, {}},
-        {"windows", tr("Windows"), false, {}},
+        {"frames", tr("Frames"), false, {}},
         {"glass", tr("Glass"), false, {}},
         {"interface", tr("Interface"), false, {}},
         {"spotlight", tr("Spotlight"), false, {}},
-        {"themes", tr("Themes"), true, tr("Omarchy themes from the official list and omarchytheme.com, and new themes folded from a wallpaper collection.")},
+        {"themes", tr("Themes"), false, {}},
         {"wallpapers", tr("Wallpapers"), true, tr("Wallhaven's safe-for-work wallpapers by default, animated ones when you ask for them, and Matugen colours.")},
         {"shells", tr("Shells"), true, tr("Install custom shells from GitHub, try them, and remove them without a trace.")},
         {"lock", tr("Lock screen"), true, tr("Pick how the lock screen and the login screen look.")},
@@ -150,11 +152,13 @@ void MainWindow::build() {
         m_ids.append(e.id);
         QWidget *w = nullptr;
         if (e.id == "home")
-            w = Pages::home(m_client);
+            w = Pages::home(m_settings, m_client, [this](const QString &id) { ShowPage(id); });
+        else if (e.id == "themes")
+            w = Pages::themes(m_client);
         else if (e.id == "bar")
             w = Pages::bar(m_settings, m_client);
-        else if (e.id == "windows")
-            w = Pages::windows(m_settings);
+        else if (e.id == "frames")
+            w = Pages::frames(m_settings);
         else if (e.id == "glass")
             w = Pages::glass(m_settings);
         else if (e.id == "interface")

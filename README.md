@@ -17,37 +17,43 @@ it is built to run standalone on Hyprland, niri and Mango.
   what was there before: files, JSON settings, even their formatting.
   `origamid uninstall` leaves no trace of Origami, and CI checks that on every
   push.
-- **Home:**
+- **Home, a quick landing page:**
   - how long the machine has been up, as flip tiles;
-  - the theme you're wearing, a shelf of every Omarchy theme to put on with a
-    click (Undo, or Ctrl+Z, puts the last one back), and *Surprise me*;
-  - a live map of your monitors, workspaces and windows. Click to focus,
-    and drag a window onto a workspace to move it.
+  - the theme you're wearing, with *Surprise me*;
+  - a tile for each part of Origami (the bar, Spotlight, frames, glass and
+    themes) showing how it's set; click one to go there;
+  - a live map of your monitors, workspaces and frames. Click to focus,
+    and drag a frame onto a workspace to move it.
+- **Themes:** every Omarchy theme, put on with a click. Undo, or Ctrl+Z,
+  puts the last one back.
+- **The Prism:** Origami's iridescent mark turns in the corner. It flaps
+  when you point at it, click it or turn the page.
 - **Settings you handle, not toggles:** fold switches you peel or flick, dials
   with momentum, picture cards that tilt, a bar you drag to any edge, and gaps
-  and corners dragged right on a miniature desktop. Every change offers an undo,
+  and corners dragged right on the frames themselves. Previews show just the
+  thing you're shaping, never a pretend desktop. Every change offers an undo,
   and motion can be Full, Reduced or Off.
-- **Origami's own bar:** the Prism, this screen's workspaces, the focused window
+- **Origami's own bar:** the Prism, this screen's workspaces, the focused frame
   and the clock. It can be a strip, an island or a floating bar, on any edge,
   and can hide itself until you reach for it. It follows the app live. On
   Omarchy, Omarchy's bar steps aside while it's on and comes back when it's
   off.
 - **Spotlight:** one search for the whole desktop, on Super + Period, or
-  Ctrl + K inside the app. Type to find apps, open windows, themes and
+  Ctrl + K inside the app. Type to find apps, open frames, themes and
   Origami's pages, and a sum is answered as you type it. Start with a prefix
   to search just one kind: `>` Omarchy's commands, `@` files, `=` sums, `#`
-  themes, `!` windows. You choose the prefixes on the Spotlight page. What
+  themes, `!` frames. You choose the prefixes on the Spotlight page. What
   you pick often rises to the top. On an island bar Spotlight drops out of
   the island. Its key is added to Hyprland only while it runs, and never
   takes one Omarchy uses.
 - **Follows Omarchy:** the theme, the language (right-to-left included) and
-  the window rounding, all live.
+  the frame rounding, all live.
 
 ![Origami's bar as an island](docs/images/bar-island.png)
 
-![Spotlight: apps, Origami's pages, themes and windows in one list](docs/images/spotlight.png)
+![Spotlight: apps, Origami's pages, themes and frames in one list](docs/images/spotlight.png)
 
-![The Windows page: gaps and corners dragged on a miniature desktop, and dials](docs/images/windows.png)
+![The Frames page: gaps and corners dragged on the frames, and dials](docs/images/frames.png)
 
 Coming in later waves are glass and real liquid glass, wallpapers (Wallhaven
 by default), more theme sources, a shell manager for custom shells, a frame
@@ -69,7 +75,7 @@ organiser, lock screen and login themes, and the Omagami plugin. See
 The app and the bar never talk to the compositor themselves. They go through
 `origamid serve` on D-Bus (`io.github.shaddickdev.Origami`), which offers:
 
-- `Compositor1`: monitors, workspaces and windows, plus focus and move;
+- `Compositor1`: monitors, workspaces and frames, plus focus and move;
 - `Desktop1`: uptime and Omarchy's themes;
 - `Modules1`: add, remove and sync modules.
 
@@ -94,8 +100,8 @@ cargo test                  # origamid's tests, including the no-trace test
 ./target/debug/origamid serve &          # the service
 ./build/app/origami                      # the app (it offers to start origamid)
 ORIGAMI_DEMO=1 ./build/app/origami       # a made-up desktop instead of yours
-./build/shell/origami-bar --preview      # the bar in a window: 1 2 3 shape, arrows edge, A tuck away, G glass
-./build/shell/origami-spotlight --preview  # Spotlight in a window
+./build/shell/origami-bar --preview      # the bar on its own, to try: 1 2 3 shape, arrows edge, A tuck away, G glass
+./build/shell/origami-spotlight --preview  # Spotlight on its own, to try
 ```
 
 The bar is the `origami.bar` module. Turn on **Origami's bar** at the top of

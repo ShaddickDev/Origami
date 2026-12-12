@@ -175,7 +175,7 @@ QList<Search::Prefix> Search::prefixes() const {
             {"spotlight.prefix.files", sym("spotlight.prefix.files"), tr("Files"), Hit::File},
             {"spotlight.prefix.calc", sym("spotlight.prefix.calc"), tr("Sums"), Hit::Calc},
             {"spotlight.prefix.themes", sym("spotlight.prefix.themes"), tr("Themes"), Hit::Theme},
-            {"spotlight.prefix.windows", sym("spotlight.prefix.windows"), tr("Windows"), Hit::Window}};
+            {"spotlight.prefix.frames", sym("spotlight.prefix.frames"), tr("Frames"), Hit::Window}};
 }
 
 int Search::kindOf(const QString &query) const {
@@ -341,13 +341,13 @@ QList<Hit> Search::pages() {
         QString title, about;
     };
     const QList<P> list = {
-        {"home", tr("Home"), tr("Uptime, themes and your desktop")},
+        {"home", tr("Home"), tr("Your desktop at a glance")},
         {"bar", tr("Bar"), tr("Origami's bar: style, position, autohide")},
-        {"windows", tr("Windows"), tr("Gaps, corners and borders")},
+        {"frames", tr("Frames"), tr("Gaps, corners and borders")},
         {"glass", tr("Glass"), tr("Frost, clarity and liquid glass")},
         {"interface", tr("Interface"), tr("Motion and paper bursts")},
         {"spotlight", tr("Spotlight"), tr("This search: its key and prefixes")},
-        {"themes", tr("Themes"), tr("Theme sources")},
+        {"themes", tr("Themes"), tr("Put on any Omarchy theme")},
         {"wallpapers", tr("Wallpapers"), tr("Wallhaven and animated wallpapers")},
         {"shells", tr("Shells"), tr("Custom shells")},
         {"lock", tr("Lock screen"), tr("Lock and login screens")},

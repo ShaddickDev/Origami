@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QPainter>
+#include <QPainterPath>
 
 #include "settings.h"
 #include "theme.h"
@@ -112,5 +113,54 @@ void Style::focusRing(QPainter &p, const QRectF &rect, qreal radius) const {
     p.setBrush(Qt::NoBrush);
     p.setPen(QPen(accent(), 2));
     p.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), radius + 3, radius + 3);
+    p.restore();
+}
+
+void Style::prismLight(QPainter &p, const QRectF &a) const {
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setClipRect(a);
+    const qreal h = a.height();
+    // The prism: an upright triangle a little left of centre.
+    const QPointF apex(a.left() + a.width() * 0.36, a.top() + h * 0.16);
+    const QPointF baseL(apex.x() - h * 0.36, a.top() + h * 0.84), baseR(apex.x() + h * 0.36, a.top() + h * 0.84);
+    // The white beam, entering from the left.
+    const QPointF in(a.left(), a.top() + h * 0.62);
+    const QPointF hitL((apex.x() + baseL.x()) / 2, (apex.y() + baseL.y()) / 2);
+    const QPointF hitR((apex.x() + baseR.x()) / 2 + h * 0.02, (apex.y() + baseR.y()) / 2 - h * 0.02);
+    QLinearGradient beam(in, hitL);
+    beam.setColorAt(0, QColor(255, 255, 255, 40));
+    beam.setColorAt(1, QColor(255, 255, 255, 230));
+    p.setPen(QPen(QBrush(beam), qMax<qreal>(2, h * 0.025), Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(in, hitL);
+    p.setPen(QPen(QColor(255, 255, 255, 120), qMax<qreal>(1.5, h * 0.015)));
+    p.drawLine(hitL, hitR);
+    // The spectrum, fanning out to the right edge.
+    p.setPen(Qt::NoPen);
+    const int bands = 6;
+    const qreal spread = h * 0.75, top = hitR.y() - spread * 0.25;
+    for (int i = 0; i < bands; ++i) {
+        const qreal y0 = top + spread * i / bands, y1 = top + spread * (i + 1) / bands;
+        QPainterPath band;
+        band.moveTo(hitR);
+        band.lineTo(a.right() + 2, y0);
+        band.lineTo(a.right() + 2, y1);
+        band.closeSubpath();
+        QLinearGradient g(hitR, QPointF(a.right(), hitR.y()));
+        g.setColorAt(0, Style::alpha(spectrum(i), 0.35));
+        g.setColorAt(1, Style::alpha(spectrum(i), 0.95));
+        p.setBrush(g);
+        p.drawPath(band);
+    }
+    // The glass of the prism, over the beam where it passes through.
+    QPainterPath prism;
+    prism.addPolygon(QPolygonF({apex, baseR, baseL}));
+    prism.closeSubpath();
+    QLinearGradient glass(apex, QPointF(apex.x(), baseL.y()));
+    glass.setColorAt(0, QColor(255, 255, 255, 60));
+    glass.setColorAt(1, QColor(255, 255, 255, 18));
+    p.setBrush(glass);
+    p.setPen(QPen(QColor(255, 255, 255, 200), qMax<qreal>(1, h * 0.012), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPath(prism);
     p.restore();
 }

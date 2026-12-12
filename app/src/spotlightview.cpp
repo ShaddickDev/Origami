@@ -5,8 +5,8 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
-#include <QSvgRenderer>
 
+#include "prismmark.h"
 #include "rail.h"
 #include "style.h"
 
@@ -25,11 +25,12 @@ SpotlightView::SpotlightView(Search *search, OrigamiClient *client, Runner *runn
     setAttribute(Qt::WA_TranslucentBackground);
     follow(&m_open);
     follow(&m_crease);
+    m_mark = new PrismMark(this);
     m_field = new QLineEdit(this);
     m_field->setFrame(false);
     m_field->setAttribute(Qt::WA_MacShowFocusRect, false);
     m_field->installEventFilter(this);
-    m_field->setPlaceholderText(tr("Search apps, windows, themes, Origami…"));
+    m_field->setPlaceholderText(tr("Search apps, frames, themes, Origami…"));
     m_field->setAccessibleName(tr("Search"));
     const auto restyle = [this] {
         const Style &st = Style::get();
@@ -59,6 +60,8 @@ QSize SpotlightView::sizeHint() const {
 
 void SpotlightView::resizeEvent(QResizeEvent *event) {
     Tactile::resizeEvent(event);
+    const int markX = isRightToLeft() ? int(width() - kPad - 14 - 34) : int(kPad + 12);
+    m_mark->setGeometry(markX, int(kPad + (kField - 34) / 2), 34, 34);
     // The field sits beside the Prism, whichever side that is.
     m_field->setGeometry(int(isRightToLeft() ? kPad + 12 : kPad + 52), int(kPad + 8), int(width() - kPad * 2 - 64), int(kField - 16));
 }
@@ -94,6 +97,7 @@ void SpotlightView::open(const QString &query) {
     m_field->end(false);
     m_open.snap(0);
     m_open.setTarget(1);
+    m_mark->flap();
     refresh();
 }
 
@@ -220,9 +224,6 @@ void SpotlightView::paintEvent(QPaintEvent *) {
     p.setClipRect(panel);
 
     // The Prism, then the field.
-    static QSvgRenderer prism(QStringLiteral(":/origami.svg"));
-    const QRectF mark(kPad + 14, kPad + (kField - 30) / 2, 30, 30);
-    prism.render(&p, isRightToLeft() ? QRectF(width() - mark.right(), mark.top(), 30, 30) : mark);
     p.setPen(QPen(st.line(), 1));
     p.drawLine(QPointF(kPad, kPad + kField), QPointF(width() - kPad, kPad + kField));
 
@@ -266,7 +267,7 @@ void SpotlightView::paintEvent(QPaintEvent *) {
         case Hit::Page:
             return tr("Origami");
         case Hit::Window:
-            return tr("Window");
+            return tr("Frame");
         case Hit::Theme:
             return tr("Theme");
         case Hit::Command:

@@ -107,18 +107,11 @@ void Stage::paintEvent(QPaintEvent *) {
     const qreal k = scale();
     const qreal glow = m_glow.value();
 
-    st.shadow(p, s, qMax<qreal>(3, st.radius() * 0.6), 0.35);
-    QLinearGradient wall(s.topLeft(), s.bottomRight());
-    wall.setColorAt(0, Style::mix(st.ground(), st.spectrum(5), 0.35));
-    wall.setColorAt(0.5, Style::mix(st.ground(), st.spectrum(4), 0.3));
-    wall.setColorAt(1, Style::mix(st.ground(), st.spectrum(0), 0.35));
+    // No desktop: just where the screen's edge is, for the edge gaps.
+    p.setPen(QPen(Style::alpha(st.ink(), 0.3), 1, Qt::DashLine));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(s.adjusted(0, 30 * k, 0, 0));
     p.setPen(Qt::NoPen);
-    p.setBrush(wall);
-    p.drawRoundedRect(s, qMax<qreal>(3, st.radius() * 0.6), qMax<qreal>(3, st.radius() * 0.6));
-
-    // The bar.
-    p.setBrush(Style::alpha(st.ground(), 0.85));
-    p.drawRect(QRectF(s.left(), s.top(), s.width(), 30 * k));
 
     const QList<QRectF> w = windowRects();
     const Part lit = m_dragPart != None ? m_dragPart : m_hoverPart;
@@ -141,12 +134,6 @@ void Stage::paintEvent(QPaintEvent *) {
         p.setPen(Qt::NoPen);
         p.setBrush(Style::mix(st.ground(), st.paperHi(), 0.6));
         p.drawRoundedRect(r, rr, rr);
-        // Lines of make-believe content.
-        p.setBrush(st.line());
-        const qreal lh = qMax<qreal>(2, r.height() * 0.035);
-        for (int l = 0; l < 6 && r.top() + 14 + l * lh * 2.4 < r.bottom() - 6; ++l)
-            p.drawRoundedRect(QRectF(r.left() + 10, r.top() + 12 + l * lh * 2.4, r.width() * (l % 3 == 0 ? 0.5 : 0.75) - 12, lh),
-                              lh / 2, lh / 2);
         if (border > 0) {
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(i == 0 ? st.accent() : Style::alpha(st.ink(), 0.25), border));
@@ -165,11 +152,11 @@ void Stage::paintEvent(QPaintEvent *) {
     // The caption: what's pointed at and how big it is.
     QString caption;
     if (lit == Inner)
-        caption = tr("Gaps between windows · %1 px").arg(m_in);
+        caption = tr("Gaps between frames · %1 px").arg(m_in);
     else if (lit == Outer)
         caption = tr("Gaps at the screen edge · %1 px").arg(m_out);
     else if (lit == Corner)
-        caption = tr("Window corners · %1 px").arg(m_round);
+        caption = tr("Frame corners · %1 px").arg(m_round);
     else
         caption = tr("Drag the gaps or the corner handle");
     p.setFont(st.font(12, lit != None ? QFont::DemiBold : QFont::Normal));
@@ -283,29 +270,20 @@ void GlassPreview::resizeEvent(QResizeEvent *event) {
 QImage GlassPreview::backdrop() const {
     if (!m_back.isNull() && m_back.size() == size() * devicePixelRatioF())
         return m_back;
-    // Soft blobs of the Prism's colours behind a window's worth of lines.
     const Style &st = Style::get();
     const qreal dpr = devicePixelRatioF();
     QImage img(size() * dpr, QImage::Format_ARGB32_Premultiplied);
     img.setDevicePixelRatio(dpr);
     img.fill(Style::mix(st.ground(), st.ink(), 0.05));
     QPainter p(&img);
+    // The Prism's light, with some lines of text across it so the clarity
+    // dial has something to read.
+    st.prismLight(p, QRectF(0, 0, width(), height()));
     p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
-    const QPointF spots[] = {{0.15, 0.3}, {0.4, 0.75}, {0.62, 0.25}, {0.85, 0.65}, {0.3, 0.1}, {0.95, 0.15}};
-    for (int i = 0; i < 6; ++i) {
-        const QPointF c(spots[i].x() * width(), spots[i].y() * height());
-        const qreal r = height() * (0.32 + 0.08 * (i % 3));
-        QRadialGradient g(c, r);
-        g.setColorAt(0, Style::alpha(st.spectrum(i), 0.95));
-        g.setColorAt(1, Style::alpha(st.spectrum(i), 0));
-        p.setBrush(g);
-        p.drawEllipse(c, r, r);
-    }
-    p.setPen(QPen(Style::alpha(st.ink(), 0.55), 3, Qt::SolidLine, Qt::RoundCap));
+    p.setPen(QPen(Style::alpha(st.ink(), 0.4), 3, Qt::SolidLine, Qt::RoundCap));
     for (int l = 0; l < 9; ++l) {
         const qreal y = height() * 0.14 + l * height() * 0.085;
-        p.drawLine(QPointF(width() * 0.08, y), QPointF(width() * (0.4 + 0.5 * ((l * 37) % 10) / 10.0), y));
+        p.drawLine(QPointF(width() * 0.06, y), QPointF(width() * (0.2 + 0.3 * ((l * 37) % 10) / 10.0), y));
     }
     p.end();
     m_back = img;

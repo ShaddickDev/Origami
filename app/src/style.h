@@ -53,6 +53,9 @@ public:
     // A soft shadow under a paper shape, deeper as it lifts (0..1).
     void shadow(QPainter &p, const QRectF &rect, qreal radius, qreal lift) const;
     void focusRing(QPainter &p, const QRectF &rect, qreal radius) const;
+    // The Prism's light: a white beam into a glass prism, fanning out into
+    // the spectrum. What glass previews show through, instead of a desktop.
+    void prismLight(QPainter &p, const QRectF &area) const;
 
 signals:
     void changed();

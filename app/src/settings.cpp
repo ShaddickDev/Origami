@@ -17,10 +17,10 @@ const QList<Settings::Spec> &Settings::specs() {
         {"bar.position", "top", 0, 0, {"top", "bottom", "left", "right"}},
         {"bar.hideOmarchyBar", true, 0, 0, {}},
         {"bar.autohide", false, 0, 0, {}},
-        {"windows.gapsIn", 5, 0, 40, {}},
-        {"windows.gapsOut", 10, 0, 60, {}},
-        {"windows.rounding", 0, 0, 30, {}},
-        {"windows.border", 2, 0, 8, {}},
+        {"frames.gapsIn", 5, 0, 40, {}},
+        {"frames.gapsOut", 10, 0, 60, {}},
+        {"frames.rounding", 0, 0, 30, {}},
+        {"frames.border", 2, 0, 8, {}},
         {"glass.enabled", true, 0, 0, {}},
         {"glass.style", "frosted", 0, 0, {"frosted", "liquid", "clear"}},
         {"glass.blur", 12, 0, 40, {}},
@@ -32,7 +32,7 @@ const QList<Settings::Spec> &Settings::specs() {
         {"spotlight.prefix.files", "@", 0, 0, {}},
         {"spotlight.prefix.calc", "=", 0, 0, {}},
         {"spotlight.prefix.themes", "#", 0, 0, {}},
-        {"spotlight.prefix.windows", "!", 0, 0, {}},
+        {"spotlight.prefix.frames", "!", 0, 0, {}},
         // Where Spotlight opens: dropping out of an island bar, or centred.
         {"spotlight.place", "auto", 0, 0, {"auto", "centre"}},
     };
@@ -165,14 +165,14 @@ QString Settings::describe(const QString &key) const {
         return onOff(tr("Omarchy's bar hides behind Origami's"), tr("Omarchy's bar stays visible"));
     if (key == "bar.autohide")
         return onOff(tr("The bar hides until you reach for it"), tr("The bar stays put"));
-    if (key == "windows.gapsIn")
-        return tr("Gaps between windows: %1 px").arg(v.toInt());
-    if (key == "windows.gapsOut")
+    if (key == "frames.gapsIn")
+        return tr("Gaps between frames: %1 px").arg(v.toInt());
+    if (key == "frames.gapsOut")
         return tr("Gaps at the screen edge: %1 px").arg(v.toInt());
-    if (key == "windows.rounding")
-        return tr("Window corners: %1 px").arg(v.toInt());
-    if (key == "windows.border")
-        return tr("Window borders: %1 px").arg(v.toInt());
+    if (key == "frames.rounding")
+        return tr("Frame corners: %1 px").arg(v.toInt());
+    if (key == "frames.border")
+        return tr("Frame borders: %1 px").arg(v.toInt());
     if (key == "glass.enabled")
         return onOff(tr("Glass on"), tr("Glass off"));
     if (key == "glass.style")
@@ -195,8 +195,8 @@ QString Settings::describe(const QString &key) const {
         return tr("Sums now start with %1").arg(v.toString());
     if (key == "spotlight.prefix.themes")
         return tr("Themes now start with %1").arg(v.toString());
-    if (key == "spotlight.prefix.windows")
-        return tr("Windows now start with %1").arg(v.toString());
+    if (key == "spotlight.prefix.frames")
+        return tr("Frames now start with %1").arg(v.toString());
     if (key == "spotlight.place")
         return v.toString() == "centre" ? tr("Spotlight opens in the middle of the screen")
                                         : tr("Spotlight drops out of an island bar");

@@ -99,34 +99,38 @@ command. None of them talk to a compositor directly.
 
 ## Home
 
-The app opens on Home, a glance at the whole desktop:
+The app opens on Home, a quick landing page:
 
 - **Uptime:** how long the machine has been up, as flip tiles (days, hours,
   minutes) and when it started. It counts on by itself and wakes once a minute
   only while it's on screen.
-- **Theme manager:** the theme being worn (picture, name, palette), a shelf of
-  every Omarchy theme to put on with a click or the keyboard, and "Surprise
-  me". Omarchy applies the theme (`omarchy theme set`), exactly as its own
-  switcher does, and the toast's Undo or Ctrl+Z puts the last one back. A theme
-  picked here is the user's own choice and stays when Origami is removed. The
-  Themes page later adds the other sources and installing.
-- **Desktop map:** monitors, workspaces and windows, live; click to focus,
-  drag a window onto a workspace to move it.
+- **Wearing:** the theme being worn (picture, name, palette), "Every theme"
+  (to the Themes page) and "Surprise me".
+- **Quick tiles:** the bar, Spotlight, frames, glass and themes, each saying
+  how it's set, one click from its page.
+- **Desktop map:** monitors, workspaces and frames, live; click to focus,
+  drag a frame onto a workspace to move it.
+
+The theme manager is the Themes page: a shelf of every Omarchy theme to put
+on with a click or the keyboard. Omarchy applies the theme (`omarchy theme
+set`), exactly as its own switcher does, and the toast's Undo or Ctrl+Z puts
+the last one back. A theme picked here is the user's own choice and stays when
+Origami is removed. The page later adds the other sources and installing.
 
 ## Modules
 
 | Module | Notes |
 |---|---|
 | Origami bar | One native bar first, to test. Omarchy's bar is hidden by default while it is drawn. |
-| Spotlight | Origami's own search on Super + Period, and Ctrl + K in the app: apps, open windows, themes, Origami's pages and sums together; Omarchy's commands, files, sums, themes and windows on their own behind prefixes you choose. Drops out of an island bar, or opens in the middle. |
+| Spotlight | Origami's own search on Super + Period, and Ctrl + K in the app: apps, open frames, themes, Origami's pages and sums together; Omarchy's commands, files, sums, themes and windows on their own behind prefixes you choose. Drops out of an island bar, or opens in the middle. |
 | Shell manager | Installs custom shells from GitHub, pinned to a commit, and shows what each one needs and asks before installing. Runs, updates and fully removes them, including Quickshell if Origami installed it and nothing else uses it. The first test is Tide Island (enhaoswen/Tide-island). |
 | Themes | Omarchy themes (official Extra themes plus omarchytheme.com) are on by default. Installing a wallpaper collection can create a new theme. Other sources are under Advanced: Noctalia colour schemes, HyDE gallery, Tinted Theming (base16), Pling/OpenDesktop, Linux-Theme-Palette. A converter turns them into Omarchy or Origami themes and keeps each author and licence. |
 | Wallpapers | Wallhaven is the safe default: SFW only, works without a key, and an optional API key unlocks your collections. Other providers are under Advanced. |
 | Animated wallpapers | Off until an animated provider is enabled under Advanced: MotionBGs, MoeWalls (read from their pages, so they can break), Pexels Videos (API key), Wallpaper Engine (for owners, via linux-wallpaperengine). |
 | Flyout picker | A quick pop-out for choosing a theme or wallpaper without opening the app. |
 | Matugen | Colours from the wallpaper, on or off. |
-| Glass | Per-window glass, glassy bars, opacity and blur. |
-| Real liquid glass | Refraction and lit edges, on Origami's own surfaces and, through the Hyprland plugin, on app windows. A separate option because it uses more GPU. |
+| Glass | Per-frame glass, glassy bars, opacity and blur. |
+| Real liquid glass | Refraction and lit edges, on Origami's own surfaces and, through the Hyprland plugin, on app frames. A separate option because it uses more GPU. |
 | Frame organiser | A Windows-style snap-layout drop-down: shortcut or drag to the top edge, fill the remaining zones, snap groups, custom layouts per display. **Super+Ctrl+Alt+arrows** move a window through the zones; that is free in Omarchy. On tiling desktops it uses tiling arrangements, and on niri column widths. |
 | Lock screen picker | hyprlock or swaylock styles, or Origami's own. |
 | Login theme | SDDM or greetd, offered only when Omarchy's own login and lock are not in use. Asks for admin rights. |
@@ -180,7 +184,7 @@ theme.
   thread at card size.
 - **Wave 5 (done):** Origami's own bar, `origami-bar` (C++, layer-shell, one
   per screen): the Prism (opens the app), this screen's workspaces with a
-  sliding accent tab (click, or scroll to walk them), the focused window and
+  sliding accent tab (click, or scroll to walk them), the focused frame and
   the clock. Strip, island or floating, on any edge, tucked away until
   reached for, glass from the Glass page, all following the settings live.
   It is the first real module, `origami.bar`: modules gain parts that apply
@@ -192,14 +196,23 @@ theme.
 - **Spotlight (done):** `origami-spotlight`, waiting in the background on
   Super + Period (added to Hyprland while it runs, never written to a file,
   and left alone if Omarchy ever takes the key), and the same search inside
-  the app on Ctrl + K or /. It finds apps, open windows, themes, Origami's
+  the app on Ctrl + K or /. It finds apps, open frames, themes, Origami's
   pages and sums as you type; Omarchy's commands (from their own
   `# omarchy:summary` lines, the ones that need no arguments), files under
-  home, sums, themes and windows have their own prefixes (`>` `@` `=` `#`
+  home, sums, themes and frames have their own prefixes (`>` `@` `=` `#`
   `!`), set on the Spotlight page as keycaps. What you pick often rises.
   It is the module `origami.spotlight`.
+- **Home, Frames and the Prism (done):** windows are called frames everywhere
+  in Origami (the Windows page is now Frames, and its settings are
+  `frames.*`). Home is a quick landing page: uptime, the theme being worn,
+  a tile per part of Origami saying how it's set, and the desktop map; the
+  theme shelf moved to the Themes page. Previews show just the thing being
+  shaped, with no pretend desktop: glass shows over the Prism's light. The
+  Prism turns again as Omagami's did (colour drift, sheen, sparkles, and a
+  flap on hover, click and page turns), only while showing and with motion
+  Full.
 - **Next:** blur behind Origami's bar and the glass module (Hyprland layer
-  rules), then the windows module behind the Windows page.
+  rules), then the frames module behind the Frames page.
 
 ## Open decisions
 

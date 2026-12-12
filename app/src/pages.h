@@ -13,9 +13,12 @@ class Pages : public QObject {
     Q_OBJECT
 
 public:
-    static QWidget *home(OrigamiClient *client);
+    // A quick landing page; `go` turns to another page by its id.
+    static QWidget *home(Settings *settings, OrigamiClient *client, const std::function<void(const QString &)> &go);
+    // Every Omarchy theme, to put on with a click.
+    static QWidget *themes(OrigamiClient *client);
     static QWidget *bar(Settings *settings, OrigamiClient *client);
-    static QWidget *windows(Settings *settings);
+    static QWidget *frames(Settings *settings);
     static QWidget *glass(Settings *settings);
     static QWidget *interface(Settings *settings);
     // `tryIt` opens Spotlight over the app.

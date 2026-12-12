@@ -68,7 +68,7 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
     } else if (id == "bar") {
         p.drawRoundedRect(QRectF(P(0.1, 0.18), P(0.9, 0.82)), 2, 2);
         p.drawLine(P(0.1, 0.34), P(0.9, 0.34));
-    } else if (id == "windows") {
+    } else if (id == "frames") {
         p.drawRoundedRect(QRectF(P(0.1, 0.18), P(0.52, 0.82)), 1.5, 1.5);
         p.drawRoundedRect(QRectF(P(0.6, 0.18), P(0.9, 0.46)), 1.5, 1.5);
         p.drawRoundedRect(QRectF(P(0.6, 0.54), P(0.9, 0.82)), 1.5, 1.5);

@@ -17,6 +17,7 @@
 #include "dial.h"
 #include "foldswitch.h"
 #include "home.h"
+#include "prismmark.h"
 #include "mainwindow.h"
 #include "motion.h"
 #include "origamiclient.h"
@@ -223,9 +224,9 @@ private slots:
     void settingsClampAndRefuse() {
         QTemporaryDir dir;
         Settings s(dir.filePath("settings.json"));
-        QCOMPARE(s.intValue("windows.gapsIn"), 5);
-        QVERIFY(s.set("windows.gapsIn", 400));
-        QCOMPARE(s.intValue("windows.gapsIn"), 40);
+        QCOMPARE(s.intValue("frames.gapsIn"), 5);
+        QVERIFY(s.set("frames.gapsIn", 400));
+        QCOMPARE(s.intValue("frames.gapsIn"), 40);
         QVERIFY(!s.set("bar.style", "zigzag"));
         QCOMPARE(s.text("bar.style"), QString("strip"));
         QVERIFY(!s.set("no.such.key", 1));
@@ -236,15 +237,15 @@ private slots:
         Settings s(dir.filePath("settings.json"));
         // Turning a dial is many steps on one key: one undo takes it all back.
         for (int v = 6; v <= 12; ++v)
-            s.set("windows.gapsIn", v);
+            s.set("frames.gapsIn", v);
         s.set("bar.style", "island");
         QCOMPARE(s.undo(), QString("bar.style"));
         QCOMPARE(s.text("bar.style"), QString("strip"));
-        QCOMPARE(s.undo(), QString("windows.gapsIn"));
-        QCOMPARE(s.intValue("windows.gapsIn"), 5);
+        QCOMPARE(s.undo(), QString("frames.gapsIn"));
+        QCOMPARE(s.intValue("frames.gapsIn"), 5);
         QVERIFY(!s.canUndo());
-        QCOMPARE(s.redo(), QString("windows.gapsIn"));
-        QCOMPARE(s.intValue("windows.gapsIn"), 12);
+        QCOMPARE(s.redo(), QString("frames.gapsIn"));
+        QCOMPARE(s.intValue("frames.gapsIn"), 12);
         // A new change forgets what could be redone.
         s.set("glass.enabled", false);
         QVERIFY(!s.canRedo());
@@ -639,6 +640,51 @@ private slots:
     }
 
 
+    void prismTurnsOnlyWithFullMotion() {
+        PrismMark mark;
+        mark.resize(44, 44);
+        mark.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&mark));
+        // Motion off (the tests' default): still, even when poked.
+        const qreal still = mark.turn();
+        mark.flap();
+        QTest::qWait(80);
+        QCOMPARE(mark.turn(), still);
+        m_settings->set("interface.motion", "full");
+        QTRY_VERIFY(mark.turn() != still);
+        const qreal turning = mark.turn();
+        mark.hide();
+        QTest::qWait(60);
+        QCOMPARE(mark.turn(), turning);
+        m_settings->set("interface.motion", "off");
+    }
+
+    void homeTilesSayHowThingsAreAndGoThere() {
+        QTemporaryDir dir;
+        Settings settings(dir.filePath("settings.json"));
+        DemoOrigamiClient client;
+        QuickTiles tiles(&settings, &client);
+        tiles.resize(900, tiles.heightForWidth(900));
+        tiles.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&tiles));
+        QCOMPARE(tiles.ids(), QStringList({"bar", "spotlight", "frames", "glass", "themes"}));
+        QCOMPARE(tiles.state("bar"), QString("Off"));
+        client.setModule("origami.bar", true);
+        settings.set("bar.style", "island");
+        QCOMPARE(tiles.state("bar"), QString("On · island"));
+        QCOMPARE(tiles.state("frames"), QString("Gaps 5 · 10 px"));
+        QCOMPARE(tiles.state("themes"), QString("7 themes"));
+        // Five across when there's room.
+        QCOMPARE(tiles.tileRect(4).top(), tiles.tileRect(0).top());
+        QSignalSpy chosen(&tiles, &QuickTiles::chosen);
+        QTest::mouseClick(&tiles, Qt::LeftButton, {}, tiles.tileRect(2).center().toPoint());
+        QCOMPARE(chosen.last().first().toString(), QString("frames"));
+        tiles.setFocus();
+        QTest::keyClick(&tiles, Qt::Key_Right);
+        QTest::keyClick(&tiles, Qt::Key_Return);
+        QCOMPARE(chosen.last().first().toString(), QString("spotlight"));
+    }
+
     void spotlightMatchesLikeAPerson() {
         QCOMPARE(Search::match("firefox", "Firefox"), 100.0);
         QVERIFY(Search::match("fire", "Firefox") > Search::match("fox", "Firefox"));
@@ -860,7 +906,7 @@ private slots:
             QTest::keyClick(&window, Qt::Key_3);
             QCOMPARE(window.page(), 2);
             QCOMPARE(window.pages()->current(), 2);
-            QCOMPARE(window.pageId(2), QString("windows"));
+            QCOMPARE(window.pageId(2), QString("frames"));
             QTest::keyClick(&window, Qt::Key_PageDown, Qt::ControlModifier);
             QCOMPARE(window.page(), 3);
 

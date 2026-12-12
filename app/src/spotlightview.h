@@ -9,6 +9,7 @@
 #include "tactile.h"
 
 class OrigamiClient;
+class PrismMark;
 
 // Spotlight's panel: a search field with the Prism, the prefixes as chips
 // (click one, or Tab, to search just that kind), and the results, which rise
@@ -55,6 +56,7 @@ private:
     OrigamiClient *m_client;
     Runner *m_runner;
     QLineEdit *m_field;
+    PrismMark *m_mark;
     QList<Hit> m_hits;
     int m_current = 0, m_hover = -1, m_top = 0;
     QHash<QString, QIcon> m_icons;

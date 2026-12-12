@@ -1,11 +1,11 @@
 #include "barview.h"
+#include "prismmark.h"
 
 #include <QDateTime>
 #include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
-#include <QSvgRenderer>
 
 #include "settings.h"
 #include "style.h"
@@ -220,12 +220,13 @@ void BarView::paintEvent(QPaintEvent *) {
             p.drawLine(r.topLeft(), r.bottomLeft());
     }
 
-    // The Prism.
-    static QSvgRenderer prism(QStringLiteral(":/origami.svg"));
+    // The Prism, the still opal (the bar never turns it).
     const QRectF pr = prismRect();
     const qreal lift = m_hot == "prism" ? 1.12 : 1.0;
-    prism.render(&p, QRectF(pr.center().x() - pr.width() * lift / 2, pr.center().y() - pr.height() * lift / 2, pr.width() * lift,
-                            pr.height() * lift));
+    PrismMark::paint(p,
+                     QRectF(pr.center().x() - pr.width() * lift / 2, pr.center().y() - pr.height() * lift / 2, pr.width() * lift,
+                            pr.height() * lift),
+                     {}, st.light(), st.ink());
 
     // Workspaces, with the accent tab sliding under the active one.
     const QList<Chip> list = chips();

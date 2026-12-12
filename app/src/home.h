@@ -106,6 +106,12 @@ class ThemeNow : public QWidget {
 
 public:
     explicit ThemeNow(OrigamiClient *client, QWidget *parent = nullptr);
+
+signals:
+    // "Every theme" was pressed.
+    void browse();
+
+public:
     QSize sizeHint() const override { return {420, 150}; }
 
 protected:
@@ -113,4 +119,42 @@ protected:
 
 private:
     OrigamiClient *m_client;
+};
+
+class Settings;
+
+// Home's quick tiles: one per part of Origami, each with its glyph, its name
+// and how it is right now ("On · island", "Frosted"…). A click, or Enter on
+// the focused one, goes to its page. Arrows move between them.
+class QuickTiles : public Tactile {
+    Q_OBJECT
+
+public:
+    QuickTiles(Settings *settings, OrigamiClient *client, QWidget *parent = nullptr);
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return {300, 96}; }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override;
+    QStringList ids() const;
+    QRectF tileRect(int index) const;
+    // A tile's line about how it is now.
+    QString state(const QString &id) const;
+
+signals:
+    void chosen(const QString &id);
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+
+private:
+    int columns(int width) const;
+    int at(QPointF pos) const;
+
+    Settings *m_settings;
+    OrigamiClient *m_client;
+    int m_hot = -1, m_focus = 0;
 };

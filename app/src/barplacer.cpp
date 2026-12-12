@@ -93,14 +93,9 @@ void BarPlacer::paintEvent(QPaintEvent *) {
     const QRectF s = screenRect();
     const qreal rad = qMax<qreal>(3, st.radius() * 0.6);
 
-    // The screen: a little wallpaper of Prism light.
-    st.shadow(p, s, rad, 0.3);
-    QLinearGradient wall(s.topLeft(), s.bottomRight());
-    wall.setColorAt(0, Style::mix(st.ground(), st.spectrum(4), 0.35));
-    wall.setColorAt(0.55, Style::mix(st.ground(), st.spectrum(5), 0.25));
-    wall.setColorAt(1, Style::mix(st.ground(), st.spectrum(1), 0.3));
-    p.setPen(QPen(st.line(), 1));
-    p.setBrush(wall);
+    // No desktop: just the four edges the bar can sit on.
+    p.setPen(QPen(Style::alpha(st.ink(), 0.3), 1, Qt::DashLine));
+    p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(s, rad, rad);
 
     // The other edges glow faintly while dragging, the aimed one brightly.
@@ -114,22 +109,7 @@ void BarPlacer::paintEvent(QPaintEvent *) {
         }
     }
 
-    // A couple of windows, so it reads as a desktop.
     const QRectF bar(m_x.value(), m_y.value(), m_w.value(), m_h.value());
-    QRectF work = s.adjusted(10, 10, -10, -10);
-    if (m_aim == "top")
-        work.setTop(barRect("top").bottom() + 6);
-    else if (m_aim == "bottom")
-        work.setBottom(barRect("bottom").top() - 6);
-    else if (m_aim == "left")
-        work.setLeft(barRect("left").right() + 6);
-    else
-        work.setRight(barRect("right").left() - 6);
-    p.setPen(QPen(st.line(), 1));
-    p.setBrush(Style::alpha(st.paperHi(), 0.92));
-    p.drawRoundedRect(QRectF(work.left(), work.top(), work.width() * 0.58, work.height()), 2, 2);
-    p.drawRoundedRect(QRectF(work.left() + work.width() * 0.6, work.top(), work.width() * 0.4, work.height()), 2,
-                      2);
 
     // The bar itself, lifting while held.
     const qreal lift = qMax(m_press.value(), m_hover.value() * 0.4);

@@ -309,7 +309,7 @@ void HelpOverlay::paintEvent(QPaintEvent *) {
         {tr("Page Up / Down"), tr("Turn a dial a long way")},
         {tr("Ctrl + Z"), tr("Undo")},
         {tr("Ctrl + Shift + Z"), tr("Redo")},
-        {tr("Ctrl + K or /"), tr("Spotlight: search apps, windows, themes and pages")},
+        {tr("Ctrl + K or /"), tr("Spotlight: search apps, frames, themes and pages")},
         {tr("?"), tr("Show or hide this")},
         {tr("Q"), tr("Quit")},
     };

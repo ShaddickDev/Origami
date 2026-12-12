@@ -7,6 +7,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QtMath>
+#include <QTime>
 #include <QVBoxLayout>
 
 #include "barplacer.h"
@@ -95,84 +96,77 @@ void bindPicker(SpecimenPicker *picker, Settings *s, const QString &key) {
     });
 }
 
-// A tiny screen for the specimen cards.
-QRectF screenIn(QPainter &p, const QRectF &area) {
-    const Style &st = Style::get();
-    QRectF s = area;
-    const qreal h = qMin(area.height(), area.width() * 0.6);
-    s.setHeight(h);
-    s.moveCenter(area.center());
-    QLinearGradient wall(s.topLeft(), s.bottomRight());
-    wall.setColorAt(0, Style::mix(st.ground(), st.spectrum(4), 0.3));
-    wall.setColorAt(1, Style::mix(st.ground(), st.spectrum(5), 0.3));
-    p.setPen(Qt::NoPen);
-    p.setBrush(wall);
-    p.drawRoundedRect(s, 3, 3);
-    return s;
-}
-
 void paintBarStyle(QPainter &p, const QRectF &area, bool chosen, const QString &style) {
+    // Just the bar's shape: flush and square, an island, or floating free.
     const Style &st = Style::get();
-    const QRectF s = screenIn(p, area);
-    const qreal thick = s.height() * 0.12;
+    const qreal thick = qMin(area.height() * 0.22, 26.0);
+    const qreal y = area.center().y() - thick / 2;
     QRectF bar;
     if (style == "island")
-        bar = QRectF(s.center().x() - s.width() * 0.2, s.top() + thick * 0.5, s.width() * 0.4, thick);
+        bar = QRectF(area.center().x() - area.width() * 0.24, y, area.width() * 0.48, thick);
     else if (style == "floating")
-        bar = QRectF(s.left() + thick * 0.5, s.top() + thick * 0.5, s.width() - thick, thick);
+        bar = QRectF(area.left() + area.width() * 0.08, y, area.width() * 0.84, thick);
     else
-        bar = QRectF(s.left(), s.top(), s.width(), thick);
-    p.setBrush(chosen ? st.accent() : st.paperHi());
-    const qreal r = style == "island" ? thick / 2 : style == "floating" ? 3 : 0;
+        bar = QRectF(area.left(), y, area.width(), thick);
+    const qreal r = style == "island" ? thick / 2 : style == "floating" ? qMin<qreal>(6, thick / 3) : 0;
+    p.setPen(Qt::NoPen);
+    if (style != "strip")
+        st.shadow(p, bar, r, 0.35);
+    p.setBrush(chosen ? st.accent() : Style::mix(st.paperHi(), st.ink(), 0.1));
     p.drawRoundedRect(bar, r, r);
-    p.setBrush(Style::alpha(st.ground(), 0.85));
-    const qreal top = bar.bottom() + thick * 0.5;
-    p.drawRoundedRect(QRectF(s.left() + 6, top, s.width() * 0.55 - 9, s.bottom() - top - 6), 2, 2);
-    p.drawRoundedRect(QRectF(s.left() + s.width() * 0.55 + 3, top, s.width() * 0.45 - 9, s.bottom() - top - 6), 2, 2);
+    // Workspaces, a title and the clock.
+    const QColor ink = chosen ? st.onAccent() : st.inkSoft();
+    const qreal pad = style == "strip" ? thick * 0.6 : thick * 0.5;
+    const qreal dot = thick * 0.14;
+    p.setBrush(ink);
+    for (int i = 0; i < 3; ++i)
+        p.drawEllipse(QPointF(bar.left() + pad + i * dot * 3.4, bar.center().y()), dot, dot);
+    p.setBrush(Style::alpha(ink, 0.6));
+    // An island is too small for a title; the others have one in the middle.
+    const qreal lineW = bar.width() * 0.18;
+    if (style != "island")
+        p.drawRoundedRect(QRectF(bar.center().x() - lineW / 2, bar.center().y() - dot * 0.6, lineW, dot * 1.2), dot * 0.6, dot * 0.6);
+    p.drawRoundedRect(QRectF(bar.right() - pad - thick * 0.9, bar.center().y() - dot * 0.6, thick * 0.9, dot * 1.2), dot * 0.6,
+                      dot * 0.6);
 }
 
 // Where Spotlight opens: hanging from an island bar, or in the middle.
 void paintSpotlightPlace(QPainter &p, const QRectF &area, bool chosen, const QString &place) {
+    // Just the panel: hanging from the island, or on its own in the middle.
     const Style &st = Style::get();
-    const QRectF s = screenIn(p, area);
-    const qreal thick = s.height() * 0.1;
-    const QRectF island(s.center().x() - s.width() * 0.18, s.top() + thick * 0.4, s.width() * 0.36, thick);
-    p.setBrush(st.paperHi());
-    p.drawRoundedRect(island, thick / 2, thick / 2);
-    QRectF panel(0, 0, s.width() * 0.5, s.height() * 0.42);
+    const QColor fill = chosen ? st.accent() : Style::mix(st.paperHi(), st.ink(), 0.1);
+    p.setPen(Qt::NoPen);
+    QRectF panel(0, 0, area.width() * 0.56, area.height() * 0.5);
     if (place == "auto") {
-        // Grown out of the island, sharing its middle.
-        panel.moveTopLeft(QPointF(s.center().x() - panel.width() / 2, island.bottom() + 2));
-        p.setBrush(chosen ? st.accent() : Style::mix(st.paperHi(), st.ink(), 0.12));
-        QPainterPath neck;
-        neck.addRoundedRect(QRectF(island.left() + island.width() * 0.2, island.center().y(), island.width() * 0.6, panel.top() - island.center().y() + 3), 2, 2);
-        p.drawPath(neck);
+        const qreal thick = area.height() * 0.13;
+        const QRectF island(area.center().x() - area.width() * 0.2, area.top() + area.height() * 0.1, area.width() * 0.4, thick);
+        panel.moveTopLeft(QPointF(area.center().x() - panel.width() / 2, island.bottom() + 3));
+        p.setBrush(Style::mix(st.paperHi(), st.ink(), 0.1));
+        p.drawRoundedRect(island, thick / 2, thick / 2);
+        p.setBrush(fill);
+        p.drawRoundedRect(QRectF(island.left() + island.width() * 0.25, island.center().y(), island.width() * 0.5,
+                                 panel.top() - island.center().y() + 4),
+                          2, 2);
     } else {
-        panel.moveCenter(s.center() + QPointF(0, thick * 0.3));
-        p.setBrush(Style::alpha(QColor(0, 0, 0), 0.18));
-        p.drawRoundedRect(s.adjusted(0, island.bottom() - s.top() + 2, 0, 0), 3, 3);
+        panel.moveCenter(area.center());
     }
-    p.setBrush(chosen ? st.accent() : Style::mix(st.paperHi(), st.ink(), 0.12));
-    p.drawRoundedRect(panel, 4, 4);
-    // A field and three results.
+    st.shadow(p, panel, 5, 0.4);
+    p.setBrush(fill);
+    p.drawRoundedRect(panel, 5, 5);
     p.setBrush(chosen ? Style::alpha(st.onAccent(), 0.9) : st.paperHi());
-    p.drawRoundedRect(QRectF(panel.left() + 6, panel.top() + 6, panel.width() - 12, panel.height() * 0.2), 2, 2);
+    p.drawRoundedRect(QRectF(panel.left() + 7, panel.top() + 7, panel.width() - 14, panel.height() * 0.2), 2, 2);
     p.setBrush(chosen ? Style::alpha(st.onAccent(), 0.45) : Style::alpha(st.ink(), 0.25));
     for (int i = 0; i < 3; ++i)
-        p.drawRoundedRect(QRectF(panel.left() + 8, panel.top() + panel.height() * (0.38 + i * 0.19), panel.width() * (0.6 - i * 0.12), panel.height() * 0.09), 1, 1);
+        p.drawRoundedRect(QRectF(panel.left() + 9, panel.top() + panel.height() * (0.4 + i * 0.18), panel.width() * (0.6 - i * 0.12),
+                                 panel.height() * 0.08),
+                          1, 1);
 }
 
 void paintGlassStyle(QPainter &p, const QRectF &area, bool chosen, const QString &style) {
     const Style &st = Style::get();
+    // The glass over the Prism's light, not over a desktop.
+    st.prismLight(p, area);
     p.setPen(Qt::NoPen);
-    for (int i = 0; i < 3; ++i) {
-        QRadialGradient g(area.topLeft() + QPointF(area.width() * (0.2 + 0.3 * i), area.height() * (0.35 + 0.2 * (i % 2))),
-                          area.height() * 0.5);
-        g.setColorAt(0, st.spectrum(i * 2));
-        g.setColorAt(1, Style::alpha(st.spectrum(i * 2), 0));
-        p.setBrush(g);
-        p.drawRect(area);
-    }
     const QRectF pane = area.adjusted(area.width() * 0.2, area.height() * 0.18, -area.width() * 0.2, -area.height() * 0.18);
     const qreal r = 6;
     if (style == "frosted") {
@@ -222,13 +216,13 @@ void paintMotion(QPainter &p, const QRectF &area, bool chosen, const QString &mo
 
 } // namespace
 
-QWidget *Pages::home(OrigamiClient *client) {
+QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<void(const QString &)> &go) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
 
-    // Up time beside the theme being worn, then every theme on a shelf.
+    // Up time beside the theme being worn.
     auto *top = new QHBoxLayout;
     top->setSpacing(14);
     auto *upCard = new Card;
@@ -239,19 +233,23 @@ QWidget *Pages::home(OrigamiClient *client) {
     auto *nowCard = new Card;
     auto *nowCol = new QVBoxLayout(nowCard);
     nowCol->setContentsMargins(24, 18, 24, 16);
-    nowCol->addWidget(new ThemeNow(client));
+    auto *now = new ThemeNow(client);
+    QObject::connect(now, &ThemeNow::browse, now, [go] { go("themes"); });
+    nowCol->addWidget(now);
     top->addWidget(nowCard, 3);
     col->addLayout(top);
 
-    auto *shelf = new ThemeShelf(client);
-    col->addWidget(section(tr("Themes"), shelf,
-                           tr("Click a theme to put it on. Omarchy applies it, just as from its own switcher.")));
+    // A tile for each part of Origami, saying how it is.
+    auto *tiles = new QuickTiles(s, client);
+    tiles->setAccessibleName(tr("Jump to"));
+    QObject::connect(tiles, &QuickTiles::chosen, tiles, go);
+    col->addWidget(tiles);
 
     auto *mapCard = new Card;
     auto *mapCol = new QVBoxLayout(mapCard);
     mapCol->setContentsMargins(18, 16, 18, 18);
     auto *map = new DesktopMap(client);
-    map->setMinimumHeight(330);
+    map->setMinimumHeight(230);
     mapCol->addWidget(map, 1);
     auto *start = new PaperButton(tr("Start origamid"), true);
     auto *startRow = new QHBoxLayout;
@@ -264,10 +262,25 @@ QWidget *Pages::home(OrigamiClient *client) {
     QObject::connect(client, &OrigamiClient::statusChanged, start, showStart);
     QObject::connect(start, &PaperButton::clicked, client, [client] { client->start(); });
     col->addWidget(mapCard);
-    col->addWidget(new Ink(tr("Click a window to focus it, or a workspace to go there. Drag a window onto a workspace to send it there."),
+    col->addWidget(new Ink(tr("Click a frame to focus it, or a workspace to go there. Drag a frame onto a workspace to send it there."),
                            13, QFont::Normal, Ink::Faint));
 
-    return page(tr("Your desktop"), tr("Everything Origami can see, live. Fold it into the shape you want."), body);
+    const int hour = QTime::currentTime().hour();
+    const QString hello = hour < 5 ? tr("Up late") : hour < 12 ? tr("Good morning") : hour < 18 ? tr("Good afternoon") : tr("Good evening");
+    return page(hello, tr("Here's your desktop at a glance."), body);
+}
+
+QWidget *Pages::themes(OrigamiClient *client) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+    auto *shelf = new ThemeShelf(client);
+    col->addWidget(section(tr("Omarchy's themes"), shelf,
+                           tr("Click a theme to put it on. Omarchy applies it, just as from its own switcher.")));
+    col->addWidget(new Ink(tr("More sources are coming: the official extra themes, omarchytheme.com, and themes folded from a wallpaper collection."),
+                           13, QFont::Normal, Ink::Faint));
+    return page(tr("Themes"), tr("Put on any theme, and Ctrl + Z puts the last one back."), body);
 }
 
 QWidget *Pages::bar(Settings *s, OrigamiClient *client) {
@@ -351,7 +364,7 @@ QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::functio
     QObject::connect(tryButton, &PaperButton::clicked, tryRow, tryIt);
     tr_->addWidget(tryButton);
     tr_->addSpacing(12);
-    tr_->addWidget(new Ink(tr("or press Ctrl + K anywhere in Origami. Type to find apps, open windows, themes and Origami's "
+    tr_->addWidget(new Ink(tr("or press Ctrl + K anywhere in Origami. Type to find apps, open frames, themes and Origami's "
                               "pages; a sum is answered as you type it."),
                            13, QFont::Normal, Ink::Soft),
                    1);
@@ -361,7 +374,7 @@ QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::functio
                                     {"spotlight.prefix.files", tr("Files")},
                                     {"spotlight.prefix.calc", tr("Sums")},
                                     {"spotlight.prefix.themes", tr("Themes")},
-                                    {"spotlight.prefix.windows", tr("Windows")}});
+                                    {"spotlight.prefix.frames", tr("Frames")}});
     keys->setAccessibleName(tr("Spotlight prefixes"));
     col->addWidget(section(tr("Prefixes"), keys,
                            tr("Start a search with one of these to look for just that. Click a key, then type the symbol "
@@ -379,7 +392,7 @@ QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::functio
     return page(tr("Spotlight"), tr("One search for your whole desktop."), body);
 }
 
-QWidget *Pages::windows(Settings *s) {
+QWidget *Pages::frames(Settings *s) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
@@ -398,8 +411,8 @@ QWidget *Pages::windows(Settings *s) {
         const char *key;
         QString title;
     };
-    const QList<D> list = {{"windows.gapsIn", tr("Between")}, {"windows.gapsOut", tr("Edges")},
-                           {"windows.rounding", tr("Corners")}, {"windows.border", tr("Border")}};
+    const QList<D> list = {{"frames.gapsIn", tr("Between")}, {"frames.gapsOut", tr("Edges")},
+                           {"frames.rounding", tr("Corners")}, {"frames.border", tr("Border")}};
     for (int i = 0; i < list.size(); ++i) {
         auto *d = new DialCard(list[i].title);
         bindDial(d->dial(), s, list[i].key, tr("px"));
@@ -408,27 +421,27 @@ QWidget *Pages::windows(Settings *s) {
     row->addLayout(dials, 2);
 
     // The stage and the dials are two views of the same settings.
-    stage->setGapsIn(s->intValue("windows.gapsIn"));
-    stage->setGapsOut(s->intValue("windows.gapsOut"));
-    stage->setRounding(s->intValue("windows.rounding"));
-    stage->setBorder(s->intValue("windows.border"));
-    QObject::connect(stage, &Stage::gapsInChanged, s, [s](int v) { s->set("windows.gapsIn", v); });
-    QObject::connect(stage, &Stage::gapsOutChanged, s, [s](int v) { s->set("windows.gapsOut", v); });
-    QObject::connect(stage, &Stage::roundingChanged, s, [s](int v) { s->set("windows.rounding", v); });
+    stage->setGapsIn(s->intValue("frames.gapsIn"));
+    stage->setGapsOut(s->intValue("frames.gapsOut"));
+    stage->setRounding(s->intValue("frames.rounding"));
+    stage->setBorder(s->intValue("frames.border"));
+    QObject::connect(stage, &Stage::gapsInChanged, s, [s](int v) { s->set("frames.gapsIn", v); });
+    QObject::connect(stage, &Stage::gapsOutChanged, s, [s](int v) { s->set("frames.gapsOut", v); });
+    QObject::connect(stage, &Stage::roundingChanged, s, [s](int v) { s->set("frames.rounding", v); });
     QObject::connect(s, &Settings::changed, stage, [stage, s](const QString &k) {
-        if (k == "windows.gapsIn")
+        if (k == "frames.gapsIn")
             stage->setGapsIn(s->intValue(k));
-        else if (k == "windows.gapsOut")
+        else if (k == "frames.gapsOut")
             stage->setGapsOut(s->intValue(k));
-        else if (k == "windows.rounding")
+        else if (k == "frames.rounding")
             stage->setRounding(s->intValue(k));
-        else if (k == "windows.border")
+        else if (k == "frames.border")
             stage->setBorder(s->intValue(k));
     });
     col->addWidget(section(tr("Layout"), stageCard, tr("Drag the gaps and corners right on the picture, or turn the dials.")));
 
-    return page(tr("Windows"), tr("Gaps, corners and borders, shaped by hand."), body,
-                tr("Saved now; the windows module will apply it to your desktop when it lands."));
+    return page(tr("Frames"), tr("Gaps, corners and borders, shaped by hand."), body,
+                tr("Saved now; the frames module will apply it to your desktop when it lands."));
 }
 
 QWidget *Pages::glass(Settings *s) {
@@ -437,7 +450,7 @@ QWidget *Pages::glass(Settings *s) {
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
 
-    auto *on = new FoldRow(tr("Glass"), tr("Bars, panels and windows let the wallpaper glow through."));
+    auto *on = new FoldRow(tr("Glass"), tr("Bars, panels and frames let the wallpaper glow through."));
     bindFold(on->fold(), s, "glass.enabled");
     col->addWidget(on);
 

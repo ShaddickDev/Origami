@@ -12,7 +12,10 @@
 #include <QtMath>
 #include <QVBoxLayout>
 
+#include "origamiclient.h"
 #include "prismmark.h"
+#include "rail.h"
+#include "settings.h"
 #include "style.h"
 
 static const QSize kThumb(336, 200);
@@ -470,6 +473,10 @@ ThemeNow::ThemeNow(OrigamiClient *client, QWidget *parent) : QWidget(parent), m_
     col->addStretch(1);
     auto *row = new QHBoxLayout;
     row->addStretch(1);
+    auto *every = new PaperButton(tr("Every theme"));
+    connect(every, &PaperButton::clicked, this, &ThemeNow::browse);
+    row->addWidget(every);
+    row->addSpacing(8);
     auto *surprise = new PaperButton(tr("Surprise me"));
     surprise->setAccessibleName(tr("Put on a theme at random"));
     row->addWidget(surprise);
@@ -529,4 +536,151 @@ void ThemeNow::paintEvent(QPaintEvent *) {
                          : (on->user ? tr("Dark · installed by you") : tr("Dark · comes with Omarchy")));
     const qreal dots = 8 * 14 - 4;
     paintPalette(p, QPointF(rtl ? text.right() - dots : text.left(), text.top() + 66), 10, *on);
+}
+
+// ------------------------------------------------------------- QuickTiles
+
+static const qreal kTileH = 102, kTileGap = 12, kTileMinW = 148;
+
+QuickTiles::QuickTiles(Settings *settings, OrigamiClient *client, QWidget *parent)
+    : Tactile(parent), m_settings(settings), m_client(client) {
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    connect(settings, &Settings::changed, this, qOverload<>(&QWidget::update));
+    connect(client, &OrigamiClient::modulesChanged, this, qOverload<>(&QWidget::update));
+    connect(client, &OrigamiClient::themesChanged, this, qOverload<>(&QWidget::update));
+}
+
+QStringList QuickTiles::ids() const { return {"bar", "spotlight", "frames", "glass", "themes"}; }
+
+int QuickTiles::columns(int w) const {
+    return qBound(1, int((w + kTileGap) / (kTileMinW + kTileGap)), int(ids().size()));
+}
+
+int QuickTiles::heightForWidth(int w) const {
+    const int rows = (int(ids().size()) + columns(w) - 1) / columns(w);
+    return int(rows * kTileH + (rows - 1) * kTileGap + 4);
+}
+
+QSize QuickTiles::sizeHint() const { return {int(ids().size() * (kTileMinW + kTileGap)), heightForWidth(width() > 0 ? width() : 900)}; }
+
+QRectF QuickTiles::tileRect(int index) const {
+    const int cols = columns(width());
+    const qreal w = (width() - (cols - 1) * kTileGap) / cols;
+    const int row = index / cols, col = index % cols;
+    qreal x = col * (w + kTileGap);
+    if (isRightToLeft())
+        x = width() - x - w;
+    return QRectF(x, row * (kTileH + kTileGap) + 2, w, kTileH);
+}
+
+int QuickTiles::at(QPointF pos) const {
+    for (int i = 0; i < ids().size(); ++i)
+        if (tileRect(i).contains(pos))
+            return i;
+    return -1;
+}
+
+QString QuickTiles::state(const QString &id) const {
+    const auto onOff = [this](const char *module) { return m_client->module(QString::fromLatin1(module)).enabled; };
+    if (id == "bar") {
+        if (!onOff("origami.bar"))
+            return tr("Off");
+        const QString style = m_settings->text("bar.style");
+        return style == "island" ? tr("On · island") : style == "floating" ? tr("On · floating") : tr("On · strip");
+    }
+    if (id == "spotlight")
+        return onOff("origami.spotlight") ? tr("On · Super + Period") : tr("Ctrl + K in Origami");
+    if (id == "frames")
+        return tr("Gaps %1 · %2 px").arg(m_settings->intValue("frames.gapsIn")).arg(m_settings->intValue("frames.gapsOut"));
+    if (id == "glass") {
+        if (!m_settings->boolValue("glass.enabled"))
+            return tr("Off");
+        const QString style = m_settings->text("glass.style");
+        return style == "liquid" ? tr("Liquid") : style == "clear" ? tr("Clear") : tr("Frosted");
+    }
+    if (id == "themes")
+        return m_client->themes().omarchy ? tr("%n themes", "", int(m_client->themes().list.size())) : tr("Not on Omarchy");
+    return {};
+}
+
+void QuickTiles::paintEvent(QPaintEvent *) {
+    const Style &st = Style::get();
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QStringList list = ids();
+    const QStringList names = {tr("Bar"), tr("Spotlight"), tr("Frames"), tr("Glass"), tr("Themes")};
+    const qreal rad = qMin<qreal>(qMax<qreal>(st.radius(), 4), 14);
+    const bool rtl = isRightToLeft();
+    for (int i = 0; i < list.size(); ++i) {
+        const bool hot = i == m_hot || (hasFocus() && keyboardFocus() && i == m_focus);
+        QRectF r = tileRect(i).adjusted(1, 1, -1, -1).translated(0, hot ? -2 : 0);
+        if (hot)
+            st.shadow(p, r, rad, 0.5);
+        p.setPen(QPen(hot ? st.inkSoft() : st.line(), 1));
+        p.setBrush(hot ? Style::mix(st.paperHi(), st.accent(), 0.06) : st.paperHi());
+        p.drawRoundedRect(r, rad, rad);
+        // A folded corner, accent when pointed at.
+        const qreal f = 12;
+        const QPointF corner = rtl ? r.topLeft() : r.topRight();
+        const qreal dir = rtl ? 1 : -1;
+        p.setPen(Qt::NoPen);
+        p.setBrush(hot ? st.accent() : Style::alpha(st.ink(), 0.1));
+        p.drawPolygon(QPolygonF({corner + QPointF(dir * f, 0), corner + QPointF(0, f), corner + QPointF(dir * f, f)}));
+
+        QRectF glyph(rtl ? r.right() - 16 - 26 : r.left() + 16, r.top() + 16, 26, 26);
+        Rail::glyph(p, list[i], glyph, hot ? st.accent() : st.inkSoft());
+        const QRectF text(r.left() + 16, glyph.bottom() + 8, r.width() - 32, r.bottom() - glyph.bottom() - 14);
+        p.setPen(st.ink());
+        p.setFont(st.font(14, QFont::DemiBold));
+        p.drawText(QRectF(text.left(), text.top(), text.width(), 20), Qt::AlignLeft | Qt::AlignVCenter, names[i]);
+        p.setPen(st.inkFaint());
+        p.setFont(st.font(12));
+        p.drawText(QRectF(text.left(), text.top() + 20, text.width(), 18), Qt::AlignLeft | Qt::AlignVCenter,
+                   QFontMetricsF(p.font()).elidedText(state(list[i]), Qt::ElideRight, text.width()));
+    }
+}
+
+void QuickTiles::mouseMoveEvent(QMouseEvent *event) {
+    const int hot = at(event->position());
+    if (hot != m_hot) {
+        m_hot = hot;
+        setCursor(hot >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        update();
+    }
+}
+
+void QuickTiles::leaveEvent(QEvent *event) {
+    Tactile::leaveEvent(event);
+    m_hot = -1;
+    update();
+}
+
+void QuickTiles::mouseReleaseEvent(QMouseEvent *event) {
+    const int i = at(event->position());
+    if (i >= 0) {
+        Burst::from(this, tileRect(i).center());
+        emit chosen(ids()[i]);
+    }
+}
+
+void QuickTiles::keyPressEvent(QKeyEvent *event) {
+    const int n = int(ids().size());
+    switch (event->key()) {
+    case Qt::Key_Left:
+    case Qt::Key_Right: {
+        const int step = (event->key() == Qt::Key_Right) != isRightToLeft() ? 1 : -1;
+        m_focus = (m_focus + step + n) % n;
+        update();
+        return;
+    }
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+    case Qt::Key_Space:
+        emit chosen(ids()[m_focus]);
+        return;
+    default:
+        Tactile::keyPressEvent(event);
+    }
 }
