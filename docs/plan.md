@@ -12,6 +12,8 @@ Omagami app.
 - **Everything is a module.** Any feature can be turned off or removed
   completely. Every module records what it changes, and removing it puts all of
   it back.
+- **No trace.** Removing Origami restores Omarchy's original state, browser
+  theming included. See below.
 - **Safe defaults, opt-in extras.** Third-party sources stay off until you
   enable them under Advanced settings.
 - **Never take an Omarchy key.** Default shortcuts are checked against Omarchy's
@@ -21,6 +23,33 @@ Omagami app.
   install that needs it, and leaves with it.
 - **The diamond Prism stays** as the icon. Everything else is redesigned.
 - **Seamless with other Omarchy plugins.** See below.
+
+## Removal leaves no trace
+
+Removing Origami (or Omagami, or the app alone) puts Omarchy back exactly as it
+was before Origami arrived, with nothing left behind:
+
+- **Everything it touches is restored:** Omarchy's `shell.json` (every key it
+  added is removed, every value it changed goes back), Hyprland config and
+  bindings, hooks, the dock, the bar, plugins it enabled or disabled, browser
+  theming (Chrome/Chromium policies and preferences, Firefox), Spotify/Spicetify,
+  GTK/Qt and terminal theming, lock screen and login themes, Plymouth, cursors,
+  icons and fonts, and packages it installed (only when nothing else needs them).
+- **Everything it added is deleted:** its app, service, plugins, Hyprland
+  plugin, desktop entries, icons, themes and wallpapers it installed, caches,
+  state, logs and its own backups, once they have been restored from.
+- **How:** every change goes through `origamid`'s change log (see
+  `modules/README.md`). The first copy of every file Origami touches is kept
+  until removal and never overwritten. The uninstaller replays the log
+  backwards, then removes the log itself. It is the same code path whether you
+  remove one module or everything.
+- **Your own things are your choice:** themes you created and wallpapers you
+  downloaded are listed at removal with a "keep" option. By default, nothing is
+  kept.
+- **Proof:** an automated test installs Origami on a fresh Omarchy setup, uses
+  every module, removes it, and compares the system file by file with the
+  snapshot taken before install. Any difference fails the build. Removal also
+  prints a short report of what it restored and deleted.
 
 ## Working with other Omarchy plugins
 
