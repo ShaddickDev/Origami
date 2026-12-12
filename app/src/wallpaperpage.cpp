@@ -1,0 +1,422 @@
+#include "wallpaperpage.h"
+
+#include <QFileInfo>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPainterPath>
+#include <QVBoxLayout>
+
+#include "chrome.h"
+#include "displaymanager.h"
+#include "prismmark.h"
+#include "style.h"
+
+static constexpr int kGap = 14;
+
+WallTile::WallTile(const QString &id, const QString &thumb, QWidget *parent) : Tactile(parent), m_id(id) {
+    setFocusPolicy(Qt::StrongFocus);
+    setCursor(Qt::PointingHandCursor);
+    m_thumb.load(thumb);
+    setAccessibleName(tr("Wallpaper %1").arg(id));
+}
+
+void WallTile::setCaption(const QString &caption) {
+    m_caption = caption;
+    update();
+}
+
+void WallTile::setCurrent(bool current) {
+    m_current = current;
+    update();
+}
+
+void WallTile::setSaved(bool saved) {
+    m_saved = saved;
+    update();
+}
+
+void WallTile::setBusy(bool busy) {
+    m_busy = busy;
+    update();
+}
+
+void WallTile::paintEvent(QPaintEvent *) {
+    const Style &st = Style::get();
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const qreal lift = m_hover.value() * 3 - m_press.value() * 2;
+    QRectF r = QRectF(rect()).adjusted(4, 4, -4, -6).translated(0, -lift);
+    const qreal radius = st.radius();
+    st.shadow(p, r, radius, 0.10 + 0.08 * m_hover.value());
+    QPainterPath clip;
+    clip.addRoundedRect(r, radius, radius);
+    p.save();
+    p.setClipPath(clip);
+    if (m_thumb.isNull()) {
+        p.fillRect(r, st.paperHi());
+    } else {
+        // Fills the tile, cropped from the middle.
+        const QSizeF s = QSizeF(m_thumb.size()).scaled(r.size(), Qt::KeepAspectRatioByExpanding);
+        p.drawPixmap(QRectF(r.center() - QPointF(s.width() / 2, s.height() / 2), s), m_thumb, m_thumb.rect());
+    }
+    // A strip along the bottom for the caption.
+    const QRectF strip(r.left(), r.bottom() - 26, r.width(), 26);
+    p.fillRect(strip, QColor(0, 0, 0, 120));
+    p.setFont(st.font(11, QFont::DemiBold));
+    p.setPen(QColor(255, 255, 255, 230));
+    QString caption = m_caption;
+    if (m_busy)
+        caption = tr("Downloading…");
+    p.drawText(strip.adjusted(10, 0, -10, 0), Qt::AlignVCenter | Qt::AlignLeading, caption);
+    if (m_current || m_saved) {
+        const QString badge = m_current ? tr("Background") : tr("Downloaded");
+        p.setFont(st.font(10, QFont::Bold));
+        const qreal w = p.fontMetrics().horizontalAdvance(badge) + 16;
+        const QRectF b(layoutDirection() == Qt::RightToLeft ? r.left() + 8 : r.right() - 8 - w, r.top() + 8, w, 20);
+        p.setPen(Qt::NoPen);
+        p.setBrush(m_current ? st.accent() : QColor(0, 0, 0, 140));
+        p.drawRoundedRect(b, qMin<qreal>(4, radius), qMin<qreal>(4, radius));
+        p.setPen(m_current ? st.onAccent() : QColor(255, 255, 255, 230));
+        p.drawText(b, Qt::AlignCenter, badge);
+    }
+    p.restore();
+    if (m_current) {
+        p.setPen(QPen(st.accent(), 2.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(r.adjusted(1, 1, -1, -1), radius, radius);
+    }
+    if (keyboardFocus())
+        st.focusRing(p, r, radius);
+}
+
+void WallTile::mouseReleaseEvent(QMouseEvent *event) {
+    Tactile::mouseReleaseEvent(event);
+    if (rect().contains(event->position().toPoint()) && event->button() == Qt::LeftButton)
+        emit picked();
+}
+
+void WallTile::keyPressEvent(QKeyEvent *event) {
+    const bool rtl = layoutDirection() == Qt::RightToLeft;
+    switch (event->key()) {
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+    case Qt::Key_Space:
+        emit picked();
+        return;
+    case Qt::Key_Delete:
+        emit forget();
+        return;
+    case Qt::Key_Left:
+        emit step(rtl ? 1 : -1, 0);
+        return;
+    case Qt::Key_Right:
+        emit step(rtl ? -1 : 1, 0);
+        return;
+    case Qt::Key_Up:
+        emit step(0, -1);
+        return;
+    case Qt::Key_Down:
+        emit step(0, 1);
+        return;
+    default:
+        Tactile::keyPressEvent(event);
+    }
+}
+
+TileGrid::TileGrid(QWidget *parent) : QWidget(parent) {
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+}
+
+void TileGrid::clear() {
+    qDeleteAll(m_tiles);
+    m_tiles.clear();
+    updateGeometry();
+}
+
+void TileGrid::add(WallTile *tile) {
+    tile->setParent(this);
+    m_tiles << tile;
+    connect(tile, &WallTile::step, this, [this, tile](int dx, int dy) {
+        const int i = int(m_tiles.indexOf(tile)) + dx + dy * columns(width());
+        if (i >= 0 && i < m_tiles.size())
+            m_tiles[i]->setFocus(Qt::TabFocusReason);
+    });
+    tile->show();
+    place();
+    updateGeometry();
+}
+
+WallTile *TileGrid::tile(const QString &id) const {
+    for (WallTile *t : m_tiles)
+        if (t->id() == id)
+            return t;
+    return nullptr;
+}
+
+int TileGrid::columns(int width) const { return qMax(1, (width + kGap) / (200 + kGap)); }
+
+int TileGrid::heightForWidth(int width) const {
+    if (m_tiles.isEmpty())
+        return 0;
+    const int cols = columns(width);
+    const int w = (width - (cols - 1) * kGap) / cols;
+    const int h = w * 10 / 16 + 6;
+    const int rows = int((m_tiles.size() + cols - 1) / cols);
+    return rows * h + (rows - 1) * kGap;
+}
+
+QSize TileGrid::sizeHint() const { return {720, heightForWidth(720)}; }
+
+void TileGrid::resizeEvent(QResizeEvent *) { place(); }
+
+void TileGrid::place() {
+    const int cols = columns(width());
+    const int w = (width() - (cols - 1) * kGap) / cols;
+    const int h = w * 10 / 16 + 6;
+    const bool rtl = layoutDirection() == Qt::RightToLeft;
+    for (int i = 0; i < m_tiles.size(); ++i) {
+        const int col = i % cols, row = i / cols;
+        const int x = col * (w + kGap);
+        m_tiles[i]->setGeometry(rtl ? width() - x - w : x, row * (h + kGap), w, h);
+    }
+}
+
+// A text field drawn as a strip of paper.
+static QLineEdit *paperField(const QString &placeholder, QWidget *parent) {
+    auto *f = new QLineEdit(parent);
+    f->setPlaceholderText(placeholder);
+    f->setAccessibleName(placeholder);
+    f->setAttribute(Qt::WA_MacShowFocusRect, false);
+    const auto restyle = [f] {
+        const Style &st = Style::get();
+        f->setFont(st.font(14));
+        f->setStyleSheet(QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: %4px;"
+                                        " padding: 8px 12px; selection-background-color: %5; }"
+                                        "QLineEdit:focus { border-color: %5; }")
+                             .arg(st.paper().name(), st.ink().name(), st.line().name())
+                             .arg(int(qMin<qreal>(6, st.radius())))
+                             .arg(st.accent().name()));
+        QPalette pal = f->palette();
+        pal.setColor(QPalette::PlaceholderText, st.inkFaint());
+        f->setPalette(pal);
+    };
+    restyle();
+    QObject::connect(&Style::get(), &Style::changed, f, restyle);
+    return f;
+}
+
+static QString sizeCaption(int w, int h) {
+    // Isolated left to right, so 3840 × 2160 doesn't turn around in Arabic.
+    return w > 0 ? QStringLiteral("\u2066%1 × %2\u2069").arg(w).arg(h) : QString();
+}
+
+WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWidget(parent), m_client(client) {
+    auto *col = new QVBoxLayout(this);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+
+    auto *row = new QHBoxLayout;
+    row->setSpacing(12);
+    m_field = paperField(tr("Search Wallhaven"), this);
+    row->addWidget(m_field, 1);
+    m_sorts = new ChipRow(this);
+    m_sorts->setChips({{"top", tr("Top")}, {"latest", tr("Latest")}, {"random", tr("Random")}});
+    m_sorts->setCurrent("top");
+    m_sorts->setAccessibleName(tr("Order"));
+    row->addWidget(m_sorts);
+    col->addLayout(row);
+    connect(m_field, &QLineEdit::returnPressed, this, &WallpaperBrowser::search);
+    connect(m_sorts, &ChipRow::picked, this, [this](const QString &id) {
+        m_sorts->setCurrent(id);
+        search();
+    });
+
+    m_status = new Ink(QString(), 12, QFont::Normal, Ink::Soft);
+    col->addWidget(m_status);
+    m_results = new TileGrid(this);
+    col->addWidget(m_results);
+    auto *moreRow = new QHBoxLayout;
+    moreRow->addStretch(1);
+    m_more = new PaperButton(tr("More"), false, this);
+    moreRow->addWidget(m_more);
+    moreRow->addStretch(1);
+    col->addLayout(moreRow);
+    connect(m_more, &PaperButton::clicked, this, [this] {
+        if (m_page >= m_lastPage)
+            return;
+        m_status->setText(tr("Looking…"));
+        if (m_collection > 0)
+            m_client->openCollection(m_collection, m_page + 1);
+        else
+            m_client->searchWallpapers(m_field->text(), m_sorts->current(), m_page + 1, m_seed);
+    });
+
+    // What's been downloaded, ready without the network.
+    m_savedSection = new QWidget(this);
+    auto *savedCol = new QVBoxLayout(m_savedSection);
+    savedCol->setContentsMargins(0, 18, 0, 0);
+    savedCol->setSpacing(10);
+    savedCol->addWidget(new Ink(tr("Downloaded"), 15, QFont::DemiBold));
+    m_savedNote = new Ink(tr("Kept in Origami's own folder. Delete forgets one; removing Origami asks whether to keep them."),
+                          12, QFont::Normal, Ink::Faint);
+    m_savedNote->setWordWrap(true);
+    savedCol->addWidget(m_savedNote);
+    m_downloaded = new TileGrid(m_savedSection);
+    savedCol->addWidget(m_downloaded);
+    col->addWidget(m_savedSection);
+
+    // The user's own Wallhaven, with a key.
+    auto *account = new Card(this);
+    auto *acol = new QVBoxLayout(account);
+    acol->setContentsMargins(24, 18, 24, 20);
+    acol->setSpacing(8);
+    acol->addWidget(new Ink(tr("Your Wallhaven collections"), 15, QFont::DemiBold));
+    m_accountNote = new Ink(QString(), 12, QFont::Normal, Ink::Soft);
+    m_accountNote->setWordWrap(true);
+    acol->addWidget(m_accountNote);
+    auto *fields = new QHBoxLayout;
+    fields->setSpacing(10);
+    m_user = paperField(tr("Username"), account);
+    m_key = paperField(tr("API key"), account);
+    m_key->setEchoMode(QLineEdit::Password);
+    fields->addWidget(m_user, 1);
+    fields->addWidget(m_key, 2);
+    m_saveAccount = new PaperButton(tr("Save"), true, account);
+    m_forgetAccount = new PaperButton(tr("Forget"), false, account);
+    fields->addWidget(m_saveAccount);
+    fields->addWidget(m_forgetAccount);
+    acol->addLayout(fields);
+    m_collectionChips = new ChipRow(account);
+    m_collectionChips->setAccessibleName(tr("Collections"));
+    acol->addWidget(m_collectionChips);
+    col->addWidget(account);
+    connect(m_saveAccount, &PaperButton::clicked, this, [this] {
+        m_client->setWallhavenAccount(m_user->text().trimmed(), m_key->text().trimmed());
+        m_key->clear();
+    });
+    connect(m_key, &QLineEdit::returnPressed, m_saveAccount, &PaperButton::clicked);
+    connect(m_forgetAccount, &PaperButton::clicked, this, [this] {
+        m_client->setWallhavenAccount({}, {});
+        m_user->clear();
+        m_key->clear();
+    });
+    connect(m_collectionChips, &ChipRow::picked, this, [this](const QString &id) {
+        m_collectionChips->setCurrent(id);
+        m_collection = id.toLongLong();
+        m_status->setText(tr("Looking…"));
+        m_client->openCollection(m_collection, 1);
+    });
+
+    connect(client, &OrigamiClient::wallpapersFound, this, &WallpaperBrowser::found);
+    connect(client, &OrigamiClient::wallpaperProblem, this, [this](const QString &error) {
+        m_status->setText(error);
+        emit said(error, true);
+    });
+    connect(client, &OrigamiClient::savedWallpapersChanged, this, &WallpaperBrowser::refreshSaved);
+    connect(client, &OrigamiClient::wallhavenAccountChanged, this, &WallpaperBrowser::refreshAccount);
+    connect(client, &OrigamiClient::collectionsChanged, this, &WallpaperBrowser::refreshAccount);
+    connect(client, &OrigamiClient::wallpaperSet, this, [this](const QString &, bool ok, const QString &error) {
+        if (ok)
+            emit said(tr("New background"), false);
+        else
+            emit said(error, true);
+    });
+    refreshSaved();
+    refreshAccount();
+    m_more->hide();
+}
+
+QString WallpaperBrowser::status() const { return m_status->text(); }
+
+void WallpaperBrowser::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    // The network is reached only once the page is looked at.
+    if (!m_searched)
+        search();
+}
+
+void WallpaperBrowser::search() {
+    m_searched = true;
+    m_collection = 0;
+    m_collectionChips->setCurrent({});
+    m_seed.clear();
+    m_status->setText(tr("Looking…"));
+    m_client->searchWallpapers(m_field->text().trimmed(), m_sorts->current(), 1, {});
+}
+
+void WallpaperBrowser::found(const OrigamiClient::WallpaperPage &page, bool more) {
+    if (!more)
+        m_results->clear();
+    m_page = page.page;
+    m_lastPage = page.lastPage;
+    m_seed = page.seed;
+    for (const auto &w : page.wallpapers) {
+        auto *t = new WallTile(w.id, w.thumb);
+        t->setCaption(sizeCaption(w.width, w.height));
+        connect(t, &WallTile::picked, this, [this, id = w.id] { m_client->setWallpaper(id); });
+        m_results->add(t);
+    }
+    markResults();
+    const int shown = int(m_results->tiles().size());
+    m_status->setText(shown == 0 ? tr("Nothing found. Try other words.")
+                                 : tr("%n pictures, safe for work, from Wallhaven", "", int(page.total)));
+    m_more->setVisible(m_page < m_lastPage && shown > 0);
+}
+
+void WallpaperBrowser::markResults() {
+    for (WallTile *t : m_results->tiles()) {
+        bool saved = false, current = false;
+        for (const auto &s : m_client->savedWallpapers())
+            if (s.id == t->id()) {
+                saved = true;
+                current = s.current;
+            }
+        t->setSaved(saved);
+        t->setCurrent(current);
+        t->setBusy(m_client->settingWallpaper() == t->id());
+    }
+}
+
+void WallpaperBrowser::refreshSaved() {
+    const auto saved = m_client->savedWallpapers();
+    // Rebuilt only when the set changed, so keyboard focus stays put.
+    QStringList now, had;
+    for (const auto &s : saved)
+        now << s.id;
+    for (WallTile *t : m_downloaded->tiles())
+        had << t->id();
+    if (now != had) {
+        m_downloaded->clear();
+        for (const auto &s : saved) {
+            auto *t = new WallTile(s.id, s.file);
+            connect(t, &WallTile::picked, this, [this, file = s.file] { m_client->useSavedWallpaper(file); });
+            connect(t, &WallTile::forget, this, [this, id = s.id] { m_client->forgetWallpaper(id); });
+            m_downloaded->add(t);
+        }
+    }
+    for (const auto &s : saved)
+        if (WallTile *t = m_downloaded->tile(s.id)) {
+            t->setCurrent(s.current);
+            t->setBusy(m_client->settingWallpaper() == s.id);
+        }
+    m_savedSection->setVisible(!saved.isEmpty());
+    markResults();
+}
+
+void WallpaperBrowser::refreshAccount() {
+    const bool key = m_client->wallhavenKey();
+    if (!m_user->hasFocus())
+        m_user->setText(m_client->wallhavenUser());
+    m_key->setPlaceholderText(key ? tr("API key saved") : tr("API key"));
+    m_forgetAccount->setVisible(key || !m_client->wallhavenUser().isEmpty());
+    m_accountNote->setText(key ? tr("Pick a collection to see it. Still only safe-for-work pictures.")
+                               : tr("Optional. Your username and the API key from Wallhaven's account settings open "
+                                    "your collections. The key is kept for you alone and never shown again."));
+    QList<ChipRow::Chip> chips;
+    for (const auto &c : m_client->collections())
+        chips << ChipRow::Chip{QString::number(c.id), QStringLiteral("%1 · %2").arg(c.label).arg(c.count)};
+    m_collectionChips->setChips(chips);
+    m_collectionChips->setVisible(!chips.isEmpty());
+}

@@ -23,6 +23,7 @@
 #include "prefixkeys.h"
 #include "settings.h"
 #include "shellcard.h"
+#include "wallpaperpage.h"
 #include "specimen.h"
 #include "stage.h"
 #include "style.h"
@@ -394,6 +395,14 @@ QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::functio
                            tr("With Origami's bar as an island at the top, Spotlight can drop out of it. Otherwise it opens in the middle.")));
 
     return page(tr("Spotlight"), tr("One search for your whole desktop."), body);
+}
+
+QWidget *Pages::wallpapers(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *browser = new WallpaperBrowser(client);
+    QObject::connect(browser, &WallpaperBrowser::said, browser, say);
+    return page(tr("Wallpapers"), tr("Safe-for-work pictures from Wallhaven. Pick one and it's your background."), browser,
+                tr("Picked pictures are downloaded into Origami's own folder. A theme switch brings the theme's own "
+                   "background back."));
 }
 
 QWidget *Pages::shells(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {

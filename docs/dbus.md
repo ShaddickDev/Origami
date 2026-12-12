@@ -63,6 +63,22 @@ in the order `omarchy theme list` gives, without one made for other hardware.
 | `Sync()` → `as` | method | Follow changed settings (the app calls it after saving) |
 | `ModulesChanged()` | signal | After any of those changed something |
 
+## io.github.shaddickdev.Origami.Wallpapers1
+
+Network calls return a token at once; `Done` carries the answer.
+
+| Member | Kind | What |
+|---|---|---|
+| `Search(s query, s sort, u page, s seed)` → `u` | method | Wallhaven's SFW pictures; `sort` is top, latest, random, views or favourites. Done's JSON: `page`, `last_page`, `total`, `seed`, `wallpapers` (`id`, `page`, `width`, `height`, `colors`, `size`, `thumb`, `saved`) |
+| `Collections()` → `u`, `Collection(t id, u page)` → `u` | method | The user's collections, and one of them (needs the account) |
+| `Set(s id)` → `u` | method | Download it (once) and make it the background |
+| `UseSaved(s file)` → `u` | method | Make a downloaded one the background |
+| `Saved()` → `s` | method | Downloaded pictures: `id`, `file`, `page`, `current` |
+| `Forget(s id)` | method | Delete a downloaded one (not the background in use) |
+| `Account()` → `s` | method | `username`, and `key` true when one is kept (never the key) |
+| `SetAccount(s username, s key)` | method | Keep both; both empty forgets them |
+| `Done(u token, b ok, s error, s json)` | signal | A token's answer |
+
 ## io.github.shaddickdev.Origami.Shells1
 
 | Member | Kind | What |

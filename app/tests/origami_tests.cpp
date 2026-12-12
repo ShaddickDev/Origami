@@ -27,6 +27,7 @@
 #include "search.h"
 #include "settings.h"
 #include "shellcard.h"
+#include "wallpaperpage.h"
 #include "specimen.h"
 #include "spotlightview.h"
 #include "stage.h"
@@ -768,6 +769,62 @@ private slots:
         emit card->button("yes")->clicked();
         QCOMPARE(client.calls.last(), QString("changePackages remove cliphist"));
         QVERIFY(card->button("install")->isVisible());
+    }
+
+    void wallpapersSearchPickAndRemember() {
+        DemoOrigamiClient client;
+        WallpaperBrowser browser(&client);
+        QSignalSpy said(&browser, &WallpaperBrowser::said);
+        QVERIFY(client.calls.filter("searchWallpapers").isEmpty());
+        browser.resize(900, 1400);
+        browser.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&browser));
+        // Shown, it looks once.
+        QCOMPARE(client.calls.filter("searchWallpapers"), QStringList{"searchWallpapers  top 1"});
+        QCOMPARE(browser.results()->tiles().size(), 8);
+        QVERIFY(browser.status().contains("24 pictures"));
+        QVERIFY(browser.downloaded()->tiles().isEmpty());
+
+        // Words and an order.
+        browser.field()->setText("sea");
+        emit browser.sorts()->picked("latest");
+        QCOMPARE(client.calls.last(), QString("searchWallpapers sea latest 1"));
+        emit browser.more()->clicked();
+        QCOMPARE(client.calls.last(), QString("searchWallpapers sea latest 2"));
+        QCOMPARE(browser.results()->tiles().size(), 16);
+
+        // Picked: it's the background and among the downloaded.
+        WallTile *first = browser.results()->tiles().first();
+        emit first->picked();
+        QCOMPARE(client.calls.last(), "setWallpaper " + first->id());
+        QVERIFY(first->isCurrent());
+        QCOMPARE(browser.downloaded()->tiles().size(), 1);
+        QCOMPARE(said.last().first().toString(), QString("New background"));
+
+        // Arrows move between tiles; Enter picks.
+        WallTile *second = browser.results()->tiles().at(1);
+        first->setFocus();
+        QTest::keyClick(first, Qt::Key_Right);
+        QVERIFY(second->hasFocus());
+        QTest::keyClick(second, Qt::Key_Return);
+        QCOMPARE(client.calls.last(), "setWallpaper " + second->id());
+        QCOMPARE(browser.downloaded()->tiles().size(), 2);
+
+        // Delete forgets one that isn't the background.
+        WallTile *old = browser.downloaded()->tile(first->id());
+        QVERIFY(!old->isCurrent());
+        old->setFocus();
+        QTest::keyClick(old, Qt::Key_Delete);
+        QCOMPARE(client.calls.last(), "forgetWallpaper " + first->id());
+        QCOMPARE(browser.downloaded()->tiles().size(), 1);
+
+        // A key opens collections.
+        QVERIFY(!browser.collections()->isVisibleTo(&browser));
+        client.setWallhavenAccount("sam", "abc123");
+        QVERIFY(browser.collections()->isVisibleTo(&browser));
+        emit browser.collections()->picked("7");
+        QCOMPARE(client.calls.last(), QString("openCollection 7 1"));
+        QCOMPARE(browser.results()->tiles().size(), 3);
     }
 
     void displayChangesAskToBeKept() {

@@ -11,6 +11,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTemporaryDir>
+#include <QImage>
+#include <QPainter>
+#include <QLinearGradient>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -21,6 +25,7 @@ static const QString kInterface = QStringLiteral("io.github.shaddickdev.Origami.
 static const QString kDesktop = QStringLiteral("io.github.shaddickdev.Origami.Desktop1");
 static const QString kModules = QStringLiteral("io.github.shaddickdev.Origami.Modules1");
 static const QString kShells = QStringLiteral("io.github.shaddickdev.Origami.Shells1");
+static const QString kWallpapers = QStringLiteral("io.github.shaddickdev.Origami.Wallpapers1");
 
 OrigamiClient::State OrigamiClient::parse(const QByteArray &json, bool *ok) {
     State s;
@@ -189,6 +194,76 @@ QList<OrigamiClient::Shell> OrigamiClient::parseShells(const QByteArray &json, b
     return out;
 }
 
+OrigamiClient::WallpaperPage OrigamiClient::parseWallpaperPage(const QByteArray &json, bool *ok) {
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
+    if (ok)
+        *ok = err.error == QJsonParseError::NoError && doc.isObject();
+    const QJsonObject o = doc.object();
+    WallpaperPage page;
+    page.page = o.value("page").toInt(1);
+    page.lastPage = o.value("last_page").toInt(1);
+    page.total = o.value("total").toInteger();
+    page.seed = o.value("seed").toString();
+    for (const QJsonValue &v : o.value("wallpapers").toArray()) {
+        const QJsonObject w = v.toObject();
+        Wallpaper p;
+        p.id = w.value("id").toString();
+        p.page = w.value("page").toString();
+        p.thumb = w.value("thumb").toString();
+        p.saved = w.value("saved").toString();
+        p.width = w.value("width").toInt();
+        p.height = w.value("height").toInt();
+        for (const QJsonValue &c : w.value("colors").toArray())
+            p.colors << c.toString();
+        if (!p.id.isEmpty())
+            page.wallpapers << p;
+    }
+    return page;
+}
+
+QList<OrigamiClient::SavedWallpaper> OrigamiClient::parseSavedWallpapers(const QByteArray &json) {
+    QList<SavedWallpaper> out;
+    for (const QJsonValue &v : QJsonDocument::fromJson(json).array()) {
+        const QJsonObject o = v.toObject();
+        SavedWallpaper s{o.value("id").toString(), o.value("file").toString(), o.value("page").toString(),
+                         o.value("current").toBool()};
+        if (!s.id.isEmpty())
+            out << s;
+    }
+    return out;
+}
+
+QList<OrigamiClient::WallhavenCollection> OrigamiClient::parseCollections(const QByteArray &json) {
+    QList<WallhavenCollection> out;
+    for (const QJsonValue &v : QJsonDocument::fromJson(json).array()) {
+        const QJsonObject o = v.toObject();
+        out << WallhavenCollection{o.value("id").toInteger(), o.value("label").toString(), o.value("count").toInteger()};
+    }
+    return out;
+}
+
+void OrigamiClient::setSavedWallpapers(const QList<SavedWallpaper> &saved) {
+    m_saved = saved;
+    emit savedWallpapersChanged();
+}
+
+void OrigamiClient::setCollections(const QList<WallhavenCollection> &c) {
+    m_collections = c;
+    emit collectionsChanged();
+}
+
+void OrigamiClient::setWallhavenAccountState(const QString &user, bool key) {
+    m_wallhavenUser = user;
+    m_wallhavenKey = key;
+    emit wallhavenAccountChanged();
+}
+
+void OrigamiClient::setSettingWallpaper(const QString &id) {
+    m_settingWallpaper = id;
+    emit savedWallpapersChanged();
+}
+
 OrigamiClient::Shell OrigamiClient::shell(const QString &id) const {
     for (const Shell &s : m_shells)
         if (s.id == id)
@@ -247,6 +322,7 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     bus.connect(kService, kPath, kDesktop, "ThemeApplied", this, SLOT(onThemeApplied(QString, bool, QString)));
     bus.connect(kService, kPath, kDesktop, "DisplaysApplied", this, SLOT(onDisplaysApplied(bool, QString)));
     bus.connect(kService, kPath, kShells, "ShellChanged", this, SLOT(onShellChanged(QString, bool, QString, QStringList)));
+    bus.connect(kService, kPath, kWallpapers, "Done", this, SLOT(onWallpapersDone(uint, bool, QString, QString)));
     bus.connect(kService, kPath, kModules, "ModulesChanged", this, SLOT(refreshModulesSlot()));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
@@ -288,6 +364,8 @@ void DBusOrigamiClient::connected() {
     refreshModules();
     refreshDisplays();
     refreshShells();
+    refreshSavedWallpapers();
+    refreshWallhavenAccount();
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Uptime");
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
@@ -455,6 +533,134 @@ void DBusOrigamiClient::onShellChanged(const QString &id, bool ok, const QString
         setBusyShell({});
     emit shellDone(id, ok, error, report);
     refreshShells();
+}
+
+void DBusOrigamiClient::wallpaperCall(const QString &method, const QVariantList &args, const QString &kind) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, method);
+    msg.setArguments(args);
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, kind](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<uint> reply = *w;
+        if (reply.isError()) {
+            if (kind.startsWith("set:"))
+                setSettingWallpaper({});
+            emit wallpaperProblem(reply.error().message());
+            return;
+        }
+        // Only the newest search counts: an older one answering late is dropped.
+        if (kind == "page" || kind == "more")
+            for (auto it = m_wallpaperTokens.begin(); it != m_wallpaperTokens.end();)
+                it = (it.value() == "page" || it.value() == "more") ? m_wallpaperTokens.erase(it) : std::next(it);
+        m_wallpaperTokens.insert(reply.value(), kind);
+        if (m_early.contains(reply.value())) {
+            const Early e = m_early.take(reply.value());
+            onWallpapersDone(reply.value(), e.ok, e.error, e.json);
+        }
+    });
+}
+
+void DBusOrigamiClient::searchWallpapers(const QString &query, const QString &sort, int page, const QString &seed) {
+    wallpaperCall("Search", {query, sort, uint(qMax(1, page)), seed}, page > 1 ? "more" : "page");
+}
+
+void DBusOrigamiClient::openCollection(qint64 id, int page) {
+    wallpaperCall("Collection", {quint64(id), uint(qMax(1, page))}, page > 1 ? "more" : "page");
+}
+
+void DBusOrigamiClient::refreshCollections() { wallpaperCall("Collections", {}, "collections"); }
+
+void DBusOrigamiClient::setWallpaper(const QString &id) {
+    if (!settingWallpaper().isEmpty())
+        return;
+    setSettingWallpaper(id);
+    wallpaperCall("Set", {id}, "set:" + id);
+}
+
+void DBusOrigamiClient::useSavedWallpaper(const QString &file) {
+    if (!settingWallpaper().isEmpty())
+        return;
+    const QString id = QFileInfo(file).completeBaseName().remove("wallhaven-");
+    setSettingWallpaper(id);
+    wallpaperCall("UseSaved", {file}, "set:" + id);
+}
+
+void DBusOrigamiClient::forgetWallpaper(const QString &id) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "Forget");
+    msg.setArguments({id});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (w->isError())
+            emit wallpaperProblem(w->error().message());
+        refreshSavedWallpapers();
+    });
+}
+
+void DBusOrigamiClient::refreshSavedWallpapers() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "Saved");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (!reply.isError())
+            setSavedWallpapers(parseSavedWallpapers(reply.value().toUtf8()));
+    });
+}
+
+void DBusOrigamiClient::refreshWallhavenAccount() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "Account");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError())
+            return;
+        const QJsonObject o = QJsonDocument::fromJson(reply.value().toUtf8()).object();
+        setWallhavenAccountState(o.value("username").toString(), o.value("key").toBool());
+        if (wallhavenKey())
+            refreshCollections();
+    });
+}
+
+void DBusOrigamiClient::setWallhavenAccount(const QString &username, const QString &key) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "SetAccount");
+    msg.setArguments({username, key});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (w->isError())
+            emit wallpaperProblem(w->error().message());
+        else
+            setCollections({});
+        refreshWallhavenAccount();
+    });
+}
+
+void DBusOrigamiClient::onWallpapersDone(uint token, bool ok, const QString &error, const QString &json) {
+    if (!m_wallpaperTokens.contains(token)) {
+        // Its reply may still be on the way; keep a few.
+        if (m_early.size() > 16)
+            m_early.erase(m_early.begin());
+        m_early.insert(token, {ok, error, json});
+        return;
+    }
+    const QString kind = m_wallpaperTokens.take(token);
+    if (kind.startsWith("set:")) {
+        const QString id = kind.mid(4);
+        setSettingWallpaper({});
+        emit wallpaperSet(id, ok, error);
+        refreshSavedWallpapers();
+        return;
+    }
+    if (!ok) {
+        emit wallpaperProblem(error);
+        return;
+    }
+    if (kind == "collections")
+        setCollections(parseCollections(json.toUtf8()));
+    else
+        emit wallpapersFound(parseWallpaperPage(json.toUtf8()), kind == "more");
 }
 
 void DBusOrigamiClient::changePackages(const QStringList &packages, bool install) {
@@ -792,4 +998,119 @@ void DemoOrigamiClient::changePackages(const QStringList &packages, bool install
         setShells(list);
     }
     emit packagesDone(true);
+}
+
+// Made-up pictures for the demo: soft gradients drawn once into a temp
+// folder, never anything downloaded.
+static QString demoPicture(const QString &id, const QColor &a, const QColor &b) {
+    static QTemporaryDir dir;
+    const QString path = dir.path() + "/" + id + ".png";
+    if (!QFileInfo::exists(path)) {
+        QImage img(320, 200, QImage::Format_RGB32);
+        QPainter p(&img);
+        QLinearGradient g(0, 0, 320, 200);
+        g.setColorAt(0, a);
+        g.setColorAt(1, b);
+        p.fillRect(img.rect(), g);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(255, 255, 255, 40));
+        p.drawEllipse(QPointF(230, 70), 46, 46);
+        p.end();
+        img.save(path);
+    }
+    return path;
+}
+
+static QList<OrigamiClient::Wallpaper> demoWallpapers(int page) {
+    static const QList<QPair<QColor, QColor>> tones = {
+        {"#1e3a5f", "#e07a5f"}, {"#0b3d2e", "#9ad1aa"}, {"#3d1e6d", "#f4a6c1"}, {"#14213d", "#fca311"},
+        {"#2b2d42", "#8d99ae"}, {"#264653", "#e9c46a"}, {"#3a0ca3", "#4cc9f0"}, {"#582f0e", "#ffe6a7"},
+    };
+    QList<OrigamiClient::Wallpaper> out;
+    for (int i = 0; i < tones.size(); ++i) {
+        OrigamiClient::Wallpaper w;
+        w.id = QStringLiteral("demo%1%2").arg(page).arg(i);
+        w.page = "https://wallhaven.cc/w/" + w.id;
+        w.width = i % 3 ? 3840 : 2560;
+        w.height = i % 3 ? 2160 : 1440;
+        w.colors = {tones[i].first.name(), tones[i].second.name()};
+        w.thumb = demoPicture(w.id, tones[i].first, tones[i].second);
+        out << w;
+    }
+    return out;
+}
+
+void DemoOrigamiClient::searchWallpapers(const QString &query, const QString &sort, int page, const QString &) {
+    calls << QStringLiteral("searchWallpapers %1 %2 %3").arg(query, sort).arg(page);
+    WallpaperPage p;
+    p.page = page;
+    p.lastPage = 3;
+    p.total = 24;
+    p.wallpapers = demoWallpapers(page);
+    for (Wallpaper &w : p.wallpapers)
+        for (const SavedWallpaper &s : savedWallpapers())
+            if (s.id == w.id)
+                w.saved = s.file;
+    emit wallpapersFound(p, page > 1);
+}
+
+void DemoOrigamiClient::openCollection(qint64 id, int page) {
+    calls << QStringLiteral("openCollection %1 %2").arg(id).arg(page);
+    WallpaperPage p;
+    p.wallpapers = demoWallpapers(9).mid(0, 3);
+    emit wallpapersFound(p, false);
+}
+
+void DemoOrigamiClient::refreshCollections() {
+    setCollections({{7, "Calm", 3}, {8, "Night", 12}});
+}
+
+void DemoOrigamiClient::setWallpaper(const QString &id) {
+    calls << "setWallpaper " + id;
+    QList<SavedWallpaper> saved = savedWallpapers();
+    for (SavedWallpaper &s : saved)
+        s.current = false;
+    QString file;
+    for (const Wallpaper &w : demoWallpapers(id.mid(4, 1).toInt()))
+        if (w.id == id)
+            file = w.thumb;
+    bool have = false;
+    for (SavedWallpaper &s : saved)
+        if (s.id == id)
+            have = s.current = true;
+    if (!have)
+        saved << SavedWallpaper{id, file, "https://wallhaven.cc/w/" + id, true};
+    setSavedWallpapers(saved);
+    emit wallpaperSet(id, true, {});
+}
+
+void DemoOrigamiClient::useSavedWallpaper(const QString &file) {
+    calls << "useSavedWallpaper " + QFileInfo(file).fileName();
+    QList<SavedWallpaper> saved = savedWallpapers();
+    QString id;
+    for (SavedWallpaper &s : saved) {
+        s.current = s.file == file;
+        if (s.current)
+            id = s.id;
+    }
+    setSavedWallpapers(saved);
+    emit wallpaperSet(id, true, {});
+}
+
+void DemoOrigamiClient::forgetWallpaper(const QString &id) {
+    calls << "forgetWallpaper " + id;
+    QList<SavedWallpaper> saved = savedWallpapers();
+    for (int i = 0; i < saved.size(); ++i)
+        if (saved[i].id == id && !saved[i].current)
+            saved.removeAt(i--);
+    setSavedWallpapers(saved);
+}
+
+void DemoOrigamiClient::setWallhavenAccount(const QString &username, const QString &key) {
+    calls << QStringLiteral("setWallhavenAccount %1 %2").arg(username, key.isEmpty() ? "-" : "key");
+    setWallhavenAccountState(username, !key.isEmpty());
+    if (key.isEmpty())
+        setCollections({});
+    else
+        refreshCollections();
 }

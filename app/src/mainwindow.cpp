@@ -142,7 +142,7 @@ void MainWindow::build() {
         {"interface", tr("Interface"), false, {}},
         {"spotlight", tr("Spotlight"), false, {}},
         {"themes", tr("Themes"), false, {}},
-        {"wallpapers", tr("Wallpapers"), true, tr("Wallhaven's safe-for-work wallpapers by default, animated ones when you ask for them, and Matugen colours.")},
+        {"wallpapers", tr("Wallpapers"), false, {}},
         {"shells", tr("Shells"), false, {}},
         {"lock", tr("Lock screen"), true, tr("Pick how the lock screen and the login screen look.")},
         {"shortcuts", tr("Shortcuts"), true, tr("Every key on your desktop, and the frame organiser's Super + Ctrl + Alt + arrows.")},
@@ -161,6 +161,10 @@ void MainWindow::build() {
             w = Pages::bar(m_settings, m_client);
         else if (e.id == "frames")
             w = Pages::frames(m_settings, m_client, [this](const QString &message, bool problem) {
+                m_toast->say(message, {}, problem);
+            });
+        else if (e.id == "wallpapers")
+            w = Pages::wallpapers(m_client, [this](const QString &message, bool problem) {
                 m_toast->say(message, {}, problem);
             });
         else if (e.id == "shells")

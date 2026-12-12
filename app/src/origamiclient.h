@@ -63,6 +63,27 @@ public:
         QSize logical() const;
         QString mode() const;
     };
+    // A Wallhaven picture, as origamid's Wallpapers1 has it.
+    struct Wallpaper {
+        QString id, page, thumb, saved;
+        int width = 0, height = 0;
+        QStringList colors;
+    };
+    struct WallpaperPage {
+        int page = 1, lastPage = 1;
+        qint64 total = 0;
+        QString seed;
+        QList<Wallpaper> wallpapers;
+    };
+    struct SavedWallpaper {
+        QString id, file, page;
+        bool current = false;
+    };
+    struct WallhavenCollection {
+        qint64 id = 0;
+        QString label;
+        qint64 count = 0;
+    };
     // A custom shell Origami offers, as origamid's Shells1 List() has it.
     struct Shell {
         QString id, name, description, repo, commit, licence;
@@ -79,6 +100,26 @@ public:
 
     // origamid's State() JSON.
     static State parse(const QByteArray &json, bool *ok = nullptr);
+    static WallpaperPage parseWallpaperPage(const QByteArray &json, bool *ok = nullptr);
+    static QList<SavedWallpaper> parseSavedWallpapers(const QByteArray &json);
+    static QList<WallhavenCollection> parseCollections(const QByteArray &json);
+    // A search (sort: top, latest, random…) or one of the user's collections
+    // (collection > 0); the answer arrives as wallpapersFound or wallpaperProblem.
+    virtual void searchWallpapers(const QString &query, const QString &sort, int page, const QString &seed) = 0;
+    virtual void openCollection(qint64 id, int page) = 0;
+    virtual void refreshCollections() = 0;
+    // Downloads it once and makes it the background; wallpaperSet says how it went.
+    virtual void setWallpaper(const QString &id) = 0;
+    virtual void useSavedWallpaper(const QString &file) = 0;
+    virtual void forgetWallpaper(const QString &id) = 0;
+    virtual void refreshSavedWallpapers() {}
+    virtual void setWallhavenAccount(const QString &username, const QString &key) = 0;
+    const QList<SavedWallpaper> &savedWallpapers() const { return m_saved; }
+    const QList<WallhavenCollection> &collections() const { return m_collections; }
+    QString wallhavenUser() const { return m_wallhavenUser; }
+    bool wallhavenKey() const { return m_wallhavenKey; }
+    // The picture being downloaded and set, or empty.
+    QString settingWallpaper() const { return m_settingWallpaper; }
     // origamid's Shells1 List() JSON.
     static QList<Shell> parseShells(const QByteArray &json, bool *ok = nullptr);
     const QList<Shell> &shells() const { return m_shells; }
@@ -141,6 +182,12 @@ signals:
     void themesChanged();
     void displaysChanged();
     void shellsChanged();
+    void wallpapersFound(const OrigamiClient::WallpaperPage &page, bool more);
+    void wallpaperProblem(const QString &error);
+    void savedWallpapersChanged();
+    void collectionsChanged();
+    void wallhavenAccountChanged();
+    void wallpaperSet(const QString &id, bool ok, const QString &error);
     // A shell action finished: what it did, or why it couldn't.
     void shellDone(const QString &id, bool ok, const QString &error, const QStringList &report);
     // The terminal installing or removing packages closed.
@@ -160,6 +207,10 @@ protected:
     void setThemes(const Themes &themes);
     void setDisplays(const QList<Display> &displays);
     void setShells(const QList<Shell> &shells);
+    void setSavedWallpapers(const QList<SavedWallpaper> &saved);
+    void setCollections(const QList<WallhavenCollection> &c);
+    void setWallhavenAccountState(const QString &user, bool key);
+    void setSettingWallpaper(const QString &id);
     void setBusyShell(const QString &id);
     void setUptime(qint64 seconds);
     void setModules(const QList<Module> &modules);
@@ -168,6 +219,10 @@ protected:
     Themes m_themes;
     QList<Display> m_displays;
     QList<Shell> m_shells;
+    QList<SavedWallpaper> m_saved;
+    QList<WallhavenCollection> m_collections;
+    QString m_wallhavenUser, m_settingWallpaper;
+    bool m_wallhavenKey = false;
     QString m_busyShell;
     QString m_applying, m_applyingFrom;
     QDateTime m_boot;
@@ -193,6 +248,14 @@ public:
     void arrangeDisplays(const QString &layout) override;
     void refreshDisplays() override;
     void refreshShells() override;
+    void searchWallpapers(const QString &query, const QString &sort, int page, const QString &seed) override;
+    void openCollection(qint64 id, int page) override;
+    void refreshCollections() override;
+    void setWallpaper(const QString &id) override;
+    void useSavedWallpaper(const QString &file) override;
+    void forgetWallpaper(const QString &id) override;
+    void refreshSavedWallpapers() override;
+    void setWallhavenAccount(const QString &username, const QString &key) override;
     void installShell(const QString &id, const QStringList &got) override;
     void removeShell(const QString &id) override;
     void runShell(const QString &id, bool on) override;
@@ -207,6 +270,7 @@ private slots:
     void onThemeApplied(const QString &id, bool ok, const QString &error);
     void onDisplaysApplied(bool ok, const QString &error);
     void onShellChanged(const QString &id, bool ok, const QString &error, const QStringList &report);
+    void onWallpapersDone(uint token, bool ok, const QString &error, const QString &json);
     void refreshModulesSlot();
 
 private:
@@ -214,8 +278,19 @@ private:
     void connected();
     void refreshModules();
     void call(const QString &method, const QVariantList &args);
+    // A Wallpapers1 call answered later by Done(token, …).
+    void wallpaperCall(const QString &method, const QVariantList &args, const QString &kind);
+    void refreshWallhavenAccount();
 
     QDBusServiceWatcher m_watcher;
+    // What each token is for: "page", "more", "collections" or "set:<id>".
+    QMap<uint, QString> m_wallpaperTokens;
+    // Answers that came before their token did.
+    struct Early {
+        bool ok;
+        QString error, json;
+    };
+    QMap<uint, Early> m_early;
 };
 
 // Made-up monitors and windows: for screenshots and tests, never anyone's own.
@@ -238,6 +313,13 @@ public:
     void setShellAtLogin(const QString &id, bool on) override;
     void shellLeftovers(const QString &id, std::function<void(QStringList)> done) override;
     void changePackages(const QStringList &packages, bool install) override;
+    void searchWallpapers(const QString &query, const QString &sort, int page, const QString &seed) override;
+    void openCollection(qint64 id, int page) override;
+    void refreshCollections() override;
+    void setWallpaper(const QString &id) override;
+    void useSavedWallpaper(const QString &file) override;
+    void forgetWallpaper(const QString &id) override;
+    void setWallhavenAccount(const QString &username, const QString &key) override;
     // When false, setTheme fails the way Omarchy might.
     bool themesWork = true;
     QStringList calls;

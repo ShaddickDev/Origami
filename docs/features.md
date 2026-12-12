@@ -49,6 +49,15 @@
   type. What you pick often rises to the top. On an island bar it drops out
   of the island. Its key is added to Hyprland only while it runs, and it
   never takes a key Omarchy uses.
+- **Wallpapers:** Wallhaven's safe-for-work pictures (SFW is asked for and
+  checked again, key or not): search, Top, Latest or Random, and pick one to
+  make it the background through Omarchy. Picked pictures are downloaded into
+  Origami's own folder and listed under Downloaded, ready without the
+  network; Delete forgets one. An optional username and API key open your
+  own Wallhaven collections; the key is kept readable by you alone and is
+  never shown again or put on a command line. Removing Origami puts back the
+  background you had before, or with `--keep-wallpapers` moves the downloads
+  to ~/Pictures/Wallpapers.
 - **Shells:** custom shells from GitHub, each pinned to one exact commit and
   built into Origami's own folder. It says what a shell needs and asks
   before installing packages (pacman, in a terminal). Start and stop it,
@@ -58,6 +67,6 @@
 - **Follows Omarchy:** the theme, the language (right-to-left included) and
   the frame rounding, all live.
 
-Coming later: wallpapers (Wallhaven by default),
+Coming later: other wallpaper providers and animated wallpapers,
 more theme sources, a frame organiser, lock
 screen and login themes. See [the plan](plan.md).

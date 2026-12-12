@@ -167,8 +167,8 @@ piece of work ([milestones](https://github.com/ShaddickDev/Origami/milestones)):
 | Wave | Phase | Issues |
 |---|---|---|
 | 6 · Frames and Glass on the desktop | 5 | #1–#5 |
-| 7 · Shell manager (in progress) | 3 | #6–#8 |
-| 8 · Themes and wallpapers | 4 | #9–#13 |
+| 7 · Shell manager (live Tide Island test left) | 3 | #6–#8 |
+| 8 · Themes and wallpapers (in progress) | 4 | #9–#13 |
 | 9 · Animated wallpapers | 6 | #14–#15 |
 | 10 · Frame organiser, lock and login | 7 | #16–#19 |
 | 11 · Publish | 8 | #20–#26 |

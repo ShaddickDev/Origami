@@ -25,6 +25,7 @@ public:
     // `tryIt` opens Spotlight over the app.
     static QWidget *spotlight(Settings *settings, OrigamiClient *client, const std::function<void()> &tryIt);
     // A page whose module hasn't landed yet: what it will do.
+    static QWidget *wallpapers(OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *shells(OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *soon(const QString &id, const QString &title, const QString &promise);
 };
