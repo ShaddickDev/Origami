@@ -24,6 +24,9 @@ public:
            bool release = false, QObject *parent = nullptr);
     ~Hotkey() override;
     void start();
+    // Move the runtime binding to new keys (empty unbinds it).
+    void rebind(const QString &keys);
+    static bool parseKeys(const QString &keys, int *modmask, QString *key);
     State state() const { return m_state; }
     // Who has the key, when it's taken.
     QString takenBy() const { return m_takenBy; }

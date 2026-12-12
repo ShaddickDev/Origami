@@ -36,6 +36,7 @@
 #include "search.h"
 #include "settings.h"
 #include "shellcard.h"
+#include "shortcutspage.h"
 #include "solidapps.h"
 #include "themecatalog.h"
 #include "wallpaperpage.h"
@@ -1598,6 +1599,40 @@ private slots:
         // Undo puts the symbol back.
         QCOMPARE(settings.undo(), QString("spotlight.prefix.commands"));
         QCOMPARE(settings.text("spotlight.prefix.commands"), QString(">"));
+    }
+
+    void shortcutsPageCapturesResolvesConflictsAndResets() {
+        QCOMPARE(ShortcutsView::formatKeys("SUPER + SHIFT + RETURN"), QString("Super + Shift + Enter"));
+        QCOMPARE(ShortcutsView::formatKeys("SUPER + Super_L"), QString("Super (tap)"));
+        QCOMPARE(ShortcutsView::comboFromKey(Qt::Key_P, Qt::MetaModifier | Qt::ShiftModifier, 0),
+                 QString("SUPER + SHIFT + P"));
+        bool needsMod = false;
+        QCOMPARE(ShortcutsView::comboFromKey(Qt::Key_A, Qt::NoModifier, 0, false, nullptr, &needsMod), QString());
+        QVERIFY(needsMod);
+
+        DemoOrigamiClient client;
+        ShortcutsView view(&client);
+        view.resize(800, 600);
+        view.show();
+
+        // Capture a free shortcut on origami:flyout (SUPER + ALT + P).
+        view.startCapture("origami:flyout");
+        QCOMPARE(view.capturingId(), QString("origami:flyout"));
+        QVERIFY(client.calls.contains("captureShortcuts on"));
+        QTest::keyClick(&view, Qt::Key_P, Qt::MetaModifier | Qt::AltModifier);
+        QVERIFY(view.capturingId().isEmpty());
+        QVERIFY(client.calls.contains("captureShortcuts off"));
+        QVERIFY(client.calls.contains("applyShortcut origami:flyout=SUPER + ALT + P"));
+
+        // Capture a conflicting shortcut (SUPER + W, owned by Close window) -> conflict banner.
+        view.startCapture("origami:flyout");
+        QTest::keyClick(&view, Qt::Key_W, Qt::MetaModifier);
+        QCOMPARE(view.conflictId(), QString("SUPER + W"));
+
+        // Backspace unbinds a shortcut cleanly.
+        view.startCapture("origami:snap");
+        QTest::keyClick(&view, Qt::Key_Backspace);
+        QVERIFY(client.calls.contains("applyShortcut origami:snap="));
     }
 
     void windowOpensCleanAndAnswersTheKeyboard() {

@@ -21,7 +21,7 @@
 
 stdenv.mkDerivation {
   pname = "origami";
-  version = "0.1.0";
+  version = "0.1.1";
   inherit src;
 
   # origamid's crates, from Cargo.lock, so cargo builds offline.

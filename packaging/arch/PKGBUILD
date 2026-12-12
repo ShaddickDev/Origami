@@ -2,7 +2,7 @@
 # Origami Liquid, built from a tagged release (or from main with
 # `ORIGAMI_REF=main makepkg`).
 pkgname=origami
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="A paper-folded desktop for Omarchy, Hyprland and niri: themes, wallpapers, glass, frames, bar and Spotlight"
 arch=(x86_64 aarch64)

@@ -31,6 +31,7 @@ pub mod organiser;
 pub mod palettes;
 pub mod service;
 pub mod shells;
+pub mod shortcuts;
 pub mod theme_sources;
 pub mod wallpapers;
 

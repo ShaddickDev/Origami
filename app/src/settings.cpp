@@ -87,6 +87,15 @@ const QList<Settings::Spec> &Settings::specs() {
         {"spotlight.prefix.frames", "!", 0, 0, {}},
         // Where Spotlight opens: dropping out of an island bar, or centred.
         {"spotlight.place", "auto", 0, 0, {"auto", "centre"}},
+        // Origami's own global shortcuts (empty = unbound).
+        {"keys.spotlight", "SUPER + PERIOD", 0, 0, {}},
+        {"keys.spotlightTap", "SUPER + Super_L", 0, 0, {}},
+        {"keys.flyout", "SUPER + P", 0, 0, {}},
+        {"keys.snap", "SUPER + Z", 0, 0, {}},
+        {"keys.snapLeft", "SUPER + CTRL + ALT + LEFT", 0, 0, {}},
+        {"keys.snapRight", "SUPER + CTRL + ALT + RIGHT", 0, 0, {}},
+        {"keys.snapUp", "SUPER + CTRL + ALT + UP", 0, 0, {}},
+        {"keys.snapDown", "SUPER + CTRL + ALT + DOWN", 0, 0, {}},
     };
     return all;
 }
@@ -174,6 +183,13 @@ QVariant Settings::normalise(const Spec &s, const QVariant &value, bool *ok) con
         if (s.choices.isEmpty() && s.key.startsWith("spotlight.prefix.")) {
             const QString v = value.toString();
             if (v.size() == 1 && v[0].isPrint() && !v[0].isLetterOrNumber() && !v[0].isSpace())
+                return v;
+        }
+        // Global shortcut combo ("SUPER + PERIOD") or empty (unbound).
+        if (s.choices.isEmpty() && s.key.startsWith("keys.")) {
+            static const QRegularExpression combo(QStringLiteral("^[A-Za-z0-9_+:\\s-]{0,80}$"));
+            const QString v = value.toString().trimmed();
+            if (v.isEmpty() || combo.match(v).hasMatch())
                 return v;
         }
         break;
@@ -325,6 +341,8 @@ QString Settings::describe(const QString &key) const {
         return tr("Themes now start with %1").arg(v.toString());
     if (key == "spotlight.prefix.frames")
         return tr("Frames now start with %1").arg(v.toString());
+    if (key.startsWith("keys."))
+        return v.toString().isEmpty() ? tr("Shortcut cleared") : tr("Shortcut set to %1").arg(v.toString());
     if (key == "spotlight.place")
         return v.toString() == "centre" ? tr("Spotlight opens in the middle of the screen")
                                         : tr("Spotlight drops out of an island bar");

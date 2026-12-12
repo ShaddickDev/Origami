@@ -95,6 +95,10 @@ fn markers(name: &str, path: &Path) -> (String, String) {
             format!("// >>> {about}\n"),
             format!("// <<< origami: {name}\n"),
         ),
+        Some("lua") => (
+            format!("-- >>> {about}\n"),
+            format!("-- <<< origami: {name}\n"),
+        ),
         _ => (
             format!("# >>> {about}\n"),
             format!("# <<< origami: {name}\n"),
@@ -129,22 +133,48 @@ pub fn strip_block(text: &str, name: &str, path: &Path) -> (String, bool) {
     (head + &text[b..], true)
 }
 
-/// `text` with the named block put at the end, replacing an older one.
+/// `text` with the named block put at the end (or right before `anchor`, when
+/// given and present), replacing an older one.
 pub fn put_block(text: &str, name: &str, block: &str, path: &Path) -> String {
+    put_block_before(text, name, block, path, None)
+}
+
+pub fn put_block_before(
+    text: &str,
+    name: &str,
+    block: &str,
+    path: &Path,
+    before: Option<&str>,
+) -> String {
     let (mut out, _) = strip_block(text, name, path);
     let (start, end) = markers(name, path);
+    let mut rendered = String::new();
+    rendered.push_str(&start);
+    rendered.push_str(block);
+    if !block.ends_with('\n') {
+        rendered.push('\n');
+    }
+    rendered.push_str(&end);
+    if let Some(anchor) = before.filter(|a| !a.is_empty()) {
+        if let Some(pos) = out.find(anchor) {
+            let line_start = out[..pos].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let mut result = String::with_capacity(out.len() + rendered.len() + 2);
+            result.push_str(&out[..line_start]);
+            if !result.is_empty() {
+                result.push('\n');
+            }
+            result.push_str(&rendered);
+            result.push_str(&out[line_start..]);
+            return result;
+        }
+    }
     if !out.is_empty() {
         if !out.ends_with('\n') {
             out.push('\n');
         }
         out.push('\n');
     }
-    out.push_str(&start);
-    out.push_str(block);
-    if !block.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push_str(&end);
+    out.push_str(&rendered);
     out
 }
 
@@ -419,9 +449,21 @@ impl Store {
         Ok(())
     }
 
-    /// Puts a named block of text at the end of a file, between Origami's
-    /// markers, creating the file if needed.
+    /// Puts a named block of text at the end of a file (or before `before`,
+    /// when given and present), between Origami's markers, creating the file if
+    /// needed.
     pub fn block_set(&mut self, module: &str, path: &Path, name: &str, text: &str) -> Result<()> {
+        self.block_set_before(module, path, name, text, None)
+    }
+
+    pub fn block_set_before(
+        &mut self,
+        module: &str,
+        path: &Path,
+        name: &str,
+        text: &str,
+        before: Option<&str>,
+    ) -> Result<()> {
         if fsx::is_symlink(path) {
             return fail(format!(
                 "{} is a link; Origami does not write through links",
@@ -448,7 +490,11 @@ impl Store {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).at(parent)?;
             }
-            fsx::write_atomic(path, put_block(&now, name, text, path).as_bytes(), mode)
+            fsx::write_atomic(
+                path,
+                put_block_before(&now, name, text, path, before).as_bytes(),
+                mode,
+            )
         })();
         if let Err(e) = made {
             self.discard_entry(id);

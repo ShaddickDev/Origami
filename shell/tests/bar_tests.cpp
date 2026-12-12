@@ -225,6 +225,18 @@ private slots:
         QVERIFY(view.miniRect(6).top() > view.miniRect(0).bottom());
         QVERIFY(view.sizeHint().width() < 1200);
     }
+
+    void hotkeyParsesCustomCombos() {
+        int mask = 0;
+        QString key;
+        QVERIFY(Hotkey::parseKeys("SUPER + ALT + P", &mask, &key));
+        QCOMPARE(mask, 72);
+        QCOMPARE(key, QString("P"));
+        QVERIFY(Hotkey::parseKeys("SUPER + Super_L", &mask, &key));
+        QCOMPARE(mask, 64);
+        QCOMPARE(key, QString("Super_L"));
+        QVERIFY(!Hotkey::parseKeys("", &mask, &key));
+    }
 };
 
 QTEST_MAIN(BarTests)

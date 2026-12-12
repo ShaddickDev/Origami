@@ -6,7 +6,7 @@
 # cargo fetches origamid's crates while building, so build with network
 # (rpmbuild, or mock with --enable-network).
 Name:           origami
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        A paper-folded desktop for Hyprland and niri: themes, wallpapers, glass, frames, bar and Spotlight
 
@@ -76,5 +76,8 @@ QT_QPA_PLATFORM=offscreen %ctest
 %{_datadir}/sddm/themes/origami/
 
 %changelog
+* Sat Dec 12 2026 Origami <origami@users.noreply.github.com> - 0.1.1-1
+- Shortcuts keybind picker and bug fixes.
+
 * Sat Dec 12 2026 Origami <origami@users.noreply.github.com> - 0.1.0-1
 - First release.

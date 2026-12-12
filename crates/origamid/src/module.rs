@@ -122,6 +122,9 @@ pub struct JsonAction {
 pub struct BlockAction {
     pub file: String,
     pub generator: BlockGenerator,
+    /// Optional line anchor: place the block right before the line containing this text.
+    #[serde(default)]
+    pub before: Option<String>,
     #[serde(flatten)]
     pub only: Condition,
 }
@@ -154,6 +157,8 @@ pub enum FileGenerator {
     Hyprlock,
     /// The frame organiser's column keys on niri.
     NiriOrganiser,
+    /// The keybind manager wrapper loaded by Hyprland.
+    Shortcuts,
 }
 
 impl FileGenerator {
@@ -167,6 +172,7 @@ impl FileGenerator {
             FileGenerator::MangoGlass => "mango-glass",
             FileGenerator::Hyprlock => "hyprlock",
             FileGenerator::NiriOrganiser => "niri-organiser",
+            FileGenerator::Shortcuts => "shortcuts",
         }
     }
 
@@ -180,6 +186,7 @@ impl FileGenerator {
             FileGenerator::MangoGlass => crate::elsewhere::mango_glass(settings),
             FileGenerator::Hyprlock => crate::lock::hyprlock(settings, home),
             FileGenerator::NiriOrganiser => crate::elsewhere::niri_organiser(),
+            FileGenerator::Shortcuts => crate::shortcuts::keybinds_lua(),
         }
     }
 }
@@ -205,6 +212,8 @@ pub enum BlockGenerator {
     Swaylock,
     /// The line in niri's config that brings in the organiser's keys.
     NiriOrganiser,
+    /// The line in hyprland.lua that loads origami-keybinds.lua before Omarchy's bindings.
+    Shortcuts,
 }
 
 impl BlockGenerator {
@@ -220,6 +229,7 @@ impl BlockGenerator {
             BlockGenerator::Hyprlock => "hyprlock",
             BlockGenerator::Swaylock => "swaylock",
             BlockGenerator::NiriOrganiser => "organiser",
+            BlockGenerator::Shortcuts => "shortcuts",
         }
     }
 
@@ -243,6 +253,7 @@ impl BlockGenerator {
             BlockGenerator::NiriOrganiser => {
                 crate::elsewhere::niri_include(home, "origami-organiser.kdl")
             }
+            BlockGenerator::Shortcuts => crate::shortcuts::hyprland_hook(home),
         }
     }
 }
@@ -829,8 +840,13 @@ impl Origami {
                 continue;
             }
             let file = self.ctx.expand(&b.file)?;
-            self.store
-                .block_set(&m.id, &file, b.generator.name(), &text)?;
+            self.store.block_set_before(
+                &m.id,
+                &file,
+                b.generator.name(),
+                &text,
+                b.before.as_deref(),
+            )?;
             report.push(format!(
                 "set the {} style in {}",
                 b.generator.name(),

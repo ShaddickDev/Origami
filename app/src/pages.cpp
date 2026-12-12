@@ -26,6 +26,7 @@
 #include "prefixkeys.h"
 #include "settings.h"
 #include "shellcard.h"
+#include "shortcutspage.h"
 #include "liquidcard.h"
 #include "ownlayouts.h"
 #include "solidapps.h"
@@ -957,6 +958,24 @@ protected:
     }
 };
 } // namespace
+
+QWidget *Pages::shortcuts(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    Q_UNUSED(s);
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+    col->addWidget(moduleRow(client, "origami.shortcuts", tr("Remap desktop shortcuts"),
+                             tr("Applies your remapped Omarchy and desktop shortcuts when Hyprland loads. "
+                                "Turning it off restores every key and removes Origami's hook from hyprland.lua.")));
+    auto *view = new ShortcutsView(client);
+    QObject::connect(view, &ShortcutsView::said, view, [say](const QString &m, bool p) { say(m, p); });
+    col->addWidget(view);
+    return page(tr("Shortcuts"),
+                tr("Pick any shortcut and press its new keys. Conflicts offer a swap or replace."),
+                body,
+                tr("Origami's shortcuts update live; desktop remaps reload Hyprland and come off cleanly on removal."));
+}
 
 QWidget *Pages::soon(const QString &id, const QString &title, const QString &promise) {
     auto *body = new Card;

@@ -117,6 +117,9 @@ No setup is needed after installing: turn things on from inside the app.
   together on one key, and on niri the keys set column widths.
 - **Lock screen styles** for Omarchy's own lock screen, and a login theme
   where there's a separate login screen.
+- **Shortcuts (keybind picker):** browse and remap Origami's and your
+  desktop's shortcuts by pressing the new keys, with conflict detection
+  (Swap / Replace), unbinding, and one-click reset.
 - **Colours from the wallpaper:** Matugen palettes for Origami alone or the
   whole desktop, following the wallpaper.
 - **Shells:** install custom shells from GitHub (Tide Island first), pinned

@@ -353,6 +353,19 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
         ["login", "status"] => json(&origamid::login::status())?,
         ["login", "apply"] => origamid::login::apply(&origamid::ctx::Ctx::from_env()?)?,
         ["login", "remove"] => origamid::login::remove()?,
+        ["shortcuts", "list"] => json(&origamid::shortcuts::Shortcuts::from_env()?.list())?,
+        ["shortcuts", "reset"] => {
+            let (own, desk) = origamid::shortcuts::Shortcuts::from_env()?.reset_all()?;
+            if own {
+                let _ = open()?.sync(Some("origami.organiser"));
+            }
+            if desk {
+                origamid::shortcuts::reload_hyprland();
+            }
+        }
+        ["shortcuts", "capture", on @ ("on" | "off")] => {
+            origamid::shortcuts::capture(*on == "on")?
+        }
         ["liquid", "status"] => json(&origamid::liquid::Liquid::from_env()?.status())?,
         ["liquid", "rebuild"] => print(&origamid::liquid::rebuild_and_reapply()?, false),
         ["theme", "made"] => json(&MadeThemes::from_env()?.list())?,

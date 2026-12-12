@@ -106,17 +106,35 @@ int main(int argc, char *argv[]) {
     if (client->status() == OrigamiClient::Status::Missing)
         client->start();
 
-    // Super+Period, unless Omarchy has it.
-    Hotkey key(QStringLiteral("SUPER + PERIOD"), 64, QStringLiteral("PERIOD"),
+    // Super+Period (or the user's rebound key), unless Omarchy has it.
+    int keyMask = 64, tapMask = 64;
+    QString keyName = QStringLiteral("PERIOD"), tapName = QStringLiteral("Super_L");
+    const QString keyCombo = settings.text("keys.spotlight").trimmed();
+    const QString tapCombo = settings.text("keys.spotlightTap").trimmed();
+    if (!keyCombo.isEmpty())
+        Hotkey::parseKeys(keyCombo, &keyMask, &keyName);
+    else
+        keyName.clear();
+    if (!tapCombo.isEmpty())
+        Hotkey::parseKeys(tapCombo, &tapMask, &tapName);
+    else
+        tapName.clear();
+    Hotkey key(keyCombo, keyMask, keyName,
                QStringLiteral("busctl --user call %1 %2 io.github.shaddickdev.Origami.Spotlight1 Toggle").arg(kName, kPath),
                QStringLiteral("Origami Spotlight"));
     // A tap of the left Super key on its own opens it too, as a Start key
     // does, unless something else uses Super_L. Super + any other key is
     // untouched: Hyprland skips a release binding once another key was
     // pressed during the hold.
-    Hotkey tap(QStringLiteral("SUPER + Super_L"), 64, QStringLiteral("Super_L"),
+    Hotkey tap(tapCombo, tapMask, tapName,
                QStringLiteral("busctl --user call %1 %2 io.github.shaddickdev.Origami.Spotlight1 Toggle").arg(kName, kPath),
                QStringLiteral("Origami Spotlight (tap Super)"), true);
+    QObject::connect(&settings, &Settings::changed, &window, [&settings, &key, &tap](const QString &k) {
+        if (k == "keys.spotlight")
+            key.rebind(settings.text(k));
+        else if (k == "keys.spotlightTap")
+            tap.rebind(settings.text(k));
+    });
     const auto updateKeyStatus = [&key, &tap, &window] {
         if (key.state() == Hotkey::State::Bound || tap.state() == Hotkey::State::Bound) {
             window.setKeyStatus("bound");

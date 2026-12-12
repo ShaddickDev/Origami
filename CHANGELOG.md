@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.1 — Shortcuts keybind picker & stability fixes
+
+- **Shortcuts page (keybind picker):** Inspect every shortcut on your desktop
+  (Origami's, Omarchy's, and other apps' or personal bindings) in collapsible
+  groups with search, conflict badges, live key capture (using Hyprland's
+  `origami-capture` submap so shortcuts like `Super + Q` reach the recorder),
+  Swap/Replace conflict resolution, unbinding, per-row reset, and Reset all.
+- **Origami's own shortcuts are now rebindable live:** Spotlight, Super tap,
+  Flyout picker, Snap layouts, and frame-snapping arrows update immediately.
+- **No-trace desktop remaps (`origami.shortcuts`):** Wraps `hl.bind` before
+  Omarchy's bindings load so every binding (including Lua closures) can be
+  remapped cleanly and restored byte-for-byte when turned off or uninstalled.
+- **Stability & audit fixes:** Fixed KDL comment syntax on niri, `origami.lock`
+  Omarchy host matching, non-blocking D-Bus executor for polkit/profiles,
+  autohide bar masking & monitor hot-unplug UAF, Spotlight/Flyout hide focus
+  release, `origami-snap` `follow_mouse` targeting, Matugen first-install &
+  leftover package cleanup races, and `PrefixKeys`/Spotlight shortcut overrides.
+
 ## 0.1.0 — first release
 
 Origami is a desktop app and service for Omarchy first, also on plain

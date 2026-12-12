@@ -183,6 +183,78 @@ impl DesktopService {
             .map_err(failed)
     }
 
+    /// Every shortcut: Origami's own and the desktop's, as JSON.
+    async fn shortcuts(&self) -> fdo::Result<String> {
+        spawn_blocking(|| {
+            let list = crate::shortcuts::Shortcuts::from_env()?.list();
+            serde_json::to_string(&list).map_err(|e| Error(e.to_string()))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("couldn't read shortcuts".into())))
+        .map_err(failed)
+    }
+
+    /// Applies keybind changes (`{ "id": "NEW KEYS" }` JSON). Enables
+    /// `origami.shortcuts` automatically when desktop bindings are remapped.
+    async fn apply_shortcuts(&self, changes_json: String) -> fdo::Result<()> {
+        let changes: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&changes_json)
+                .map_err(|e| fdo::Error::Failed(format!("bad shortcut changes: {e}")))?;
+        let (own_changed, desktop_changed) = spawn_blocking(move || {
+            crate::shortcuts::Shortcuts::from_env()?.apply(&changes)
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("couldn't save shortcuts".into())))
+        .map_err(failed)?;
+        if own_changed || desktop_changed {
+            let _ = modules_async(move |o| {
+                if desktop_changed && !o.offered().iter().any(|m| m.id == "origami.shortcuts" && m.enabled) {
+                    let _ = o.add("origami.shortcuts");
+                }
+                if own_changed {
+                    let _ = o.sync(Some("origami.organiser"));
+                }
+                Ok(())
+            })
+            .await;
+            if desktop_changed {
+                let _ = spawn_blocking(|| {
+                    crate::shortcuts::reload_hyprland();
+                })
+                .await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Resets every Origami and desktop shortcut back to its default.
+    async fn reset_shortcuts(&self) -> fdo::Result<()> {
+        let (own_changed, desktop_changed) =
+            spawn_blocking(|| crate::shortcuts::Shortcuts::from_env()?.reset_all())
+                .await
+                .unwrap_or_else(|_| Err(Error("couldn't reset shortcuts".into())))
+                .map_err(failed)?;
+        if own_changed {
+            let _ = modules_async(|o| {
+                let _ = o.sync(Some("origami.organiser"));
+                Ok(())
+            })
+            .await;
+        }
+        if desktop_changed {
+            let _ = spawn_blocking(|| {
+                crate::shortcuts::reload_hyprland();
+            })
+            .await;
+        }
+        Ok(())
+    }
+
+    /// Enters or leaves Hyprland's key-capture submap while recording keys.
+    fn capture_shortcuts(&self, on: bool) -> fdo::Result<()> {
+        crate::shortcuts::capture(on).map_err(failed)
+    }
+
     fn uptime(&self) -> fdo::Result<u64> {
         self.desktop.uptime().map_err(failed)
     }

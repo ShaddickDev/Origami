@@ -123,7 +123,7 @@ impl Generator {
         match self {
             Generator::Frames => frames(settings),
             Generator::Glass => glass(settings, found.liquid.as_deref()),
-            Generator::Organiser => organiser(),
+            Generator::Organiser => organiser(settings),
         }
     }
 }
@@ -177,26 +177,28 @@ fn word<'a>(
 const HEAD: &str = "-- Written by Origami from its settings; turning the module off or removing\n\
                     -- it deletes this file and puts Hyprland back as it was.\n";
 
-fn organiser() -> String {
-    let mut out = format!("{HEAD}-- The frame organiser: Super + Ctrl + Alt + arrows move a frame through its display's zones.\n");
-    for (key, dir, what) in [
-        ("LEFT", "left", "Snap frame left"),
-        ("RIGHT", "right", "Snap frame right"),
-        ("UP", "up", "Snap frame up, or fill the display"),
-        ("DOWN", "down", "Snap frame down, or back to the middle"),
+fn organiser(s: &Map<String, Value>) -> String {
+    let mut out = format!("{HEAD}-- The frame organiser: arrows move a frame through its display's zones, and snap layouts open on their key.\n");
+    for (setting, fallback, dir, what) in [
+        ("keys.snapLeft", "SUPER + CTRL + ALT + LEFT", "left", "Snap frame left"),
+        ("keys.snapRight", "SUPER + CTRL + ALT + RIGHT", "right", "Snap frame right"),
+        ("keys.snapUp", "SUPER + CTRL + ALT + UP", "up", "Snap frame up, or fill the display"),
+        ("keys.snapDown", "SUPER + CTRL + ALT + DOWN", "down", "Snap frame down, or back to the middle"),
     ] {
-        let keys = format!("SUPER + CTRL + ALT + {key}");
-        // Unbound first, so feeding the file again never binds twice.
+        if let Some(keys) = crate::shortcuts::own_key(s, setting, fallback) {
+            // Unbound first, so feeding the file again never binds twice.
+            out.push_str(&format!(
+                "hl.unbind(\"{keys}\")\nhl.bind(\"{keys}\", hl.dsp.exec_cmd(\"origamid frame move {dir}\"), {{ description = \"{what}\" }})\n"
+            ));
+        }
+    }
+    // The snap-layout picker (Super + Z by default); G in it puts the last
+    // snap group back together.
+    if let Some(keys) = crate::shortcuts::own_key(s, "keys.snap", "SUPER + Z") {
         out.push_str(&format!(
-            "hl.unbind(\"{keys}\")\nhl.bind(\"{keys}\", hl.dsp.exec_cmd(\"origamid frame move {dir}\"), {{ description = \"{what}\" }})\n"
+            "hl.unbind(\"{keys}\")\nhl.bind(\"{keys}\", hl.dsp.exec_cmd(\"origami-snap\"), {{ description = \"Snap layouts\" }})\n"
         ));
     }
-    // The snap-layout picker on two keys, as on Windows; G in it puts the
-    // last snap group back together.
-    let keys = "SUPER + Z";
-    out.push_str(&format!(
-        "hl.unbind(\"{keys}\")\nhl.bind(\"{keys}\", hl.dsp.exec_cmd(\"origami-snap\"), {{ description = \"Snap layouts\" }})\n"
-    ));
     out
 }
 

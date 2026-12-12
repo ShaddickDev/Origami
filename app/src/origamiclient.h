@@ -175,10 +175,20 @@ public:
         bool offered = false, active = false, encrypted = false;
         QString whyNot;
     };
+    struct ShortcutEntry {
+        QString id, original, keys, defaultKeys, description, group, owner, source, special;
+        QStringList descriptions;
+        bool mouse = false, shared = false, modified = false;
+    };
     const LoginStatus &login() const { return m_login; }
+    const QList<ShortcutEntry> &shortcuts() const { return m_shortcuts; }
     virtual void refreshLogin() = 0;
     // Asks for admin rights; loginDone says how it went.
     virtual void setLogin(bool on) = 0;
+    virtual void refreshShortcuts() {}
+    virtual void applyShortcuts(const QMap<QString, QString> &changes) = 0;
+    virtual void resetShortcuts() = 0;
+    virtual void setShortcutCapture(bool on) = 0;
     // Whole setups, saved and loaded again; profileDone says how each went.
     const QStringList &profiles() const { return m_profiles; }
     virtual void refreshProfiles() = 0;
@@ -285,6 +295,8 @@ signals:
     void profilesChanged();
     void loginChanged();
     void loginDone(bool on, bool ok, const QString &error);
+    void shortcutsChanged();
+    void shortcutsDone(bool ok, const QString &error);
     void profileDone(const QString &what, const QString &name, bool ok, const QString &error);
     void collectionsChanged();
     void wallhavenAccountChanged();
@@ -343,9 +355,14 @@ protected:
     bool m_hasPexelsKey = false;
     QStringList m_profiles;
     LoginStatus m_login;
+    QList<ShortcutEntry> m_shortcuts;
     void setLoginStatus(const LoginStatus &l) {
         m_login = l;
         emit loginChanged();
+    }
+    void setShortcuts(const QList<ShortcutEntry> &list) {
+        m_shortcuts = list;
+        emit shortcutsChanged();
     }
     void setProfiles(const QStringList &p) {
         if (p == m_profiles)
@@ -409,6 +426,10 @@ public:
     void refreshProfiles() override;
     void refreshLogin() override;
     void setLogin(bool on) override;
+    void refreshShortcuts() override;
+    void applyShortcuts(const QMap<QString, QString> &changes) override;
+    void resetShortcuts() override;
+    void setShortcutCapture(bool on) override;
     void saveProfile(const QString &name) override;
     void loadProfile(const QString &name) override;
     void forgetProfile(const QString &name) override;
@@ -504,6 +525,10 @@ public:
     void refreshProfiles() override;
     void refreshLogin() override;
     void setLogin(bool on) override;
+    void refreshShortcuts() override;
+    void applyShortcuts(const QMap<QString, QString> &changes) override;
+    void resetShortcuts() override;
+    void setShortcutCapture(bool on) override;
     void saveProfile(const QString &name) override;
     void loadProfile(const QString &name) override;
     void forgetProfile(const QString &name) override;

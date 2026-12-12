@@ -385,6 +385,7 @@ void DBusOrigamiClient::connected() {
     refreshColors();
     refreshLiquid();
     refreshLogin();
+    refreshShortcuts();
     {
         QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "HasPexelsKey");
         auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
@@ -859,6 +860,63 @@ void DBusOrigamiClient::forgetProfile(const QString &name) {
     });
 }
 
+static QList<OrigamiClient::ShortcutEntry> parseShortcuts(const QByteArray &json) {
+    QList<OrigamiClient::ShortcutEntry> out;
+    for (const QJsonValue &v : QJsonDocument::fromJson(json).array()) {
+        const QJsonObject o = v.toObject();
+        OrigamiClient::ShortcutEntry e;
+        e.id = o["id"].toString();
+        e.original = o["original"].toString();
+        e.keys = o["keys"].toString();
+        e.defaultKeys = o["default_keys"].toString();
+        e.description = o["description"].toString();
+        e.group = o["group"].toString();
+        e.owner = o["owner"].toString();
+        e.source = o["source"].toString();
+        e.special = o["special"].toString();
+        for (const QJsonValue &d : o["descriptions"].toArray())
+            e.descriptions << d.toString();
+        e.mouse = o["mouse"].toBool();
+        e.shared = o["shared"].toBool();
+        e.modified = o["modified"].toBool();
+        if (!e.id.isEmpty())
+            out << e;
+    }
+    return out;
+}
+
+void DBusOrigamiClient::refreshShortcuts() {
+    askDesktop(this, "Shortcuts", {}, 5000, [this](const QDBusMessage &reply, const QString &error) {
+        if (error.isEmpty() && !reply.arguments().isEmpty())
+            setShortcuts(parseShortcuts(reply.arguments().first().toString().toUtf8()));
+    });
+}
+
+void DBusOrigamiClient::applyShortcuts(const QMap<QString, QString> &changes) {
+    QJsonObject obj;
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it)
+        obj.insert(it.key(), it.value());
+    const QString payload = QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    askDesktop(this, "ApplyShortcuts", {payload}, 15000, [this](const QDBusMessage &, const QString &error) {
+        emit shortcutsDone(error.isEmpty(), error);
+        refreshShortcuts();
+        refreshModules();
+    });
+}
+
+void DBusOrigamiClient::resetShortcuts() {
+    askDesktop(this, "ResetShortcuts", {}, 15000, [this](const QDBusMessage &, const QString &error) {
+        emit shortcutsDone(error.isEmpty(), error);
+        refreshShortcuts();
+    });
+}
+
+void DBusOrigamiClient::setShortcutCapture(bool on) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "CaptureShortcuts");
+    msg.setArguments({on});
+    QDBusConnection::sessionBus().asyncCall(msg, 3000);
+}
+
 void DBusOrigamiClient::searchMoving(const QString &provider, const QString &query, int page) {
     wallpaperCall("MovingSearch", {provider, query, uint(qMax(1, page))},
                   (page > 1 ? "moving-more:" : "moving:") + provider);
@@ -1169,7 +1227,19 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
                 {"origami.organiser", "Frame organiser", "Snap frames from Super + Ctrl + Alt + arrows.", true, false, false},
                 {"origami.lock", "Lock screen style", "How Omarchy's lock screen looks.", true, false, false},
                 {"origami.apps", "App colours", "GTK and Qt apps in light, dark or your own colours.", true, false, false},
-                {"origami.motion", "Moving wallpapers", "Play moving wallpapers lightly.", true, false, false}});
+                {"origami.motion", "Moving wallpapers", "Play moving wallpapers lightly.", true, false, false},
+                {"origami.shortcuts", "Shortcuts", "Remap any shortcut on your desktop.", true, false, false}});
+    setShortcuts({
+        {"origami:spotlight", "origami:spotlight", "SUPER + PERIOD", "SUPER + PERIOD", "Spotlight", "origami", "origami", {}, "spotlight", {"Spotlight"}, false, false, false},
+        {"origami:spotlight-tap", "origami:spotlight-tap", "SUPER + Super_L", "SUPER + Super_L", "Spotlight (tap Super)", "origami", "origami", {}, "spotlight-tap", {"Spotlight (tap Super)"}, false, false, false},
+        {"origami:flyout", "origami:flyout", "SUPER + P", "SUPER + P", "Flyout picker", "origami", "origami", {}, "flyout", {"Flyout picker"}, false, false, false},
+        {"origami:snap", "origami:snap", "SUPER + Z", "SUPER + Z", "Snap layouts", "origami", "origami", {}, "snap", {"Snap layouts"}, false, false, false},
+        {"origami:snap-left", "origami:snap-left", "SUPER + CTRL + ALT + LEFT", "SUPER + CTRL + ALT + LEFT", "Snap frame left", "origami", "origami", {}, "snap-left", {"Snap frame left"}, false, false, false},
+        {"origami:snap-right", "origami:snap-right", "SUPER + CTRL + ALT + RIGHT", "SUPER + CTRL + ALT + RIGHT", "Snap frame right", "origami", "origami", {}, "snap-right", {"Snap frame right"}, false, false, false},
+        {"SUPER + W", "SUPER + W", "SUPER + W", "SUPER + W", "Close window", "windows", "omarchy", "/usr/share/omarchy/default/hypr/bindings/tiling.lua", {}, {"Close window"}, false, false, false},
+        {"SUPER + RETURN", "SUPER + RETURN", "SUPER + RETURN", "SUPER + RETURN", "Terminal", "apps", "omarchy", "/usr/share/omarchy/default/hypr/bindings/applications.lua", {}, {"Terminal"}, false, false, false},
+        {"SUPER + SPACE", "SUPER + SPACE", "SUPER + SPACE", "SUPER + SPACE", "Launch apps", "system", "omarchy", "/usr/share/omarchy/default/hypr/bindings/utilities.lua", {}, {"Launch apps"}, false, false, false},
+    });
     setUptime(3 * 86400 + 4 * 3600 + 17 * 60);
     // Two made-up displays: a wide one and a smaller one beside it.
     Display a;
@@ -1744,4 +1814,36 @@ void DemoOrigamiClient::setLogin(bool on) {
     l.active = on;
     setLoginStatus(l);
     emit loginDone(on, true, {});
+}
+
+void DemoOrigamiClient::refreshShortcuts() {}
+
+void DemoOrigamiClient::applyShortcuts(const QMap<QString, QString> &changes) {
+    QList<ShortcutEntry> list = shortcuts();
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+        calls << QStringLiteral("applyShortcut %1=%2").arg(it.key(), it.value());
+        for (ShortcutEntry &e : list) {
+            if (e.id == it.key()) {
+                e.keys = it.value();
+                e.modified = (e.keys != e.defaultKeys);
+            }
+        }
+    }
+    setShortcuts(list);
+    emit shortcutsDone(true, {});
+}
+
+void DemoOrigamiClient::resetShortcuts() {
+    calls << QStringLiteral("resetShortcuts");
+    QList<ShortcutEntry> list = shortcuts();
+    for (ShortcutEntry &e : list) {
+        e.keys = e.defaultKeys;
+        e.modified = false;
+    }
+    setShortcuts(list);
+    emit shortcutsDone(true, {});
+}
+
+void DemoOrigamiClient::setShortcutCapture(bool on) {
+    calls << QStringLiteral("captureShortcuts %1").arg(on ? "on" : "off");
 }

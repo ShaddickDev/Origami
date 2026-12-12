@@ -1,0 +1,17 @@
+id = "origami.shortcuts"
+name = "Shortcuts"
+version = "0.1.1"
+description = "Remap any shortcut on your desktop, and put every key back when turned off."
+hosts = ["omarchy", "hyprland"]
+reload = ["hyprland"]
+
+# Wraps hl.bind before Omarchy's bindings load so remaps apply to every
+# binding, including Lua closures, and records the catalog for the Shortcuts page.
+[[generated]]
+file = "~/.config/hypr/origami-keybinds.lua"
+generator = "shortcuts"
+
+[[block]]
+file = "~/.config/hypr/hyprland.lua"
+generator = "shortcuts"
+before = "require(\"default.hypr.omarchy\")"

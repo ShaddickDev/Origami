@@ -119,6 +119,13 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
         else
             m_toast->say(on ? tr("Origami's login screen is on") : tr("SDDM's own login screen is back"));
     });
+    connect(m_client, &OrigamiClient::shortcutsDone, this, [this](bool ok, const QString &) {
+        if (ok) {
+            m_quiet = true;
+            m_settings->reload();
+            m_quiet = false;
+        }
+    });
 
     // Keys, all bound to this window.
     const auto key = [this](const QKeySequence &seq, auto slot) {
@@ -167,7 +174,7 @@ void MainWindow::build() {
         {"wallpapers", tr("Wallpapers"), false, {}},
         {"shells", tr("Shells"), false, {}},
         {"lock", tr("Lock screen"), false, {}},
-        {"shortcuts", tr("Shortcuts"), true, tr("Every key on your desktop, and the frame organiser's Super + Ctrl + Alt + arrows.")},
+        {"shortcuts", tr("Shortcuts"), false, {}},
     };
     QList<Rail::Entry> rail;
     m_ids.clear();
@@ -207,6 +214,10 @@ void MainWindow::build() {
             w = Pages::lock(m_settings, m_client);
         else if (e.id == "spotlight")
             w = Pages::spotlight(m_settings, m_client, [this] { spotlight()->setOpen(true); });
+        else if (e.id == "shortcuts")
+            w = Pages::shortcuts(m_settings, m_client, [this](const QString &message, bool problem) {
+                m_toast->say(message, {}, problem);
+            });
         else
             w = Pages::soon(e.id, e.label, e.promise);
         m_pages->addPage(w);

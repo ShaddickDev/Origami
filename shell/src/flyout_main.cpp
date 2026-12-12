@@ -84,10 +84,21 @@ int main(int argc, char *argv[]) {
     if (client->status() == OrigamiClient::Status::Missing)
         client->start();
 
-    // Super+P (P for picker), unless something else has it.
-    Hotkey key(QStringLiteral("SUPER + P"), 64, QStringLiteral("P"),
+    // Super+P (or the user's rebound key), unless something else has it.
+    int keyMask = 64;
+    QString keyName = QStringLiteral("P");
+    const QString keyCombo = settings.text("keys.flyout").trimmed();
+    if (!keyCombo.isEmpty())
+        Hotkey::parseKeys(keyCombo, &keyMask, &keyName);
+    else
+        keyName.clear();
+    Hotkey key(keyCombo, keyMask, keyName,
                QStringLiteral("busctl --user call %1 %2 io.github.shaddickdev.Origami.Flyout1 Toggle").arg(kName, kPath),
                QStringLiteral("Origami flyout picker"));
+    QObject::connect(&settings, &Settings::changed, &window, [&settings, &key](const QString &k) {
+        if (k == "keys.flyout")
+            key.rebind(settings.text(k));
+    });
     QObject::connect(&key, &Hotkey::stateChanged, &window, [&key, &window] {
         switch (key.state()) {
         case Hotkey::State::Bound:

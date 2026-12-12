@@ -850,3 +850,27 @@ fn the_organiser_sets_niri_column_widths_and_leaves_no_trace() {
     after.retain(|p, _| !p.starts_with(".config/origami"));
     assert_eq!(after, before);
 }
+
+#[test]
+fn shortcuts_module_wraps_hyprland_lua_before_omarchy_and_leaves_no_trace() {
+    let home = Home::new(true);
+    let hypr = home.path(".config/hypr/hyprland.lua");
+    fs::create_dir_all(hypr.parent().unwrap()).unwrap();
+    let original = "dofile(\"/usr/share/omarchy/default/hypr/bootstrap.lua\")\n\nrequire(\"default.hypr.omarchy\")\nrequire(\"hypr.bindings\")\n";
+    fs::write(&hypr, original).unwrap();
+    let before = home.snapshot();
+
+    home.run_on(Some("hyprland"), &["module", "add", "origami.shortcuts"]);
+    assert!(home.path(".config/hypr/origami-keybinds.lua").is_file());
+    let hooked = fs::read_to_string(&hypr).unwrap();
+    let hook_pos = hooked.find("-- >>> origami: shortcuts").unwrap();
+    let omarchy_pos = hooked.find("require(\"default.hypr.omarchy\")").unwrap();
+    assert!(hook_pos < omarchy_pos, "hook must precede Omarchy's bindings:\n{hooked}");
+
+    home.run_on(Some("hyprland"), &["uninstall"]);
+    assert_eq!(fs::read_to_string(&hypr).unwrap(), original);
+    assert!(!home.path(".config/hypr/origami-keybinds.lua").exists());
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
+}

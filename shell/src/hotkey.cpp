@@ -71,6 +71,56 @@ Hotkey::~Hotkey() {
         QProcess::execute("hyprctl", {"eval", unbindLua(m_keys)});
 }
 
+bool Hotkey::parseKeys(const QString &keys, int *modmask, QString *key) {
+    const QStringList parts = keys.split('+', Qt::SkipEmptyParts);
+    if (parts.isEmpty())
+        return false;
+    int mask = 0;
+    for (int i = 0; i < parts.size() - 1; ++i) {
+        const QString p = parts[i].trimmed().toUpper();
+        if (p == "SUPER" || p == "WIN" || p == "LOGO" || p == "MOD4" || p == "META")
+            mask |= 64;
+        else if (p == "CTRL" || p == "CONTROL")
+            mask |= 4;
+        else if (p == "ALT" || p == "MOD1")
+            mask |= 8;
+        else if (p == "SHIFT")
+            mask |= 1;
+        else
+            return false;
+    }
+    const QString last = parts.last().trimmed();
+    if (last.isEmpty())
+        return false;
+    if (modmask)
+        *modmask = mask;
+    if (key)
+        *key = last;
+    return true;
+}
+
+void Hotkey::rebind(const QString &keys) {
+    const QString trimmed = keys.trimmed();
+    if (trimmed == m_keys)
+        return;
+    if (m_bound && !m_keys.isEmpty()) {
+        QProcess::execute("hyprctl", {"eval", unbindLua(m_keys)});
+        m_bound = false;
+    }
+    ++m_generation;
+    m_keys = trimmed;
+    m_modmask = 0;
+    m_key.clear();
+    if (m_keys.isEmpty() || !parseKeys(m_keys, &m_modmask, &m_key)) {
+        setState(State::Waiting);
+        return;
+    }
+    if (!qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE").isEmpty()
+        && !QStandardPaths::findExecutable("hyprctl").isEmpty()) {
+        bind();
+    }
+}
+
 void Hotkey::start() {
     if (qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE").isEmpty()
         || QStandardPaths::findExecutable("hyprctl").isEmpty()) {
@@ -78,7 +128,8 @@ void Hotkey::start() {
         return;
     }
     listen();
-    bind();
+    if (!m_keys.isEmpty() && !m_key.isEmpty())
+        bind();
 }
 
 void Hotkey::listen() {
@@ -91,6 +142,11 @@ void Hotkey::listen() {
 }
 
 void Hotkey::bind() {
+    if (m_keys.isEmpty() || m_key.isEmpty()) {
+        m_bound = false;
+        setState(State::Waiting);
+        return;
+    }
     // Look first: the key might be Omarchy's now, after an update.
     const quint64 gen = ++m_generation;
     auto *look = new QProcess(this);
