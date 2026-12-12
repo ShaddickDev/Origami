@@ -58,13 +58,20 @@ if(HYPRLAND_FOUND)
     USES_TERMINAL)
   add_test(NAME origami_liquid_tests COMMAND make -C ${liquid} --no-print-directory test)
   install(FILES ${liquid}/origami-liquid.so ${liquid}/origami-liquid.so.hyprland DESTINATION lib/origami)
-  # Its source, so origamid can rebuild it when Hyprland updates.
+else()
+  message(STATUS "Hyprland's headers aren't installed: Origami Liquid is skipped, and liquid glass falls back to a bright frost.")
+endif()
+
+# Liquid's source, so origamid can build it against the Hyprland it runs
+# with, and rebuild it when Hyprland updates. Release builds ship it without
+# building Liquid, as a plugin must match the user's own Hyprland.
+option(ORIGAMI_SHIP_LIQUID_SOURCE "Install Origami Liquid's source even where it isn't built" OFF)
+if(HYPRLAND_FOUND OR ORIGAMI_SHIP_LIQUID_SOURCE)
+  set(liquid ${PROJECT_SOURCE_DIR}/liquid)
   install(FILES ${liquid}/Makefile ${liquid}/LICENSE DESTINATION share/origami/liquid-src)
   install(DIRECTORY ${liquid}/protocols DESTINATION share/origami/liquid-src)
   install(DIRECTORY ${liquid}/src/ DESTINATION share/origami/liquid-src/src
           FILES_MATCHING PATTERN "*.cpp" PATTERN "*.hpp" PATTERN "*.S" PATTERN "*.c" PATTERN "*.h"
           PATTERN "*-protocol.c" EXCLUDE PATTERN "*-server-protocol.h" EXCLUDE)
   install(FILES ${liquid}/LICENSE DESTINATION share/licenses/origami RENAME LICENSE.origami-liquid)
-else()
-  message(STATUS "Hyprland's headers aren't installed: Origami Liquid is skipped, and liquid glass falls back to a bright frost.")
 endif()

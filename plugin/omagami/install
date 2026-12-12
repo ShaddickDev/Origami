@@ -1,25 +1,81 @@
 #!/bin/bash
-# Builds Origami from this plugin's own copy of the repo and installs it into
-# ~/.local, recording every file, so removing the plugin can take exactly
-# those away again. Run by the Omagami service in a terminal.
+# Installs Origami into ~/.local, recording every file, so removing the
+# plugin can take exactly those away again. Run by the Omagami service in a
+# terminal.
+#
+# The latest release's prebuilt tarball comes first: quick, and no compiler
+# needed. When there's none to fetch (offline, or no release yet), or its
+# checksum doesn't match, Origami is built from this plugin's own copy of the
+# repo instead. Either way Origami Liquid, the Hyprland plugin, is built here,
+# against this machine's Hyprland.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/origami-omagami"
 prefix="$HOME/.local"
+releases="${ORIGAMI_RELEASES:-https://github.com/ShaddickDev/Origami/releases/latest/download}"
 mkdir -p "$state"
+work=
+trap '[[ -n $work ]] && rm -rf "$work"' EXIT
 
-echo "Building Origami from $root"
-echo "into $prefix. This takes a few minutes the first time."
-echo
-cmake -S "$root" -B "$state/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" >/dev/null
-cmake --build "$state/build" -j"$(nproc)"
-cmake --install "$state/build" >/dev/null
+prebuilt() {
+  [[ $(uname -m) == x86_64 ]] || return 1
+  command -v curl >/dev/null && command -v zstd >/dev/null || return 1
+  work=$(mktemp -d)
+  echo "Fetching Origami's latest release"
+  curl -fsSL --retry 2 -o "$work/origami.tar.zst" "$releases/origami-x86_64.tar.zst" || return 1
+  curl -fsSL --retry 2 -o "$work/origami.sha256" "$releases/origami-x86_64.tar.zst.sha256" || return 1
+  local want got
+  want=$(cut -d' ' -f1 "$work/origami.sha256")
+  got=$(sha256sum "$work/origami.tar.zst" | cut -d' ' -f1)
+  if [[ -z $want || $want != "$got" ]]; then
+    echo "The download's checksum doesn't match; building instead."
+    return 1
+  fi
+  mkdir "$work/root"
+  tar -C "$work/root" -I zstd -xf "$work/origami.tar.zst"
+  # Only plain files and folders under usr/, nothing that climbs out.
+  if (cd "$work/root" && find . -mindepth 1 ! -path './usr' ! -path './usr/*' | grep -q .) ||
+     find "$work/root" -type l | grep -q .; then
+    echo "The download holds something unexpected; building instead."
+    return 1
+  fi
+  # Built for /usr: D-Bus starts origamid from where it lands here.
+  local service="$work/root/usr/share/dbus-1/services/io.github.shaddickdev.Origami.service"
+  [[ -f $service ]] && sed -i "s|^Exec=/usr/bin/|Exec=$prefix/bin/|" "$service"
+  : >"$state/files"
+  (cd "$work/root/usr" && find . -type f) | while read -r f; do
+    f=${f#./}
+    install -Dm "$(stat -c %a "$work/root/usr/$f")" "$work/root/usr/$f" "$prefix/$f"
+    printf '%s\n' "$prefix/$f" >>"$state/files"
+  done
+  echo "Installed the prebuilt Origami."
+}
 
-cp "$state/build/install_manifest.txt" "$state/files"
+built() {
+  echo "Building Origami from $root"
+  echo "into $prefix. This takes a few minutes the first time."
+  echo
+  cmake -S "$root" -B "$state/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" >/dev/null
+  cmake --build "$state/build" -j"$(nproc)"
+  cmake --install "$state/build" >/dev/null
+  cp "$state/build/install_manifest.txt" "$state/files"
+  rm -rf "$state/build"
+}
+
+if [[ ${ORIGAMI_BUILD:-} == 1 ]] || ! prebuilt; then
+  built
+fi
+
+# Liquid for this Hyprland, when its headers are here; origamid keeps it in
+# its own data folder, which `origamid uninstall` clears.
+if pkg-config --exists hyprland 2>/dev/null && [[ ! -e $prefix/lib/origami/origami-liquid.so ]]; then
+  echo "Building Origami Liquid for this Hyprland"
+  "$prefix/bin/origamid" liquid rebuild >/dev/null || echo "Origami Liquid couldn't be built; liquid glass falls back to a bright frost."
+fi
+
 install -m 0755 "$root/plugin/omagami/leave" "$state/leave"
 printf '%s\n' "$root" >"$state/plugin"
-rm -rf "$state/build"
 
 echo
 echo "Origami is installed. Open it from the app launcher."

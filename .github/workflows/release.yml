@@ -1,0 +1,50 @@
+name: Release
+
+# A published release gets a prebuilt Origami for x86_64 Arch-based systems
+# (Omarchy): the app, origamid, the bar, Spotlight, the flyout and the snap
+# picker, installed under /usr in a tarball. Origami Liquid ships as source
+# only, because a Hyprland plugin must be built against the user's Hyprland;
+# origamid builds it on the machine. Run by hand, it leaves the tarball as a
+# workflow artifact instead.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tarball:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install toolchains
+        run: pacman -Syu --noconfirm --needed base-devel git cmake rust qt6-base qt6-svg layer-shell-qt github-cli zstd
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+                -DORIGAMI_SHIP_LIQUID_SOURCE=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          cmake --build build -j"$(nproc)"
+          DESTDIR="$PWD/stage" cmake --install build
+      - name: Pack
+        run: |
+          tar -C stage -I 'zstd -19 -T0' -cf origami-x86_64.tar.zst usr
+          sha256sum origami-x86_64.tar.zst > origami-x86_64.tar.zst.sha256
+          tar -tf origami-x86_64.tar.zst | sort
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          gh release upload "${{ github.event.release.tag_name }}" origami-x86_64.tar.zst origami-x86_64.tar.zst.sha256 --clobber
+      - name: Keep as an artifact
+        if: github.event_name != 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: origami-x86_64
+          path: |
+            origami-x86_64.tar.zst
+            origami-x86_64.tar.zst.sha256
