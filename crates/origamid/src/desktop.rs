@@ -315,6 +315,11 @@ impl Desktop {
             .omarchy
             .as_ref()
             .ok_or_else(|| Error("themes need Omarchy".into()))?;
+        // A scratch run (or a test) must never reach the live desktop:
+        // `omarchy theme` also recolours the shell, browsers and boot splash.
+        if logged(&format!("omarchy theme {verb} {arg}")) {
+            return Ok(());
+        }
         let out = run_output(omarchy, &["theme", verb, arg])
             .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
         if out.status.success() {
@@ -339,6 +344,9 @@ impl Desktop {
             .ok_or_else(|| Error("themes need Omarchy".into()))?;
         if !valid_id(id) || !self.themes()?.themes.iter().any(|t| t.id == id) {
             return Err(Error(format!("there is no theme called {id:?}")));
+        }
+        if logged(&format!("omarchy theme set {id}")) {
+            return Ok(());
         }
         let out = run_output(omarchy, &["theme", "set", id])
             .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
@@ -503,6 +511,9 @@ impl Desktop {
             .omarchy
             .as_ref()
             .ok_or_else(|| Error("this needs Omarchy".into()))?;
+        if logged(&format!("omarchy {}", args.join(" "))) {
+            return Ok(());
+        }
         let out =
             run_output(omarchy, args).map_err(|e| Error(format!("could not run omarchy: {e}")))?;
         if out.status.success() {

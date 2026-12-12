@@ -556,10 +556,10 @@ fn dbus_desktop_themes_and_uptime() {
     assert_eq!(wait(), "true false Wallhaven couldn't be reached");
     assert_eq!(wait(), "bad=true");
     client.join().unwrap();
-    assert_eq!(
-        std::fs::read_to_string(home.path().join("set")).unwrap(),
-        "paper\n"
-    );
+    // Logged, never run: tests must not reach a live desktop.
+    let reloads = std::fs::read_to_string(home.path().join("reloads")).unwrap();
+    assert!(reloads.contains("omarchy theme set paper"), "{reloads}");
+    assert!(!home.path().join("set").exists());
 }
 
 async fn next(stream: &mut zbus::proxy::SignalStream<'_>) -> zbus::Message {
