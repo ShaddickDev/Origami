@@ -12,6 +12,7 @@
 #include <pwd.h>
 #include <unistd.h>
 
+#include "appcolours.h"
 #include "barplacer.h"
 #include "chrome.h"
 #include "dial.h"
@@ -257,6 +258,50 @@ void paintLockStyle(QPainter &p, const QRectF &area, bool chosen, const QString 
         p.drawEllipse(QPointF(field.center().x() + (i - 1.5) * 11, field.center().y()), 3, 3);
 }
 
+// A small app window in a scheme's colours: a header, a sidebar, a card and
+// an accent button.
+void paintAppScheme(QPainter &p, const QRectF &area, bool chosen, QColor window, QColor view, QColor ink, QColor accent) {
+    const Style &st = Style::get();
+    const QRectF w = area.adjusted(area.width() * 0.12, area.height() * 0.14, -area.width() * 0.12, -area.height() * 0.14);
+    const qreal r = qMin<qreal>(st.radius(), 6);
+    p.setPen(QPen(chosen ? st.accent() : Style::alpha(ink, 0.25), chosen ? 1.5 : 1));
+    p.setBrush(window);
+    p.drawRoundedRect(w, r, r);
+    p.setPen(Qt::NoPen);
+    const qreal head = w.height() * 0.2;
+    p.setBrush(Style::mix(window, ink, 0.06));
+    QPainterPath top;
+    top.addRoundedRect(QRectF(w.left(), w.top(), w.width(), head + r), r, r);
+    QPainterPath cut;
+    cut.addRect(QRectF(w.left(), w.top() + head, w.width(), r));
+    p.drawPath(top.subtracted(cut));
+    // Three title-bar lines of text, then a sidebar's.
+    p.setBrush(Style::alpha(ink, 0.7));
+    p.drawRoundedRect(QRectF(w.left() + w.width() * 0.36, w.top() + head / 2 - 2, w.width() * 0.28, 4), 2, 2);
+    const QRectF side(w.left(), w.top() + head, w.width() * 0.28, w.height() - head);
+    for (int i = 0; i < 3; ++i) {
+        p.setBrush(Style::alpha(ink, i == 0 ? 0.0 : 0.45));
+        if (i == 0) {
+            p.setBrush(Style::alpha(accent, 0.25));
+            p.drawRoundedRect(QRectF(side.left() + 5, side.top() + 7, side.width() - 10, 10), 3, 3);
+        }
+        p.setBrush(Style::alpha(ink, 0.55));
+        p.drawRoundedRect(QRectF(side.left() + 9, side.top() + 10 + i * 14, side.width() * 0.5, 4), 2, 2);
+    }
+    // The content: a card with text, and an accent button.
+    const QRectF card(side.right() + 8, side.top() + 8, w.right() - side.right() - 16, w.height() - head - 16);
+    p.setBrush(view);
+    p.setPen(QPen(Style::alpha(ink, 0.12), 1));
+    p.drawRoundedRect(card, qMin<qreal>(r, 4), qMin<qreal>(r, 4));
+    p.setPen(Qt::NoPen);
+    p.setBrush(Style::alpha(ink, 0.75));
+    p.drawRoundedRect(QRectF(card.left() + 8, card.top() + 9, card.width() * 0.55, 4), 2, 2);
+    p.setBrush(Style::alpha(ink, 0.4));
+    p.drawRoundedRect(QRectF(card.left() + 8, card.top() + 19, card.width() * 0.7, 3), 1.5, 1.5);
+    p.setBrush(accent);
+    p.drawRoundedRect(QRectF(card.right() - 8 - card.width() * 0.32, card.bottom() - 8 - 11, card.width() * 0.32, 11), 3, 3);
+}
+
 void paintBattery(QPainter &p, const QRectF &area, bool chosen, const QString &mode) {
     const Style &st = Style::get();
     const QColor ink = chosen ? st.accent() : st.ink();
@@ -431,7 +476,67 @@ QWidget *Pages::themes(Settings *s, OrigamiClient *client, const std::function<v
     QObject::connect(around, &AroundTheme::said, around, say);
     col->addWidget(section(tr("Around the theme"), around, tr("Omarchy's monospace font and app icons, kept when the theme changes.")));
     col->addWidget(section(tr("Day and night"), new DayAndNight(s, client)));
+    col->addWidget(appColours(s, client));
     return page(tr("Themes"), tr("Put on any theme, and Ctrl + Z puts the last one back."), body);
+}
+
+QWidget *Pages::appColours(Settings *s, OrigamiClient *client) {
+    auto *box = new QWidget;
+    auto *col = new QVBoxLayout(box);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(12);
+    col->addWidget(moduleRow(client, "origami.apps", tr("Origami's app colours"),
+                             tr("GTK and Qt apps, such as Files and settings windows, in the colours picked here. "
+                                "Turning it off gives them back to the theme.")));
+    auto *scheme = new SpecimenPicker;
+    scheme->setObjectName("appScheme");
+    scheme->setAccessibleName(tr("App colours"));
+    scheme->setMinimumHeight(150);
+    const auto themeOwn = [client](const char *key, const QColor &fallback) {
+        for (const auto &t : client->themes().list)
+            if (t.current)
+                return t.color(key, fallback);
+        return fallback;
+    };
+    QList<SpecimenPicker::Option> options;
+    options.append({"system", Settings::appSchemeName("system"), [](QPainter &p, const QRectF &r, bool c) {
+                        const Style &st = Style::get();
+                        paintAppScheme(p, r, c, st.paper(), st.paperHi(), st.ink(), st.accent());
+                    }});
+    options.append({"light", Settings::appSchemeName("light"), [](QPainter &p, const QRectF &r, bool c) {
+                        paintAppScheme(p, r, c, QColor("#f6f6f7"), Qt::white, QColor("#1e1e22"), Style::get().accent());
+                    }});
+    options.append({"dark", Settings::appSchemeName("dark"), [](QPainter &p, const QRectF &r, bool c) {
+                        paintAppScheme(p, r, c, QColor("#1b1b1f"), QColor("#242429"), QColor("#e8e8eb"), Style::get().accent());
+                    }});
+    options.append({"custom", Settings::appSchemeName("custom"), [s, themeOwn](QPainter &p, const QRectF &r, bool c) {
+                        const Style &st = Style::get();
+                        const auto pick = [s](const char *key, const QColor &theirs) {
+                            const QColor mine(s->text(key));
+                            return mine.isValid() ? mine : theirs;
+                        };
+                        const QColor bg = pick("apps.background", themeOwn("background", st.paper()));
+                        const QColor fg = pick("apps.foreground", themeOwn("foreground", st.ink()));
+                        paintAppScheme(p, r, c, Style::mix(bg, fg, 0.04), bg, fg, pick("apps.accent", themeOwn("accent", st.accent())));
+                    }});
+    scheme->setOptions(options);
+    bindPicker(scheme, s, "apps.scheme");
+    col->addWidget(scheme);
+    auto *custom = new AppColours(s, client);
+    custom->setObjectName("appCustom");
+    col->addWidget(custom);
+    const auto showCustom = [s, custom, scheme] {
+        custom->setVisible(s->text("apps.scheme") == "custom");
+        scheme->update();
+    };
+    showCustom();
+    QObject::connect(s, &Settings::changed, custom, [showCustom](const QString &k) {
+        if (k.startsWith("apps."))
+            showCustom();
+    });
+    return section(tr("App colours"), box,
+                   tr("System follows the theme, as Omarchy sets apps up. Light and Dark keep the theme's accent; "
+                      "Custom takes yours."));
 }
 
 QWidget *Pages::bar(Settings *s, OrigamiClient *client) {

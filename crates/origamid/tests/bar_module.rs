@@ -561,3 +561,96 @@ fn a_profile_brings_back_settings_and_modules() {
     home.run(&["profile", "forget", "Work Desk"]);
     assert_eq!(home.run(&["profile", "list"]).trim(), "[]");
 }
+
+#[test]
+fn app_colours_reach_gtk_and_qt_and_leave_no_trace() {
+    let home = Home::new(true);
+    let theme = home.path(".local/state/omarchy/current/theme");
+    fs::create_dir_all(&theme).unwrap();
+    fs::write(theme.join("colors.toml"), "accent = \"#ff8800\"\n").unwrap();
+    let gtk4 = home.path(".config/gtk-4.0/gtk.css");
+    fs::create_dir_all(gtk4.parent().unwrap()).unwrap();
+    let mine = "window { border-radius: 0; }\n";
+    fs::write(&gtk4, mine).unwrap();
+    let qt = home.path(".config/qtengine/config.json");
+    fs::create_dir_all(qt.parent().unwrap()).unwrap();
+    fs::write(
+        &qt,
+        "{\n  \"theme\": {\n    \"colorScheme\": \"~/.local/state/omarchy/current/theme/qtengine.colors\",\n    \"style\": \"Fusion\"\n  }\n}\n",
+    )
+    .unwrap();
+    let hook = home.path(".config/omarchy/hooks/theme-set.d/origami-apps");
+    let before = home.snapshot();
+
+    // Following the theme: nothing of Origami's anywhere, and GNOME's
+    // preference stays the theme's.
+    home.run(&["module", "add", "origami.apps"]);
+    assert_eq!(
+        home.snapshot()
+            .into_iter()
+            .filter(|(p, _)| !p.starts_with(".config/origami")
+                && !p.starts_with(".local/share/origami")
+                && !p.starts_with(".local/state/origami"))
+            .count(),
+        before.len()
+    );
+    assert_eq!(home.reloads(), ["omarchy-theme-set-gnome "]);
+
+    // Light: both gtk.css files, Qt's scheme, and the hook.
+    home.settings(r#"{"apps.scheme": "light"}"#);
+    home.run(&["module", "sync"]);
+    let css = fs::read_to_string(&gtk4).unwrap();
+    assert!(css.starts_with(mine), "{css}");
+    assert!(css.contains("/* >>> origami: gtk4"), "{css}");
+    assert!(
+        css.contains("@define-color accent_bg_color #ff8800;"),
+        "{css}"
+    );
+    assert!(css.contains("--window-bg-color: #f6f6f7;"), "{css}");
+    assert!(!css.contains("\n# "), "no shell comments in CSS: {css}");
+    let three = fs::read_to_string(home.path(".config/gtk-3.0/gtk.css")).unwrap();
+    assert!(
+        three.contains("@define-color theme_bg_color #f6f6f7;"),
+        "{three}"
+    );
+    let config = fs::read_to_string(&qt).unwrap();
+    assert!(
+        config.contains("\"colorScheme\": \"~/.config/qtengine/origami.colors\""),
+        "{config}"
+    );
+    assert!(config.contains("\"style\": \"Fusion\""), "{config}");
+    let colors = fs::read_to_string(home.path(".config/qtengine/origami.colors")).unwrap();
+    assert!(
+        colors.contains("[Colors:Selection]\nBackgroundNormal=255,136,0\n"),
+        "{colors}"
+    );
+    assert!(fs::read_to_string(&hook)
+        .unwrap()
+        .contains("origamid module reapply origami.apps"));
+    assert_eq!(
+        home.reloads(),
+        [
+            "gsettings set org.gnome.desktop.interface color-scheme prefer-light",
+            "gsettings set org.gnome.desktop.interface gtk-theme Adwaita"
+        ]
+    );
+
+    // A new theme's accent arrives when the hook asks.
+    fs::write(theme.join("colors.toml"), "accent = \"#3366ff\"\n").unwrap();
+    home.run(&["module", "reapply", "origami.apps"]);
+    let css = fs::read_to_string(&gtk4).unwrap();
+    assert!(css.contains("accent_bg_color #3366ff;"), "{css}");
+    assert_eq!(css.matches("/* >>> origami: gtk4").count(), 1, "{css}");
+
+    // Dark, then off: everything as it was, and the theme's preference back.
+    home.settings(r#"{"apps.scheme": "dark"}"#);
+    home.run(&["module", "sync"]);
+    assert!(home.reloads().iter().any(|r| r.ends_with("prefer-dark")));
+    home.run(&["module", "disable", "origami.apps"]);
+    assert_eq!(home.reloads(), ["omarchy-theme-set-gnome "]);
+    fs::write(theme.join("colors.toml"), "accent = \"#ff8800\"\n").unwrap();
+    home.run(&["uninstall"]);
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
+}

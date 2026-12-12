@@ -1,0 +1,43 @@
+id = "origami.apps"
+name = "App colours"
+version = "0.1.0"
+description = "GTK and Qt apps in light, dark or your own colours, or following the theme."
+hosts = ["omarchy"]
+reload = ["gnome-scheme"]
+
+# GTK 3 and GTK 4 (libadwaita) read named colours from gtk.css. A marked
+# block at the end of each; turning the module off takes out only that.
+# While apps follow the theme ("system"), the blocks are empty and skipped.
+[[block]]
+file = "~/.config/gtk-3.0/gtk.css"
+generator = "gtk3"
+when = "apps.scheme!=system"
+
+[[block]]
+file = "~/.config/gtk-4.0/gtk.css"
+generator = "gtk4"
+when = "apps.scheme!=system"
+
+# Qt apps: qtengine, Omarchy's Qt platform theme, takes a KDE colour scheme.
+# Origami writes its own beside qtengine's config and points the config at
+# it; turning off points it back at the theme's.
+[[generated]]
+file = "~/.config/qtengine/origami.colors"
+generator = "qt-colors"
+when = "apps.scheme!=system"
+
+[[json]]
+file = "~/.config/qtengine/config.json"
+pointer = "/theme/colorScheme"
+value = "~/.config/qtengine/origami.colors"
+when = "apps.scheme!=system"
+
+# After Omarchy puts on a theme (and its own light or dark for GTK), this
+# puts Origami's app colours back, with the new theme's accent.
+[[file]]
+source = "files/theme-set"
+target = "~/.config/omarchy/hooks/theme-set.d/origami-apps"
+when = "apps.scheme!=system"
+
+[defaults]
+"apps.scheme" = "system"

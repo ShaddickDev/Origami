@@ -13,6 +13,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "appcolours.h"
 #include "barplacer.h"
 #include "chrome.h"
 #include "desktopmap.h"
@@ -249,6 +250,17 @@ private slots:
         QVERIFY(!s.set("bar.style", "zigzag"));
         QCOMPARE(s.text("bar.style"), QString("strip"));
         QVERIFY(!s.set("no.such.key", 1));
+        // Free-text settings each take only what they can be.
+        QVERIFY(s.set("themes.day", "tokyo-night"));
+        QCOMPARE(s.text("themes.day"), QString("tokyo-night"));
+        QVERIFY(!s.set("themes.night", "../etc"));
+        QVERIFY(s.set("themes.dayStarts", "06:30"));
+        QCOMPARE(s.text("themes.dayStarts"), QString("06:30"));
+        QVERIFY(!s.set("themes.nightStarts", "25:00"));
+        QVERIFY(s.set("apps.accent", "#FF8800"));
+        QCOMPARE(s.text("apps.accent"), QString("#ff8800"));
+        QVERIFY(s.set("apps.accent", ""));
+        QVERIFY(!s.set("apps.background", "red; color: x"));
     }
 
     void settingsUndoOneGestureAtATime() {
@@ -825,6 +837,42 @@ private slots:
         catalog->setSourcesShown(false);
         QCOMPARE(catalog->source(), QString());
         QVERIFY(client.calls.last().startsWith("searchCatalog"));
+    }
+
+    void appColoursPickASchemeAndColours() {
+        QTemporaryDir dir;
+        Settings s(dir.filePath("settings.json"));
+        DemoOrigamiClient client;
+        QWidget host;
+        auto *col = new QVBoxLayout(&host);
+        col->addWidget(Pages::appColours(&s, &client));
+        host.resize(1000, 700);
+        host.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host));
+        auto *scheme = host.findChild<SpecimenPicker *>("appScheme");
+        auto *custom = host.findChild<AppColours *>("appCustom");
+        QVERIFY(scheme && custom);
+        // System by default: apps follow the theme, nothing to pick.
+        QCOMPARE(scheme->current(), QString("system"));
+        QVERIFY(!custom->isVisible());
+        QTest::mouseClick(scheme, Qt::LeftButton, {}, scheme->cardRect(3).center().toPoint());
+        QCOMPARE(s.text("apps.scheme"), QString("custom"));
+        QVERIFY(custom->isVisible());
+        // A swatch picks the theme's colour; the first is the theme's own again.
+        QVERIFY(custom->shown() > 2);
+        QTest::mouseClick(custom, Qt::LeftButton, {}, custom->swatchRect(2, 2).center().toPoint());
+        QCOMPARE(s.text("apps.accent"), custom->swatches()[1].name());
+        QTest::mouseClick(custom, Qt::LeftButton, {}, custom->swatchRect(2, 0).center().toPoint());
+        QCOMPARE(s.text("apps.accent"), QString());
+        // Typed: only a whole #rrggbb counts.
+        custom->field(0)->setFocus();
+        QTest::keyClicks(custom->field(0), "#F3EAD");
+        QCOMPARE(s.text("apps.background"), QString());
+        QTest::keyClicks(custom->field(0), "8");
+        QCOMPARE(s.text("apps.background"), QString("#f3ead8"));
+        // A pale ground under the theme's pale text is said to be hard to read.
+        QVERIFY(custom->contrast() < 3);
+        QVERIFY(client.module("origami.apps").fits);
     }
 
     void stillPicturesComeFromOpenverseOrPexels() {

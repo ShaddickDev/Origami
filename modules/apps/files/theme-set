@@ -1,0 +1,5 @@
+# Origami's app colours: once Omarchy has put on a theme, put Origami's
+# colours back on GTK and Qt apps, with the new theme's accent. Origami
+# removes this file when its app colours are turned off.
+command -v origamid >/dev/null 2>&1 && origamid module reapply origami.apps >/dev/null 2>&1
+exit 0

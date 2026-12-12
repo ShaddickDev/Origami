@@ -20,6 +20,7 @@ class Settings : public QObject {
 public:
     // A lock screen style's name, as the Lock screen page shows it.
     static QString lockStyleName(const QString &style);
+    static QString appSchemeName(const QString &scheme);
     struct Spec {
         QString key;
         QVariant fallback;

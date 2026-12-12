@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **App colours:** GTK and Qt apps can follow the theme (System), stay
+  Light or Dark with the theme's accent, or take your own background, text
+  and accent (Custom). Module `origami.apps`, on the Themes page.
+- **Spotlight** is laid out like a launcher: sections, a sum as a card, the
+  kind being searched at the end of the bar, and an action bar whose Ctrl + K
+  lists each result's other actions.
+- Day and night themes and their times are saved again: the app refused
+  them before.
+
 ## 0.1.0 — first release
 
 Origami is a desktop app and service for Omarchy first, also on plain

@@ -13,6 +13,16 @@
 // Steps of the same setting closer together than this are one gesture.
 static const int kGestureMs = 900;
 
+QString Settings::appSchemeName(const QString &scheme) {
+    if (scheme == "light")
+        return tr("Light");
+    if (scheme == "dark")
+        return tr("Dark");
+    if (scheme == "custom")
+        return tr("Custom");
+    return tr("System");
+}
+
 QString Settings::lockStyleName(const QString &style) {
     if (style == "omarchy")
         return tr("Omarchy's own");
@@ -45,6 +55,11 @@ const QList<Settings::Spec> &Settings::specs() {
         {"glass.solid", "", 0, 0, {}},
         {"interface.motion", "full", 0, 0, {"full", "reduced", "off"}},
         {"lock.style", "glass", 0, 0, {"omarchy", "glass", "paper", "outline", "underline"}},
+        // App colours for GTK and Qt apps: the theme's, light, dark or picked.
+        {"apps.scheme", "system", 0, 0, {"system", "light", "dark", "custom"}},
+        {"apps.background", "", 0, 0, {}},
+        {"apps.foreground", "", 0, 0, {}},
+        {"apps.accent", "", 0, 0, {}},
         // Moving wallpapers: when owe pauses them.
         {"motion.pauseCovered", true, 0, 0, {}},
         {"motion.battery", "poster", 0, 0, {"play", "pause", "poster"}},
@@ -132,6 +147,27 @@ QVariant Settings::normalise(const Spec &s, const QVariant &value, bool *ok) con
                     out << c;
             }
             return out.join(QLatin1Char(' '));
+        }
+        // A theme's folder name, or none.
+        if (s.key == "themes.day" || s.key == "themes.night") {
+            static const QRegularExpression id(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"));
+            const QString v = value.toString().trimmed();
+            if (v.isEmpty() || (id.match(v).hasMatch() && !v.contains("..")))
+                return v;
+        }
+        // A time of day, as hh:mm.
+        if (s.key == "themes.dayStarts" || s.key == "themes.nightStarts") {
+            static const QRegularExpression time(QStringLiteral("^([01][0-9]|2[0-3]):[0-5][0-9]$"));
+            const QString v = value.toString().trimmed();
+            if (time.match(v).hasMatch())
+                return v;
+        }
+        // An app colour: the theme's own (empty), or #rrggbb.
+        if (s.key.startsWith("apps.") && s.choices.isEmpty()) {
+            static const QRegularExpression hex(QStringLiteral("^#[0-9a-fA-F]{6}$"));
+            const QString v = value.toString().trimmed();
+            if (v.isEmpty() || hex.match(v).hasMatch())
+                return v.toLower();
         }
         // A prefix: one symbol, never a letter, digit or space, so it can't
         // swallow the start of an ordinary search.
@@ -256,6 +292,13 @@ QString Settings::describe(const QString &key) const {
                                                                                               : tr("On battery: a still picture");
     if (key == "lock.style")
         return tr("Lock screen: %1").arg(lockStyleName(v.toString()));
+    if (key == "apps.scheme")
+        return tr("App colours: %1").arg(appSchemeName(v.toString()));
+    if (key == "apps.background" || key == "apps.foreground" || key == "apps.accent") {
+        const QString what = key == "apps.background" ? tr("App background") : key == "apps.foreground" ? tr("App text")
+                                                                                                         : tr("App accent");
+        return v.toString().isEmpty() ? tr("%1: the theme's").arg(what) : tr("%1: %2").arg(what, v.toString());
+    }
     if (key == "glass.opacity")
         return tr("Clarity: %1%").arg(v.toInt());
     if (key == "glass.solidGames")

@@ -57,6 +57,10 @@ when = "bar.hideOmarchyBar"   # only while this setting is on
 "bar.hideOmarchyBar" = true
 ```
 
+`when` can also test a word: `when = "apps.scheme=light"` applies while the
+setting is that word, `when = "apps.scheme!=system"` while it isn't. Give
+such a setting a default (`"apps.scheme" = "system"`).
+
 `when` names a setting in `~/.config/origami/settings.json`. When the app
 saves a change, `origamid module sync` undoes the module's changes and applies
 them again with the new settings; a module whose settings didn't change is
@@ -71,6 +75,7 @@ module's changes land or are undone. Only known names, never a command:
 | `origami-bar` | Origami's bar starts when the module is on, and quits when it's off |
 | `origami-spotlight` | Spotlight starts when the module is on, and quits when it's off |
 | `hyprland` | Hyprland reads its config again (`hyprctl reload`), when it's running |
+| `gnome-scheme` | GNOME's light or dark preference matches Origami's app colours while they're on, and the theme's when off |
 
 Targets must be inside the home folder, outside Origami's own folders, and
 never through a link. System files (login and boot themes) come in a later
@@ -83,6 +88,7 @@ wave, with admin rights. Packages, keybindings and commands are later waves too.
 | `origami.bar` (`bar/`) | Origami's own bar (`origami-bar`), started at login and when turned on. On Omarchy it hides Omarchy's bar with Omarchy's own `bar-off` flag while "Hide Omarchy's bar" is on; a flag you had set yourself is kept. |
 | `origami.frames` (`frames/`) | The Frames page's gaps, borders and corners, on Omarchy. Off puts Omarchy's own back. |
 | `origami.glass` (`glass/`) | The Glass page on Omarchy: frosted blur, or real liquid glass through Origami Liquid (`liquid/`, loaded with `hl.plugin.load` only while Liquid is picked, and unloaded when it isn't), see-through frames at the page's clarity, and glass behind Origami's bar and Spotlight. Liquid without Origami Liquid built is a bright frost. Only while *See-through* is on; skips blur when the session draws on the CPU, as Omarchy's own glass does. |
+| `origami.apps` (`apps/`) | App colours for GTK and Qt apps: a marked block in each `gtk.css` (CSS comments mark it), a colour scheme qtengine is pointed at, GNOME's light or dark preference, and a theme-set hook that puts them back after a theme change. Nothing at all while apps follow the theme. |
 | `origami.spotlight` (`spotlight/`) | Spotlight (`origami-spotlight`), started at login and when turned on. Its key, Super + Period, is added to Hyprland at run time and never written to a file; it's skipped if anything else has the key. |
 
 ## The change log

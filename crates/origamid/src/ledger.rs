@@ -82,16 +82,26 @@ pub enum Change {
     },
 }
 
-fn markers(name: &str) -> (String, String) {
-    (
-        format!("# >>> origami: {name} (Origami removes this block when it's turned off)\n"),
-        format!("# <<< origami: {name}\n"),
-    )
+/// The lines around a block: comments in the file's own language, since a
+/// `#` line in a CSS file would break the rule after it.
+fn markers(name: &str, path: &Path) -> (String, String) {
+    let about = format!("origami: {name} (Origami removes this block when it's turned off)");
+    if path.extension().is_some_and(|e| e == "css") {
+        (
+            format!("/* >>> {about} */\n"),
+            format!("/* <<< origami: {name} */\n"),
+        )
+    } else {
+        (
+            format!("# >>> {about}\n"),
+            format!("# <<< origami: {name}\n"),
+        )
+    }
 }
 
 /// `text` without the named block, and whether it had one.
-pub fn strip_block(text: &str, name: &str) -> (String, bool) {
-    let (start, end) = markers(name);
+pub fn strip_block(text: &str, name: &str, path: &Path) -> (String, bool) {
+    let (start, end) = markers(name, path);
     let Some(a) = text.find(&start) else {
         return (text.to_string(), false);
     };
@@ -108,9 +118,9 @@ pub fn strip_block(text: &str, name: &str) -> (String, bool) {
 }
 
 /// `text` with the named block put at the end, replacing an older one.
-pub fn put_block(text: &str, name: &str, block: &str) -> String {
-    let (mut out, _) = strip_block(text, name);
-    let (start, end) = markers(name);
+pub fn put_block(text: &str, name: &str, block: &str, path: &Path) -> String {
+    let (mut out, _) = strip_block(text, name, path);
+    let (start, end) = markers(name, path);
     if !out.is_empty() {
         if !out.ends_with('\n') {
             out.push('\n');
@@ -390,7 +400,7 @@ impl Store {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).at(parent)?;
             }
-            fsx::write_atomic(path, put_block(&now, name, text).as_bytes(), mode)
+            fsx::write_atomic(path, put_block(&now, name, text, path).as_bytes(), mode)
         })();
         if let Err(e) = made {
             let _ = self.undo_entry(id, &mut Vec::new());
@@ -505,7 +515,7 @@ impl Store {
                 None => report.push(format!("note: {} was already gone", show(path))),
                 Some((bytes, mode)) => {
                     let now = String::from_utf8_lossy(&bytes);
-                    let (out, had) = strip_block(&now, name);
+                    let (out, had) = strip_block(&now, name, path);
                     if had {
                         fsx::write_atomic(path, out.as_bytes(), mode)?;
                         report.push(format!("took Origami's {name} block out of {}", show(path)));

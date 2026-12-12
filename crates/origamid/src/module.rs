@@ -41,9 +41,10 @@ pub struct Manifest {
     pub blocks: Vec<BlockAction>,
     #[serde(default, rename = "generated")]
     pub generated: Vec<GeneratedAction>,
-    /// The value a `when` setting has before the user ever changes it.
+    /// The value a `when` setting has before the user ever changes it: on or
+    /// off, or a word for a `key=value` condition.
     #[serde(default)]
-    pub defaults: BTreeMap<String, bool>,
+    pub defaults: BTreeMap<String, Value>,
     /// What to tell after the module's changes land or are undone. Only these
     /// known names, never a command: see [`Reload`].
     #[serde(default)]
@@ -67,6 +68,9 @@ pub enum Reload {
     Hyprland,
     /// owe, Omarchy's wallpaper player, reads its config again.
     Owe,
+    /// GNOME's light or dark preference, which GTK apps follow, matches
+    /// Origami's app colours while they're on, and the theme's when off.
+    GnomeScheme,
 }
 
 /// When a part of a module applies: only on some hosts, and only while a
@@ -75,7 +79,9 @@ pub enum Reload {
 #[serde(deny_unknown_fields)]
 pub struct Condition {
     /// A setting in ~/.config/origami/settings.json, such as
-    /// "bar.hideOmarchyBar". The part applies while it is true.
+    /// "bar.hideOmarchyBar". The part applies while it is true; or, written
+    /// "apps.scheme=light" or "apps.scheme!=system", while it is (or isn't)
+    /// that word.
     #[serde(default)]
     pub when: Option<String>,
     /// Like the module's `hosts`, for this part alone.
@@ -134,18 +140,22 @@ pub struct GeneratedAction {
 pub enum FileGenerator {
     /// owe's pausing rules: see [`crate::motion`].
     Owe,
+    /// A KDE colour scheme for Qt apps: see [`crate::apps`].
+    QtColors,
 }
 
 impl FileGenerator {
     pub fn name(self) -> &'static str {
         match self {
             FileGenerator::Owe => "owe",
+            FileGenerator::QtColors => "qt-colors",
         }
     }
 
-    pub fn render(self, settings: &serde_json::Map<String, Value>) -> String {
+    pub fn render(self, settings: &serde_json::Map<String, Value>, home: &Path) -> String {
         match self {
             FileGenerator::Owe => crate::motion::owe_config(settings),
+            FileGenerator::QtColors => crate::apps::qt(settings, home),
         }
     }
 }
@@ -156,18 +166,26 @@ impl FileGenerator {
 pub enum BlockGenerator {
     /// The lock screen style: see [`crate::lock`].
     Lock,
+    /// GTK 3's colours, in its gtk.css: see [`crate::apps`].
+    Gtk3,
+    /// GTK 4's and libadwaita's colours, in its gtk.css.
+    Gtk4,
 }
 
 impl BlockGenerator {
     pub fn name(self) -> &'static str {
         match self {
             BlockGenerator::Lock => "lock",
+            BlockGenerator::Gtk3 => "gtk3",
+            BlockGenerator::Gtk4 => "gtk4",
         }
     }
 
-    pub fn render(self, settings: &serde_json::Map<String, Value>) -> String {
+    pub fn render(self, settings: &serde_json::Map<String, Value>, home: &Path) -> String {
         match self {
             BlockGenerator::Lock => crate::lock::render(settings),
+            BlockGenerator::Gtk3 => crate::apps::gtk3(settings, home),
+            BlockGenerator::Gtk4 => crate::apps::gtk4(settings, home),
         }
     }
 }
@@ -247,6 +265,35 @@ impl Manifest {
     }
 }
 
+/// Origami's settings, as the app saved them.
+fn read_settings(ctx: &Ctx) -> serde_json::Map<String, Value> {
+    fsx::read_opt(&ctx.config.join("settings.json"))
+        .ok()
+        .flatten()
+        .and_then(|(bytes, _)| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Whether a `when` condition holds: `key` while it's on, `key=word` while
+/// it's that word, `key!=word` while it isn't.
+fn holds(
+    when: &str,
+    saved: &serde_json::Map<String, Value>,
+    defaults: &BTreeMap<String, Value>,
+) -> bool {
+    let value = |k: &str| saved.get(k).or_else(|| defaults.get(k)).cloned();
+    if let Some((k, word)) = when.split_once("!=") {
+        return value(k).as_ref().and_then(Value::as_str) != Some(word);
+    }
+    if let Some((k, word)) = when.split_once('=') {
+        return value(k).as_ref().and_then(Value::as_str) == Some(word);
+    }
+    value(when)
+        .as_ref()
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// Runs a module's follow-ups after its changes land (`on`) or are undone.
 /// Best effort: a desktop that isn't running is no error.
 fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
@@ -289,6 +336,31 @@ fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
                             report.push("unloaded Origami Liquid".into());
                         }
                     }
+                }
+            }
+            Reload::GnomeScheme => {
+                let settings = read_settings(ctx);
+                let ours = crate::apps::palette(&settings, &ctx.home).filter(|_| on);
+                let done = match ours {
+                    Some(p) => {
+                        let (scheme, theme) = if p.light {
+                            ("prefer-light", "Adwaita")
+                        } else {
+                            ("prefer-dark", "Adwaita-dark")
+                        };
+                        let set = |k: &str, v: &str| {
+                            crate::desktop::run_quiet(
+                                "gsettings",
+                                &["set", "org.gnome.desktop.interface", k, v],
+                            )
+                        };
+                        set("color-scheme", scheme) & set("gtk-theme", theme)
+                    }
+                    // The theme's own, as Omarchy sets it.
+                    None => crate::desktop::run_quiet("omarchy-theme-set-gnome", &[]),
+                };
+                if done {
+                    report.push("told GTK apps light or dark".into());
                 }
             }
             Reload::OrigamiBar | Reload::OrigamiSpotlight | Reload::OrigamiFlyout => {
@@ -507,11 +579,7 @@ impl Origami {
     }
 
     fn settings(&self) -> serde_json::Map<String, Value> {
-        fsx::read_opt(&self.ctx.config.join("settings.json"))
-            .ok()
-            .flatten()
-            .and_then(|(bytes, _)| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        read_settings(&self.ctx)
     }
 
     /// The `when` settings of a module that are on now, and a fingerprint of
@@ -528,16 +596,9 @@ impl Origami {
             .chain(m.blocks.iter().map(|b| &b.only))
             .chain(m.generated.iter().map(|g| &g.only))
             .filter_map(|c| c.when.clone());
-        let mut on: BTreeSet<String> = keys
-            .filter(|k| {
-                saved
-                    .get(k)
-                    .and_then(Value::as_bool)
-                    .unwrap_or_else(|| m.defaults.get(k).copied().unwrap_or(false))
-            })
-            .collect();
+        let mut on: BTreeSet<String> = keys.filter(|k| holds(k, &saved, &m.defaults)).collect();
         for g in &m.generated {
-            let text = g.generator.render(&saved);
+            let text = g.generator.render(&saved, &self.ctx.home);
             on.insert(format!(
                 "generated:{}:{}",
                 g.generator.name(),
@@ -545,7 +606,7 @@ impl Origami {
             ));
         }
         for b in &m.blocks {
-            let text = b.generator.render(&saved);
+            let text = b.generator.render(&saved, &self.ctx.home);
             on.insert(format!(
                 "block:{}:{}",
                 b.generator.name(),
@@ -671,7 +732,7 @@ impl Origami {
             .filter(|g| Self::applies(session, &g.only, on))
         {
             let file = self.ctx.expand(&g.file)?;
-            let text = g.generator.render(&settings);
+            let text = g.generator.render(&settings, &self.ctx.home);
             self.store
                 .write_file(&m.id, &file, text.as_bytes(), 0o644)?;
             report.push(format!("wrote {}", self.ctx.show(&file)));
@@ -681,7 +742,7 @@ impl Origami {
             .iter()
             .filter(|b| Self::applies(session, &b.only, on))
         {
-            let text = b.generator.render(&settings);
+            let text = b.generator.render(&settings, &self.ctx.home);
             if text.is_empty() {
                 continue;
             }

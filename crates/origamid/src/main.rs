@@ -18,6 +18,7 @@ const USAGE: &str = "usage:
   origamid module available          the modules Origami ships
   origamid module add <id>           install a shipped module
   origamid module sync [<id>]        follow changed settings
+  origamid module reapply <id>       apply a module again, as its settings say now
   origamid module install <folder>
   origamid module enable <id>
   origamid module disable <id> [--dry-run]
@@ -122,6 +123,7 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
         ["module", "add", id] => print(&open()?.add(id)?, false),
         ["module", "sync"] => print(&open()?.sync(None)?, false),
         ["module", "sync", id] => print(&open()?.sync(Some(id))?, false),
+        ["module", "reapply", id] => print(&open()?.reapply(id)?, false),
         ["module", "install", dir] => print(&open()?.install(Path::new(dir))?, false),
         ["module", "enable", id] => print(&open()?.enable(id)?, false),
         ["module", "disable", id] => print(&open()?.disable(id, dry_run)?, dry_run),

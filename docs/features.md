@@ -221,6 +221,19 @@ keeps a link to its page under Downloaded. From a terminal:
 - **Day and night** (Themes page): a day theme and a night theme, each from
   a time you choose. `origamid serve` turns them over; a theme you pick by
   hand stays until the next turn.
+- **App colours** (Themes page, module `origami.apps`): GTK 3, GTK 4
+  (libadwaita) and Qt apps in one of four schemes. *System* leaves them to
+  the Omarchy theme, as Omarchy sets them up, and changes nothing. *Light*
+  and *Dark* give every app a calm light or dark ground with the theme's
+  accent, whatever the theme. *Custom* takes the background, text and accent
+  you pick from the theme's colours or type as `#rrggbb`, and says so when
+  the text would be hard to read. GTK gets a marked block of named colours in
+  `~/.config/gtk-3.0/gtk.css` and `~/.config/gtk-4.0/gtk.css`; Qt apps get a
+  colour scheme in `~/.config/qtengine/origami.colors`, which qtengine's
+  config is pointed at; GNOME's light or dark preference is set to match. A
+  theme-set hook puts them back after Omarchy changes theme, with the new
+  accent. Turning it off takes all of it out and gives apps back to the
+  theme. Apps already open pick up the change when they next start.
 - **Slideshow** (Wallpapers page): the theme's next background every 15
   minutes, hour or day.
 - **Profiles** (Interface page): save the whole setup under a name

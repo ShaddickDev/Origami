@@ -23,6 +23,8 @@ public:
     static QWidget *glass(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *interface(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *lock(Settings *settings, OrigamiClient *client);
+    // GTK and Qt apps' colours, on the Themes page.
+    static QWidget *appColours(Settings *settings, OrigamiClient *client);
     // `tryIt` opens Spotlight over the app.
     static QWidget *spotlight(Settings *settings, OrigamiClient *client, const std::function<void()> &tryIt);
     // A page whose module hasn't landed yet: what it will do.
