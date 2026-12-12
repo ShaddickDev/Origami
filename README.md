@@ -1,42 +1,109 @@
 # Origami
 
-A modular desktop app and shell for Linux. It is Omarchy first, where it ships
-as the **Omagami** plugin, and runs standalone on Hyprland, niri and Mango.
+Fold your desktop into shape. Origami is a modular desktop app and shell for
+Linux. It is Omarchy first, where it will ship as the **Omagami** plugin, and
+it is built to run standalone on Hyprland, niri and Mango.
 
-> Early days: phase 1 of [the plan](docs/plan.md). The change log, the module
-> system, the no-trace test and the compositor service are in; see
-> [modules/README.md](modules/README.md) and [docs/dbus.md](docs/dbus.md).
+![Origami's Home page: uptime, the theme being worn, the theme shelf and a live map of the desktop](docs/images/home.png)
 
-## Layout
+> **Early days.** Five waves of [the plan](docs/plan.md) are in. Origami runs
+> on Hyprland today; niri and Mango come later. Nothing is packaged yet, so
+> build it from source (below).
+
+## What it does
+
+- **Every feature is a module.** You can turn a module on, turn it off or remove
+  it. Each one records every change it makes, and removing it puts back exactly
+  what was there before: files, JSON settings, even their formatting.
+  `origamid uninstall` leaves no trace of Origami, and CI checks that on every
+  push.
+- **Home:**
+  - how long the machine has been up, as flip tiles;
+  - the theme you're wearing, a shelf of every Omarchy theme to put on with a
+    click (Undo, or Ctrl+Z, puts the last one back), and *Surprise me*;
+  - a live map of your monitors, workspaces and windows. Click to focus,
+    and drag a window onto a workspace to move it.
+- **Settings you handle, not toggles:** fold switches you peel or flick, dials
+  with momentum, picture cards that tilt, a bar you drag to any edge, and gaps
+  and corners dragged right on a miniature desktop. Every change offers an undo,
+  and motion can be Full, Reduced or Off.
+- **Origami's own bar:** the Prism, this screen's workspaces, the focused window
+  and the clock. It can be a strip, an island or a floating bar, on any edge,
+  and can hide itself until you reach for it. It follows the app live. On
+  Omarchy, Omarchy's bar steps aside while it's on and comes back when it's
+  off.
+- **Follows Omarchy:** the theme, the language (right-to-left included) and
+  the window rounding, all live.
+
+![Origami's bar as an island](docs/images/bar-island.png)
+
+![The Windows page: gaps and corners dragged on a miniature desktop, and dials](docs/images/windows.png)
+
+Coming in later waves are glass and real liquid glass, wallpapers (Wallhaven
+by default), more theme sources, a shell manager for custom shells, a frame
+organiser, lock screen and login themes, and the Omagami plugin. See
+[docs/plan.md](docs/plan.md).
+
+## How it fits together
 
 | Path | What |
 |---|---|
-| `app/` | The Origami app (C++ only: Qt Widgets, every control drawn by hand) |
-| `crates/origamid/` | The background service (Rust) |
-| `shell/` | Origami's own surfaces: `origami-bar`, the native bar (C++, layer-shell) |
-| `plugin/omagami/` | The Omagami plugin for Omarchy |
-| `modules/` | How modules are described, installed and removed |
+| `app/` | `origami`, the app. C++ only: Qt Widgets, every control drawn by hand, no QML |
+| `shell/` | `origami-bar`, Origami's own bar (C++, layer-shell, one per screen) |
+| `crates/origamid/` | `origamid`, the service (Rust). It talks to the compositor, keeps the change log and runs the modules |
+| `modules/` | The modules Origami ships, and how a module is written ([modules/README.md](modules/README.md)) |
+| `plugin/omagami/` | The Omagami plugin for Omarchy (to come) |
 | `data/` | Files installed with Origami (D-Bus activation) |
-| `docs/` | The plan, design notes and the D-Bus API |
+| `docs/` | [The plan](docs/plan.md) and [the D-Bus API](docs/dbus.md) |
+
+The app and the bar never talk to the compositor themselves. They go through
+`origamid serve` on D-Bus (`io.github.shaddickdev.Origami`), which offers:
+
+- `Compositor1`: monitors, workspaces and windows, plus focus and move;
+- `Desktop1`: uptime and Omarchy's themes;
+- `Modules1`: add, remove and sync modules.
 
 ## Building
 
-The app:
+It needs Qt 6 (base, SVG), layer-shell-qt, CMake and Rust. On Omarchy:
 
 ```sh
-bin/build          # cmake into build/
-bin/test           # the app's tests, offscreen
-./build/app/origami
-ORIGAMI_DEMO=1 ./build/app/origami   # a made-up desktop instead of yours
+omarchy-pkg-add base-devel cmake rust qt6-base qt6-svg layer-shell-qt
 ```
 
-The bar: turn on "Origami's bar" on the app's Bar page, or
-`origamid module add origami.bar`. `./build/shell/origami-bar --preview`
-shows it in a window (`1` `2` `3` shape, arrows edge, `A` tuck away, `G` glass).
+```sh
+cargo build                 # origamid
+bin/build                   # the app and the bar, into build/
+bin/test                    # the app's and the bar's tests, offscreen
+cargo test                  # origamid's tests, including the no-trace test
+```
 
-The app reads your desktop from `origamid serve` over D-Bus, and offers to
-start it when it isn't running. Its settings live in
-`~/.config/origami/settings.json`, which `origamid uninstall` removes.
+## Trying it
+
+```sh
+./target/debug/origamid serve &          # the service
+./build/app/origami                      # the app (it offers to start origamid)
+ORIGAMI_DEMO=1 ./build/app/origami       # a made-up desktop instead of yours
+./build/shell/origami-bar --preview      # the bar in a window: 1 2 3 shape, arrows edge, A tuck away, G glass
+```
+
+The bar is the `origami.bar` module. Turn on **Origami's bar** at the top of
+the app's Bar page, or:
+
+```sh
+./target/debug/origamid module add origami.bar      # on, and Omarchy's bar steps aside
+./target/debug/origamid module remove origami.bar   # off, and everything it changed is back
+./target/debug/origamid uninstall --dry-run         # what removing Origami would undo
+```
+
+Until Origami is installed, the bar starts when its module is turned on, but
+not at login.
+
+Settings live in `~/.config/origami/settings.json`, and Origami's own state in
+`~/.local/state/origami` and `~/.local/share/origami`. `origamid uninstall`
+removes all of it.
+
+### Keys
 
 | Key | Does |
 |---|---|
@@ -47,11 +114,17 @@ start it when it isn't running. Its settings live in
 | `?` | Every shortcut |
 | `Q` | Quit |
 
-The service (needs Rust):
+### `origamid`
 
 ```sh
-cargo build
-./target/debug/origamid --detect
+origamid --detect                      # the compositor and whether this is Omarchy
+origamid compositor state | watch      # the desktop as JSON, or its changes
+origamid desktop uptime | themes       # uptime, Omarchy's themes
+origamid module available | list       # shipped modules, installed modules
+origamid module add <id> | remove <id> [--dry-run]
+origamid module sync                   # follow changed settings
+origamid log                           # every recorded change and how it will be undone
+origamid uninstall [--dry-run]         # remove Origami and everything it changed
 ```
 
 ## Licence
