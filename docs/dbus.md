@@ -25,6 +25,30 @@ Ids are strings: Hyprland window addresses (`0x5616cc31b980`) and workspace
 numbers (`3`, special workspaces are negative). Anything else is refused
 before it reaches the compositor.
 
+## io.github.shaddickdev.Origami.Desktop1
+
+| Member | Kind | What |
+|---|---|---|
+| `Uptime()` → `t` | method | Seconds since the machine started |
+| `Themes()` → `s` | method | Omarchy's themes as JSON (below) |
+| `SetTheme(s id)` | method | Put a theme on through `omarchy theme set`. Returns at once; only a theme `Themes()` lists is accepted |
+| `ThemeApplied(s id, b ok, s error)` | signal | How `SetTheme` went, a few seconds later |
+
+```json
+{
+  "omarchy": true,
+  "current": "tokyo-night",
+  "themes": [
+    { "id": "tokyo-night", "name": "Tokyo Night", "current": true, "light": false, "user": false,
+      "colors": { "accent": "#7aa2f7", "background": "#1a1b26", "foreground": "#a9b1d6" },
+      "preview": "/usr/share/omarchy/themes/tokyo-night/preview.png" }
+  ]
+}
+```
+
+`omarchy` is false (and `themes` empty) when there is no Omarchy. Themes come
+in the order `omarchy theme list` gives, without one made for other hardware.
+
 ## State
 
 ```json
@@ -55,6 +79,7 @@ focused monitor. Numbered workspaces come in order, then special ones.
 ```sh
 origamid compositor state          # the same JSON, without D-Bus
 origamid compositor watch          # print changes as they happen
+origamid desktop themes            # Desktop1's Themes(), without D-Bus
 origamid serve &
 busctl --user call io.github.shaddickdev.Origami /io/github/shaddickdev/Origami \
   io.github.shaddickdev.Origami.Compositor1 State

@@ -6,8 +6,10 @@
 #include <QPainter>
 #include <QShortcut>
 #include <QVBoxLayout>
+#include <utility>
 
 #include "chrome.h"
+#include "origamiclient.h"
 #include "pages.h"
 #include "prismmark.h"
 #include "rail.h"
@@ -54,16 +56,31 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     m_help = new HelpOverlay(this);
 
     connect(m_rail, &Rail::currentChanged, m_pages, &PageStack::setCurrent);
-    connect(m_toast, &Toast::undoRequested, this, &MainWindow::undo);
     connect(m_settings, &Settings::changed, this, [this](const QString &key) {
-        if (!m_quiet)
-            m_toast->say(m_settings->describe(key), true);
+        if (!m_quiet) {
+            m_themeBefore.clear();
+            m_toast->say(m_settings->describe(key), [this] { undo(); });
+        }
     });
     connect(m_settings, &Settings::problemChanged, this, [this] {
         if (!m_settings->problem().isEmpty())
-            m_toast->say(m_settings->problem(), false, true);
+            m_toast->say(m_settings->problem(), {}, true);
     });
     connect(&Style::get(), &Style::changed, this, &MainWindow::applyPalette);
+    connect(m_client, &OrigamiClient::themeApplied, this,
+            [this](const QString &id, const QString &previous, bool ok, const QString &error) {
+                QString name = id;
+                for (const auto &t : m_client->themes().list)
+                    if (t.id == id)
+                        name = t.name;
+                if (!ok) {
+                    m_toast->say(tr("Couldn't put on %1: %2").arg(name, error), {}, true);
+                    return;
+                }
+                m_themeBefore = previous;
+                const auto back = [this] { undo(); };
+                m_toast->say(tr("Wearing %1").arg(name), previous.isEmpty() ? std::function<void()>() : back);
+            });
 
     // Keys, all bound to this window.
     const auto key = [this](const QKeySequence &seq, auto slot) {
@@ -87,7 +104,7 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     build();
     applyPalette();
     if (!m_settings->problem().isEmpty())
-        m_toast->say(m_settings->problem(), false, true);
+        m_toast->say(m_settings->problem(), {}, true);
 }
 
 void MainWindow::build() {
@@ -152,17 +169,23 @@ void MainWindow::goTo(int index) {
 }
 
 void MainWindow::undo() {
+    // Putting a theme on was the last thing done: take it off again.
+    if (!m_themeBefore.isEmpty()) {
+        m_client->setTheme(std::exchange(m_themeBefore, QString()));
+        return;
+    }
     m_quiet = true;
     const QString key = m_settings->undo();
     m_quiet = false;
-    m_toast->say(key.isEmpty() ? tr("Nothing to undo") : tr("Undone · %1").arg(m_settings->describe(key)), false);
+    m_toast->say(key.isEmpty() ? tr("Nothing to undo") : tr("Undone · %1").arg(m_settings->describe(key)));
 }
 
 void MainWindow::redo() {
     m_quiet = true;
     const QString key = m_settings->redo();
     m_quiet = false;
-    m_toast->say(key.isEmpty() ? tr("Nothing to redo") : tr("Redone · %1").arg(m_settings->describe(key)), true);
+    m_toast->say(key.isEmpty() ? tr("Nothing to redo") : tr("Redone · %1").arg(m_settings->describe(key)),
+                 key.isEmpty() ? std::function<void()>() : [this] { undo(); });
 }
 
 void MainWindow::applyPalette() {

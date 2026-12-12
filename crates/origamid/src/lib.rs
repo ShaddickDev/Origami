@@ -3,10 +3,12 @@
 //! Wave 1 is the foundation: the change log ([`ledger`]) that records and can
 //! undo every change Origami makes, and the module system ([`module`]) built
 //! on it. Wave 2 adds the compositor layer ([`compositor`]) and the D-Bus
-//! service ([`service`]). See docs/plan.md.
+//! service ([`service`]). Wave 4 adds the desktop around it ([`desktop`]):
+//! uptime and Omarchy's themes. See docs/plan.md.
 
 pub mod compositor;
 pub mod ctx;
+pub mod desktop;
 pub mod error;
 pub mod fsx;
 pub mod host;

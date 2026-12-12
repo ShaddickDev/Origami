@@ -17,6 +17,7 @@
 static const QString kService = QStringLiteral("io.github.shaddickdev.Origami");
 static const QString kPath = QStringLiteral("/io/github/shaddickdev/Origami");
 static const QString kInterface = QStringLiteral("io.github.shaddickdev.Origami.Compositor1");
+static const QString kDesktop = QStringLiteral("io.github.shaddickdev.Origami.Desktop1");
 
 OrigamiClient::State OrigamiClient::parse(const QByteArray &json, bool *ok) {
     State s;
@@ -48,6 +49,46 @@ OrigamiClient::State OrigamiClient::parse(const QByteArray &json, bool *ok) {
     return s;
 }
 
+OrigamiClient::Themes OrigamiClient::parseThemes(const QByteArray &json, bool *ok) {
+    Themes t;
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
+    if (ok)
+        *ok = doc.isObject();
+    const QJsonObject root = doc.object();
+    t.omarchy = root.value("omarchy").toBool();
+    t.current = root.value("current").toString();
+    for (const QJsonValue &v : root.value("themes").toArray()) {
+        const QJsonObject o = v.toObject();
+        Theme theme;
+        theme.id = o.value("id").toString();
+        theme.name = o.value("name").toString();
+        theme.current = o.value("current").toBool();
+        theme.light = o.value("light").toBool();
+        theme.user = o.value("user").toBool();
+        theme.preview = o.value("preview").toString();
+        const QJsonObject colors = o.value("colors").toObject();
+        for (auto it = colors.begin(); it != colors.end(); ++it) {
+            const QColor c = QColor::fromString(it.value().toString());
+            if (c.isValid())
+                theme.colors.insert(it.key(), c);
+        }
+        if (!theme.id.isEmpty())
+            t.list.append(theme);
+    }
+    return t;
+}
+
+void OrigamiClient::setThemes(const Themes &themes) {
+    m_themes = themes;
+    emit themesChanged();
+}
+
+void OrigamiClient::setUptime(qint64 seconds) {
+    // Kept as the moment it started, so the app counts on by itself.
+    m_boot = QDateTime::currentDateTime().addSecs(-seconds);
+    emit bootTimeChanged();
+}
+
 void OrigamiClient::setState(const State &state) {
     m_state = state;
     emit stateChanged();
@@ -70,15 +111,16 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
         return;
     }
     bus.connect(kService, kPath, kInterface, "Changed", this, SLOT(onChanged(QStringList)));
+    bus.connect(kService, kPath, kDesktop, "ThemeApplied", this, SLOT(onThemeApplied(QString, bool, QString)));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
                 if (owner.isEmpty())
                     setStatus(Status::Missing, tr("origamid stopped."));
                 else
-                    refresh();
+                    connected();
             });
     if (bus.interface()->isServiceRegistered(kService))
-        refresh();
+        connected();
     else
         setStatus(Status::Missing, tr("origamid isn't running."));
 }
@@ -102,6 +144,61 @@ void DBusOrigamiClient::refresh() {
         setState(s);
         setStatus(Status::Ready);
     });
+}
+
+void DBusOrigamiClient::connected() {
+    refresh();
+    refreshThemes();
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Uptime");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<qulonglong> reply = *w;
+        if (!reply.isError())
+            setUptime(qint64(reply.value()));
+    });
+}
+
+void DBusOrigamiClient::refreshThemes() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Themes");
+    // Listing themes runs Omarchy; give it longer than a compositor call.
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 10000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError())
+            return;
+        bool ok = false;
+        const Themes t = parseThemes(reply.value().toUtf8(), &ok);
+        if (ok)
+            setThemes(t);
+    });
+}
+
+void DBusOrigamiClient::setTheme(const QString &id) {
+    if (!m_applying.isEmpty() || id == m_themes.current)
+        return;
+    m_applying = id;
+    m_applyingFrom = m_themes.current;
+    emit themesChanged();
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "SetTheme");
+    msg.setArguments({id});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (w->isError())
+            onThemeApplied(id, false, w->error().message());
+    });
+}
+
+void DBusOrigamiClient::onThemeApplied(const QString &id, bool ok, const QString &error) {
+    if (id != m_applying)
+        return;
+    const QString from = m_applyingFrom;
+    m_applying.clear();
+    m_applyingFrom.clear();
+    emit themeApplied(id, from, ok, error);
+    refreshThemes();
 }
 
 void DBusOrigamiClient::onChanged(const QStringList &) { refresh(); }
@@ -155,7 +252,46 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
                  {"0xa6", "Files", "files", "1", "DP-1", QRect(12, 44, 2536, 1384), false, false},
                  {"0xa7", "Mail", "mail", "7", "HDMI-A-1", QRect(2572, 222, 1896, 1026), false, false}};
     setState(s);
+    // Made-up themes with no pictures: each card shows its palette instead.
+    const auto theme = [](const QString &id, const QString &name, bool light, const QStringList &c) {
+        Theme t;
+        t.id = id;
+        t.name = name;
+        t.light = light;
+        const QStringList keys = {"background", "foreground", "accent", "red", "yellow", "green", "blue", "magenta"};
+        for (int i = 0; i < keys.size() && i < c.size(); ++i)
+            t.colors.insert(keys[i], QColor(c[i]));
+        return t;
+    };
+    Themes t;
+    t.omarchy = true;
+    t.current = "ember";
+    t.list = {theme("ember", "Ember", false, {"#16130f", "#f2e3cf", "#ff8a3d", "#e5534b", "#f5c451", "#8fbf6a", "#6aa1d8", "#c678dd"}),
+              theme("fjord", "Fjord", false, {"#0f1720", "#d9e6f2", "#5ec4ff", "#ef6b73", "#f2c46d", "#7fd1a3", "#5ec4ff", "#b48ead"}),
+              theme("paper-moon", "Paper Moon", true, {"#f6f1e7", "#3b3428", "#c2410c", "#b91c1c", "#b7791f", "#4d7c0f", "#1d4ed8", "#a21caf"}),
+              theme("moss", "Moss", false, {"#131a14", "#dfe8d5", "#9ccf6a", "#e06c75", "#e5c07b", "#9ccf6a", "#61afef", "#c678dd"}),
+              theme("lilac", "Lilac", true, {"#f5f0fa", "#3d3150", "#8b5cf6", "#e11d48", "#d97706", "#059669", "#2563eb", "#c026d3"}),
+              theme("neon-tide", "Neon Tide", false, {"#0b0b14", "#e6e6ff", "#ff2fd6", "#ff4f6d", "#ffe156", "#3cffb0", "#2fd0ff", "#ff2fd6"}),
+              theme("sandstone", "Sandstone", true, {"#efe6d6", "#433a2e", "#d97b38", "#c2412d", "#c79a2e", "#6f8f3a", "#3f6fa8", "#a1557a"})};
+    t.list[0].current = true;
+    setThemes(t);
+    setUptime(3 * 86400 + 4 * 3600 + 17 * 60);
     setStatus(Status::Ready);
+}
+
+void DemoOrigamiClient::setTheme(const QString &id) {
+    calls << "setTheme " + id;
+    const QString from = m_themes.current;
+    if (!themesWork) {
+        emit themeApplied(id, from, false, tr("Omarchy couldn't apply it."));
+        return;
+    }
+    Themes t = m_themes;
+    t.current = id;
+    for (Theme &theme : t.list)
+        theme.current = theme.id == id;
+    setThemes(t);
+    emit themeApplied(id, from, true, {});
 }
 
 void DemoOrigamiClient::focusWindow(const QString &id) {

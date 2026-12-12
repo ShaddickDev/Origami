@@ -81,7 +81,7 @@ On Omarchy, Origami is a good citizen of the plugin ecosystem:
 
 | Piece | Language | Role |
 |---|---|---|
-| `origami` app | C++ (Qt Quick) | Settings, themes, displays, shortcuts, shell manager, modules |
+| `origami` app | C++ only (Qt Widgets, hand-drawn) | Home, settings, themes, displays, shortcuts, shell manager, modules |
 | `origamid` | Rust | Compositor layer (Hyprland, niri, Mango), system services, config, themes, and the record of everything installed |
 | `origami-shell` | C++ (Qt Quick + layer-shell) | Origami's own surfaces, starting with one native bar |
 | Omagami plugin | QML (Omarchy) | The Omarchy plugin site entry. It installs and integrates Origami on Omarchy |
@@ -96,6 +96,22 @@ command. None of them talk to a compositor directly.
 2. **Omagami:** the Omarchy-first plugin from the Omarchy plugin site.
 3. **App only:** just the app. The Omagami plugin, modules and custom shells can
    be added from inside it later.
+
+## Home
+
+The app opens on Home, a glance at the whole desktop:
+
+- **Uptime:** how long the machine has been up, as flip tiles (days, hours,
+  minutes) and when it started. It counts on by itself and wakes once a minute
+  only while it's on screen.
+- **Theme manager:** the theme being worn (picture, name, palette), a shelf of
+  every Omarchy theme to put on with a click or the keyboard, and "Surprise
+  me". Omarchy applies the theme (`omarchy theme set`), exactly as its own
+  switcher does, and the toast's Undo or Ctrl+Z puts the last one back. A theme
+  picked here is the user's own choice and stays when Origami is removed. The
+  Themes page later adds the other sources and installing.
+- **Desktop map:** monitors, workspaces and windows, live; click to focus,
+  drag a window onto a workspace to move it.
 
 ## Modules
 
@@ -156,6 +172,11 @@ theme.
   Off), every change has a toast with Undo, and the theme and language
   follow Omarchy live. Settings are saved to `~/.config/origami`, which
   `origamid uninstall` now removes too; modules apply them as they land.
+- **Wave 4 (done):** Home gains the theme manager and uptime. `origamid`
+  adds `Desktop1` on D-Bus: `Uptime`, `Themes` (listed by Omarchy, with each
+  palette and picture) and `SetTheme`, which only passes on a theme Omarchy
+  lists and reports back with `ThemeApplied`. Theme pictures load off the UI
+  thread at card size.
 - **Next:** the native bar as the first real module, applying the Bar page's
   settings, then the windows and glass modules behind their pages.
 

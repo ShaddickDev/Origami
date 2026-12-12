@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use origamid::compositor::hyprland::Hyprland;
 use origamid::compositor::{Backend, Topic};
-use origamid::service::{BUS_NAME, COMPOSITOR_INTERFACE, PATH};
+use origamid::service::{BUS_NAME, COMPOSITOR_INTERFACE, DESKTOP_INTERFACE, PATH};
 use serde_json::Value;
 
 const SIG: &str = "testsig_0_0";
@@ -378,6 +378,107 @@ fn dbus_service_end_to_end() {
         .read_to_string(&mut err)
         .unwrap();
     assert!(err.contains("already running"), "{err}");
+}
+
+#[test]
+fn dbus_desktop_themes_and_uptime() {
+    let Some(bus) = Bus::start() else {
+        assert!(
+            std::env::var_os("ORIGAMI_REQUIRE_DBUS").is_none(),
+            "dbus-daemon is required here"
+        );
+        eprintln!("skipping: dbus-daemon is not installed");
+        return;
+    };
+    let hypr = FakeHyprland::start(false);
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let theme = h.join(".config/omarchy/themes/paper");
+    std::fs::create_dir_all(&theme).unwrap();
+    std::fs::write(theme.join("colors.toml"), "accent = \"#123456\"\n").unwrap();
+    std::fs::write(h.join("uptime"), "4000.5 1.0\n").unwrap();
+    let omarchy = h.join("omarchy");
+    std::fs::write(
+        &omarchy,
+        format!(
+            "#!/bin/sh\n[ \"$2\" = list ] && echo paper && exit 0\n[ \"$2\" = set ] && echo \"$3\" > '{}' && exit 0\nexit 2\n",
+            h.join("set").display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&omarchy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _served = Served(
+        Command::new(env!("CARGO_BIN_EXE_origamid"))
+            .args(["serve", "--address", &bus.address])
+            .env("HYPRLAND_INSTANCE_SIGNATURE", SIG)
+            .env("XDG_RUNTIME_DIR", &hypr.runtime)
+            .env("HOME", h)
+            .env("OMARCHY_PATH", h.join("none"))
+            .env("ORIGAMI_OMARCHY", &omarchy)
+            .env("ORIGAMI_UPTIME_FILE", h.join("uptime"))
+            .env_remove("NIRI_SOCKET")
+            .spawn()
+            .unwrap(),
+    );
+
+    let address = bus.address.clone();
+    let (tx, rx) = mpsc::channel::<String>();
+    let client = thread::spawn(move || {
+        zbus::block_on(async move {
+            let conn = zbus::connection::Builder::address(address.as_str())
+                .build()
+                .await
+                .unwrap();
+            let proxy = zbus::Proxy::new(&conn, BUS_NAME, PATH, DESKTOP_INTERFACE)
+                .await
+                .unwrap();
+            let mut uptime = None;
+            for _ in 0..100 {
+                match proxy.call::<_, _, u64>("Uptime", &()).await {
+                    Ok(u) => {
+                        uptime = Some(u);
+                        break;
+                    }
+                    Err(_) => zbus_sleep(50).await,
+                }
+            }
+            tx.send(uptime.expect("origamid never answered").to_string())
+                .unwrap();
+            tx.send(proxy.call::<_, _, String>("Themes", &()).await.unwrap())
+                .unwrap();
+
+            let mut applied = proxy.receive_signal("ThemeApplied").await.unwrap();
+            proxy
+                .call::<_, _, ()>("SetTheme", &("paper",))
+                .await
+                .unwrap();
+            let msg = next(&mut applied).await;
+            let (id, ok, error): (String, bool, String) = msg.body().deserialize().unwrap();
+            tx.send(format!("{id} {ok} {error}")).unwrap();
+            proxy
+                .call::<_, _, ()>("SetTheme", &("../x",))
+                .await
+                .unwrap();
+            let msg = next(&mut applied).await;
+            let (_, ok, error): (String, bool, String) = msg.body().deserialize().unwrap();
+            tx.send(format!("{ok} {error}")).unwrap();
+        })
+    });
+
+    let wait = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(wait(), "4000");
+    let themes: Value = serde_json::from_str(&wait()).unwrap();
+    assert_eq!(themes["themes"][0]["id"], "paper");
+    assert_eq!(themes["themes"][0]["colors"]["accent"], "#123456");
+    assert_eq!(wait(), "paper true ");
+    let refused = wait();
+    assert!(refused.starts_with("false there is no theme"), "{refused}");
+    client.join().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(home.path().join("set")).unwrap(),
+        "paper\n"
+    );
 }
 
 async fn next(stream: &mut zbus::proxy::SignalStream<'_>) -> zbus::Message {

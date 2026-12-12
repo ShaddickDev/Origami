@@ -39,6 +39,9 @@ int main(int argc, char *argv[]) {
                                 ? static_cast<OrigamiClient *>(new DemoOrigamiClient(&app))
                                 : static_cast<OrigamiClient *>(new DBusOrigamiClient(&app));
 
+    // A theme switched from anywhere (Omarchy's switcher too) moves the shelf.
+    QObject::connect(&theme, &Theme::changed, client, &OrigamiClient::refreshThemes);
+
     MainWindow window(&settings, client);
     QObject::connect(&translator, &Translator::changed, &window, &MainWindow::retranslate);
     window.show();

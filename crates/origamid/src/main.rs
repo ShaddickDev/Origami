@@ -5,7 +5,8 @@ use std::process::ExitCode;
 
 use std::sync::Arc;
 
-use origamid::{compositor, host, service, Ctx, Origami, Result, Session};
+use origamid::desktop::Desktop;
+use origamid::{compositor, host, service, Ctx, Error, Origami, Result, Session};
 
 const USAGE: &str = "usage:
   origamid --detect | --version
@@ -17,6 +18,8 @@ const USAGE: &str = "usage:
   origamid log
   origamid compositor state | watch
   origamid compositor focus-window <id> | focus-workspace <id>
+  origamid desktop uptime | themes
+  origamid desktop set-theme <id>    apply an Omarchy theme, by folder name
   origamid serve [--address <dbus address>]   the D-Bus service
   origamid uninstall [--dry-run]     remove Origami and everything it changed";
 
@@ -87,10 +90,21 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
         })?,
         ["compositor", "focus-window", id] => compositor::backend()?.focus_window(id)?,
         ["compositor", "focus-workspace", id] => compositor::backend()?.focus_workspace(id)?,
-        ["serve"] => service::serve(Arc::from(compositor::backend()?), None)?,
-        ["serve", "--address", address] => {
-            service::serve(Arc::from(compositor::backend()?), Some(address))?
+        ["serve"] => service::serve(Arc::from(compositor::backend()?), Desktop::from_env(), None)?,
+        ["serve", "--address", address] => service::serve(
+            Arc::from(compositor::backend()?),
+            Desktop::from_env(),
+            Some(address),
+        )?,
+        ["desktop", "uptime"] => println!("{}", Desktop::from_env().uptime()?),
+        ["desktop", "themes"] => {
+            let themes = Desktop::from_env().themes()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&themes).map_err(|e| Error(e.to_string()))?
+            );
         }
+        ["desktop", "set-theme", id] => Desktop::from_env().set_theme(id)?,
         ["uninstall"] => print(&open()?.uninstall(dry_run)?, dry_run),
         _ => return Ok(false),
     }

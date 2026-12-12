@@ -16,6 +16,7 @@
 #include "desktopmap.h"
 #include "dial.h"
 #include "foldswitch.h"
+#include "home.h"
 #include "mainwindow.h"
 #include "motion.h"
 #include "origamiclient.h"
@@ -583,6 +584,50 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
+    void uptimeCountsFromBoot() {
+        DemoOrigamiClient client;
+        UptimeClock clock(&client);
+        clock.resize(340, 150);
+        clock.show();
+        // The demo machine started 3 days, 4 hours and 17 minutes ago.
+        QCOMPARE(clock.shown(), (QList<int>{3, 4, 17}));
+    }
+
+    void themesAreReadFromOrigamid() {
+        bool ok = false;
+        const auto t = OrigamiClient::parseThemes(R"({"omarchy":true,"current":"b","themes":[
+            {"id":"a","name":"A","current":false,"light":true,"user":false,"colors":{"accent":"#112233","bad":"nope"},"preview":null},
+            {"id":"b","name":"B","current":true,"light":false,"user":true,"colors":{},"preview":"/x/preview.png"}]})",
+                                                  &ok);
+        QVERIFY(ok);
+        QVERIFY(t.omarchy);
+        QCOMPARE(t.list.size(), 2);
+        QCOMPARE(t.list[0].color("accent"), QColor("#112233"));
+        QVERIFY(!t.list[0].colors.contains("bad"));
+        QVERIFY(t.list[0].light && t.list[1].current && t.list[1].user);
+        QCOMPARE(t.list[1].preview, QString("/x/preview.png"));
+    }
+
+    void shelfPutsOnThemesByClickAndKey() {
+        DemoOrigamiClient client;
+        ThemeShelf shelf(&client);
+        shelf.resize(900, 196);
+        shelf.show();
+        QSignalSpy applied(&client, &OrigamiClient::themeApplied);
+        click(&shelf, shelf.cardRect(1).center());
+        QCOMPARE(client.calls.last(), QString("setTheme fjord"));
+        QCOMPARE(client.themes().current, QString("fjord"));
+        QCOMPARE(applied.last().at(1).toString(), QString("ember"));
+        // Clicking the theme already on does nothing.
+        click(&shelf, shelf.cardRect(1).center());
+        QCOMPARE(client.calls.size(), 1);
+        shelf.setFocus();
+        QTest::keyClick(&shelf, Qt::Key_Right);
+        QCOMPARE(shelf.focusIndex(), 2);
+        QTest::keyClick(&shelf, Qt::Key_Return);
+        QCOMPARE(client.calls.last(), QString("setTheme paper-moon"));
+    }
+
     void windowOpensCleanAndAnswersTheKeyboard() {
         QStringList warnings;
         g_warnings = &warnings;
@@ -623,6 +668,18 @@ private slots:
             QVERIFY(settings.boolValue("glass.enabled"));
             QTest::keyClick(&window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
             QVERIFY(!settings.boolValue("glass.enabled"));
+
+            // A theme put on says so, and Ctrl+Z puts the last one back.
+            client.setTheme("moss");
+            QCOMPARE(window.toast()->text(), QString("Wearing Moss"));
+            QTest::keyClick(&window, Qt::Key_Z, Qt::ControlModifier);
+            QCOMPARE(client.themes().current, QString("ember"));
+            QCOMPARE(client.calls.last(), QString("setTheme ember"));
+            // When Omarchy can't, the toast says why and offers no undo.
+            client.themesWork = false;
+            client.setTheme("lilac");
+            QVERIFY(window.toast()->text().startsWith("Couldn't put on Lilac"));
+            QCOMPARE(client.themes().current, QString("ember"));
 
             // Every page draws.
             for (int i = 0; i < window.pageCount(); ++i) {

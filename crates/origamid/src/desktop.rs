@@ -1,0 +1,300 @@
+//! The desktop around the compositor: how long it has been up, and Omarchy's
+//! themes. Themes are listed by Omarchy (`omarchy theme list --folders`, so
+//! a theme made for other hardware is left out exactly as Omarchy leaves it
+//! out) and applied by Omarchy (`omarchy theme set`). Origami never writes a
+//! theme itself, so a theme picked here is the user's own choice, made the
+//! same way as from Omarchy's switcher, and stays when Origami is removed.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::Serialize;
+
+use crate::error::{Error, Result};
+
+#[derive(Clone, Debug)]
+pub struct Desktop {
+    home: PathBuf,
+    /// Omarchy's own files (`$OMARCHY_PATH`), where its built-in themes live.
+    omarchy_path: PathBuf,
+    /// The `omarchy` command, or None when this isn't Omarchy.
+    omarchy: Option<PathBuf>,
+    uptime_file: PathBuf,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Theme {
+    /// The folder name, which `omarchy theme set` takes.
+    pub id: String,
+    /// The name Omarchy shows.
+    pub name: String,
+    pub current: bool,
+    pub light: bool,
+    /// Installed by the user (in ~/.config/omarchy/themes), not built in.
+    pub user: bool,
+    /// The palette's colours by key (background, foreground, accent, red…).
+    pub colors: BTreeMap<String, String>,
+    /// A picture of it: preview.png, or else its first background.
+    pub preview: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Themes {
+    /// False when there is no Omarchy to list or apply themes with.
+    pub omarchy: bool,
+    pub current: Option<String>,
+    pub themes: Vec<Theme>,
+}
+
+impl Desktop {
+    /// The real desktop. `ORIGAMI_OMARCHY` names another `omarchy` command,
+    /// and `ORIGAMI_UPTIME_FILE` another /proc/uptime (both for tests).
+    pub fn from_env() -> Desktop {
+        let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let omarchy_path = env::var_os("OMARCHY_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/usr/share/omarchy"));
+        let omarchy = env::var_os("ORIGAMI_OMARCHY")
+            .map(PathBuf::from)
+            .or_else(|| find_in_path("omarchy"));
+        let uptime_file = env::var_os("ORIGAMI_UPTIME_FILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/proc/uptime"));
+        Desktop::at(home, omarchy_path, omarchy, uptime_file)
+    }
+
+    pub fn at(
+        home: PathBuf,
+        omarchy_path: PathBuf,
+        omarchy: Option<PathBuf>,
+        uptime_file: PathBuf,
+    ) -> Desktop {
+        Desktop {
+            home,
+            omarchy_path,
+            omarchy,
+            uptime_file,
+        }
+    }
+
+    /// Whole seconds since the machine started.
+    pub fn uptime(&self) -> Result<u64> {
+        let text = fs::read_to_string(&self.uptime_file).map_err(|e| {
+            Error(format!(
+                "could not read {}: {e}",
+                self.uptime_file.display()
+            ))
+        })?;
+        parse_uptime(&text)
+            .ok_or_else(|| Error(format!("{} isn't an uptime", self.uptime_file.display())))
+    }
+
+    /// The theme in use, by folder name.
+    pub fn current_theme(&self) -> Option<String> {
+        let name =
+            fs::read_to_string(self.home.join(".local/state/omarchy/current/theme.name")).ok()?;
+        let name = name.trim();
+        (!name.is_empty()).then(|| name.to_string())
+    }
+
+    pub fn themes(&self) -> Result<Themes> {
+        let Some(omarchy) = &self.omarchy else {
+            return Ok(Themes {
+                omarchy: false,
+                current: None,
+                themes: Vec::new(),
+            });
+        };
+        let out = Command::new(omarchy)
+            .args(["theme", "list", "--folders"])
+            .output()
+            .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        if !out.status.success() {
+            return Err(Error(format!(
+                "omarchy theme list failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        let current = self.current_theme();
+        let themes = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|id| valid_id(id))
+            .filter_map(|id| self.theme(id, current.as_deref()))
+            .collect();
+        Ok(Themes {
+            omarchy: true,
+            current,
+            themes,
+        })
+    }
+
+    fn theme(&self, id: &str, current: Option<&str>) -> Option<Theme> {
+        let user_dir = self.home.join(".config/omarchy/themes").join(id);
+        let (dir, user) = if user_dir.is_dir() {
+            (user_dir, true)
+        } else {
+            (self.omarchy_path.join("themes").join(id), false)
+        };
+        if !dir.is_dir() {
+            return None;
+        }
+        let colors = fs::read_to_string(dir.join("colors.toml"))
+            .map(|t| parse_colors(&t))
+            .unwrap_or_default();
+        let light =
+            dir.join("light.mode").exists() || colors.get("mode").is_some_and(|m| m == "light");
+        let colors = colors
+            .into_iter()
+            .filter(|(_, v)| v.starts_with('#'))
+            .collect();
+        Some(Theme {
+            id: id.to_string(),
+            name: display_name(id),
+            current: current == Some(id),
+            light,
+            user,
+            colors,
+            preview: preview(&dir),
+        })
+    }
+
+    /// Applies a theme through Omarchy. Only a theme Omarchy lists is passed
+    /// on, so nothing else ever reaches the command line.
+    pub fn set_theme(&self, id: &str) -> Result<()> {
+        let omarchy = self
+            .omarchy
+            .as_ref()
+            .ok_or_else(|| Error("themes need Omarchy".into()))?;
+        if !valid_id(id) || !self.themes()?.themes.iter().any(|t| t.id == id) {
+            return Err(Error(format!("there is no theme called {id:?}")));
+        }
+        let out = Command::new(omarchy)
+            .args(["theme", "set", id])
+            .output()
+            .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            let why = String::from_utf8_lossy(&out.stderr);
+            let why = why.trim();
+            Err(Error(if why.is_empty() {
+                format!("omarchy theme set {id} failed")
+            } else {
+                format!("omarchy theme set {id} failed: {why}")
+            }))
+        }
+    }
+}
+
+fn find_in_path(command: &str) -> Option<PathBuf> {
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|dir| dir.join(command))
+        .find(|p| p.is_file())
+}
+
+/// A theme folder name: lowercase letters, digits and dashes.
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// tokyo-night → Tokyo Night, as `omarchy theme list` shows it.
+fn display_name(id: &str) -> String {
+    id.split('-')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<String>>()
+        .join(" ")
+}
+
+fn parse_uptime(text: &str) -> Option<u64> {
+    let secs: f64 = text.split_whitespace().next()?.parse().ok()?;
+    (secs.is_finite() && secs >= 0.0).then_some(secs as u64)
+}
+
+/// `key = value` lines, as theme files write them: quoted, bare, or with a
+/// comment after. A bare `#abc` is a colour; a `#` after a space starts a
+/// comment.
+fn parse_colors(text: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.starts_with('[') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        let value = match value.chars().next() {
+            Some(q @ ('"' | '\'')) => value[1..].split(q).next().unwrap_or(""),
+            _ => value.split_whitespace().next().unwrap_or(""),
+        };
+        if !key.is_empty() && !value.is_empty() {
+            out.insert(key.to_string(), value.to_string());
+        }
+    }
+    out
+}
+
+fn preview(dir: &Path) -> Option<PathBuf> {
+    let p = dir.join("preview.png");
+    if p.is_file() {
+        return Some(p);
+    }
+    let mut backgrounds: Vec<PathBuf> = fs::read_dir(dir.join("backgrounds"))
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                matches!(
+                    e.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp"
+                )
+            })
+        })
+        .collect();
+    backgrounds.sort();
+    backgrounds.into_iter().next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colours_read_every_way_themes_write_them() {
+        let c = parse_colors("mode = \"light\"\naccent = \"#112233\"\nbg = #fafafa # paper\nfg = '#202020'\n# x = #000\n");
+        assert_eq!(c["mode"], "light");
+        assert_eq!(c["accent"], "#112233");
+        assert_eq!(c["bg"], "#fafafa");
+        assert_eq!(c["fg"], "#202020");
+        assert!(!c.contains_key("x"));
+    }
+
+    #[test]
+    fn names_and_ids() {
+        assert_eq!(display_name("tokyo-night"), "Tokyo Night");
+        assert_eq!(display_name("retro-82"), "Retro 82");
+        assert!(valid_id("catppuccin-latte"));
+        for bad in ["", "-x", "Tokyo Night", "../etc", "a;b", "a/b"] {
+            assert!(!valid_id(bad), "{bad}");
+        }
+        assert_eq!(parse_uptime("12345.67 9999.0\n"), Some(12345));
+        assert_eq!(parse_uptime("nope"), None);
+    }
+}

@@ -191,8 +191,10 @@ bool Toast::eventFilter(QObject *watched, QEvent *event) {
     return false;
 }
 
-void Toast::say(const QString &text, bool undoable, bool warning) {
+void Toast::say(const QString &text, std::function<void()> undo, bool warning) {
+    const bool undoable = bool(undo);
     m_text = text;
+    m_undo = std::move(undo);
     m_undoable = undoable;
     m_warning = warning;
     const QFontMetrics fm(Style::get().font(13, QFont::DemiBold));
@@ -248,10 +250,15 @@ void Toast::paintEvent(QPaintEvent *) {
 }
 
 void Toast::mouseReleaseEvent(QMouseEvent *event) {
-    if (undoRect().contains(event->position()))
-        emit undoRequested();
-    else
-        m_shown.setTarget(0);
+    m_shown.setTarget(0);
+    if (!undoRect().contains(event->position()))
+        return;
+    // Once: a second press would undo the undo.
+    const auto undo = std::move(m_undo);
+    m_undo = nullptr;
+    m_undoable = false;
+    if (undo)
+        undo();
 }
 
 void Toast::enterEvent(QEnterEvent *) { m_hide.stop(); }

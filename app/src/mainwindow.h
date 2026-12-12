@@ -47,4 +47,6 @@ private:
     HelpOverlay *m_help;
     QStringList m_ids;
     bool m_quiet = false;
+    // The theme to go back to when the last thing done was putting one on.
+    QString m_themeBefore;
 };

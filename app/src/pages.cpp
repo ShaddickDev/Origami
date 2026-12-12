@@ -14,6 +14,7 @@
 #include "desktopmap.h"
 #include "dial.h"
 #include "foldswitch.h"
+#include "home.h"
 #include "prismmark.h"
 #include "rail.h"
 #include "settings.h"
@@ -194,6 +195,25 @@ QWidget *Pages::home(OrigamiClient *client) {
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
+
+    // Up time beside the theme being worn, then every theme on a shelf.
+    auto *top = new QHBoxLayout;
+    top->setSpacing(14);
+    auto *upCard = new Card;
+    auto *upCol = new QVBoxLayout(upCard);
+    upCol->setContentsMargins(18, 18, 18, 16);
+    upCol->addWidget(new UptimeClock(client));
+    top->addWidget(upCard, 2);
+    auto *nowCard = new Card;
+    auto *nowCol = new QVBoxLayout(nowCard);
+    nowCol->setContentsMargins(24, 18, 24, 16);
+    nowCol->addWidget(new ThemeNow(client));
+    top->addWidget(nowCard, 3);
+    col->addLayout(top);
+
+    auto *shelf = new ThemeShelf(client);
+    col->addWidget(section(tr("Themes"), shelf,
+                           tr("Click a theme to put it on. Omarchy applies it, just as from its own switcher.")));
 
     auto *mapCard = new Card;
     auto *mapCol = new QVBoxLayout(mapCard);

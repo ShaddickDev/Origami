@@ -2,6 +2,7 @@
 
 #include <QLabel>
 #include <QTimer>
+#include <functional>
 
 #include "motion.h"
 
@@ -96,12 +97,10 @@ class Toast : public QWidget {
 
 public:
     explicit Toast(QWidget *window);
-    void say(const QString &text, bool undoable, bool warning = false);
+    // With an undo, the toast offers an Undo button that runs it.
+    void say(const QString &text, std::function<void()> undo = {}, bool warning = false);
     QString text() const { return m_text; }
     bool showing() const { return m_shown.target() > 0.5; }
-
-signals:
-    void undoRequested();
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -115,6 +114,7 @@ private:
     QRectF undoRect() const;
 
     QString m_text;
+    std::function<void()> m_undo;
     bool m_undoable = false, m_warning = false;
     Spring m_shown{this, 360, 26};
     QTimer m_hide;

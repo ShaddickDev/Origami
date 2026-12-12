@@ -1,6 +1,10 @@
 #pragma once
 
 #include <QDBusServiceWatcher>
+#include <QColor>
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QMap>
 #include <QList>
 #include <QObject>
 #include <QRect>
@@ -35,12 +39,32 @@ public:
         QList<Workspace> workspaces;
         QList<Window> windows;
     };
+    struct Theme {
+        QString id, name;
+        bool current = false, light = false, user = false;
+        QMap<QString, QColor> colors;
+        QString preview;
+        QColor color(const QString &key, const QColor &fallback = {}) const { return colors.value(key, fallback); }
+    };
+    struct Themes {
+        bool omarchy = false;
+        QString current;
+        QList<Theme> list;
+    };
     enum class Status { Connecting, Ready, Missing };
 
     explicit OrigamiClient(QObject *parent = nullptr) : QObject(parent) {}
 
     // origamid's State() JSON.
     static State parse(const QByteArray &json, bool *ok = nullptr);
+    // origamid's Themes() JSON.
+    static Themes parseThemes(const QByteArray &json, bool *ok = nullptr);
+
+    const Themes &themes() const { return m_themes; }
+    // Which theme is being put on, until Omarchy says it's done.
+    QString applying() const { return m_applying; }
+    // When the machine started, or invalid until origamid has said.
+    QDateTime bootTime() const { return m_boot; }
 
     const State &state() const { return m_state; }
     Status status() const { return m_status; }
@@ -51,16 +75,28 @@ public:
     virtual void moveWindow(const QString &window, const QString &workspace) = 0;
     // Starts origamid when it isn't running; false when it can't be found.
     virtual bool start() { return false; }
+    // Asks Omarchy, through origamid, to put a theme on.
+    virtual void setTheme(const QString &id) = 0;
+    virtual void refreshThemes() {}
 
 signals:
     void stateChanged();
     void statusChanged();
+    void themesChanged();
+    void bootTimeChanged();
+    // A theme went on (ok) or didn't; previous is what was on before.
+    void themeApplied(const QString &id, const QString &previous, bool ok, const QString &error);
 
 protected:
     void setState(const State &state);
     void setStatus(Status status, const QString &problem = {});
+    void setThemes(const Themes &themes);
+    void setUptime(qint64 seconds);
 
     State m_state;
+    Themes m_themes;
+    QString m_applying, m_applyingFrom;
+    QDateTime m_boot;
     Status m_status = Status::Connecting;
     QString m_problem;
 };
@@ -75,12 +111,16 @@ public:
     void focusWorkspace(const QString &id) override;
     void moveWindow(const QString &window, const QString &workspace) override;
     bool start() override;
+    void setTheme(const QString &id) override;
+    void refreshThemes() override;
 
 private slots:
     void onChanged(const QStringList &topics);
+    void onThemeApplied(const QString &id, bool ok, const QString &error);
 
 private:
     void refresh();
+    void connected();
     void call(const QString &method, const QVariantList &args);
 
     QDBusServiceWatcher m_watcher;
@@ -95,5 +135,8 @@ public:
     void focusWindow(const QString &id) override;
     void focusWorkspace(const QString &id) override;
     void moveWindow(const QString &window, const QString &workspace) override;
+    void setTheme(const QString &id) override;
+    // When false, setTheme fails the way Omarchy might.
+    bool themesWork = true;
     QStringList calls;
 };

@@ -9,6 +9,13 @@
 //! - `Changed(as)`: which of monitors, workspaces, windows and focus changed.
 //!   Bursts of compositor events arrive as one signal.
 //! - Properties `Name` (hyprland, niri, mango) and `Version`.
+//!
+//! `Desktop1`:
+//! - `Uptime() -> t`: seconds since the machine started.
+//! - `Themes() -> s`: Omarchy's themes as JSON (see [`crate::desktop::Themes`]).
+//! - `SetTheme(s)`: applies a theme through Omarchy. It returns at once; the
+//!   theme takes a few seconds, and `ThemeApplied(s id, b ok, s error)` says
+//!   how it went.
 
 use std::sync::Arc;
 use std::thread;
@@ -19,11 +26,13 @@ use zbus::object_server::SignalEmitter;
 use zbus::{connection, fdo, interface};
 
 use crate::compositor::{Backend, Topic};
+use crate::desktop::Desktop;
 use crate::error::{Error, Result};
 
 pub const BUS_NAME: &str = "io.github.shaddickdev.Origami";
 pub const PATH: &str = "/io/github/shaddickdev/Origami";
 pub const COMPOSITOR_INTERFACE: &str = "io.github.shaddickdev.Origami.Compositor1";
+pub const DESKTOP_INTERFACE: &str = "io.github.shaddickdev.Origami.Desktop1";
 
 pub struct CompositorService {
     backend: Arc<dyn Backend>,
@@ -68,13 +77,58 @@ impl CompositorService {
     async fn changed(emitter: &SignalEmitter<'_>, topics: Vec<String>) -> zbus::Result<()>;
 }
 
+pub struct DesktopService {
+    desktop: Desktop,
+}
+
+#[interface(name = "io.github.shaddickdev.Origami.Desktop1")]
+impl DesktopService {
+    fn uptime(&self) -> fdo::Result<u64> {
+        self.desktop.uptime().map_err(failed)
+    }
+
+    fn themes(&self) -> fdo::Result<String> {
+        let themes = self.desktop.themes().map_err(failed)?;
+        serde_json::to_string(&themes).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    fn set_theme(
+        &self,
+        id: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        // Applying a theme restarts parts of the desktop and takes seconds:
+        // done on its own thread, so other calls are answered meanwhile.
+        let desktop = self.desktop.clone();
+        let emitter = emitter.into_owned();
+        thread::spawn(move || {
+            let (ok, error) = match desktop.set_theme(&id) {
+                Ok(()) => (true, String::new()),
+                Err(e) => (false, e.0),
+            };
+            if let Err(e) = zbus::block_on(DesktopService::theme_applied(&emitter, id, ok, error)) {
+                eprintln!("origamid: could not send ThemeApplied: {e}");
+            }
+        });
+        Ok(())
+    }
+
+    #[zbus(signal)]
+    async fn theme_applied(
+        emitter: &SignalEmitter<'_>,
+        id: String,
+        ok: bool,
+        error: String,
+    ) -> zbus::Result<()>;
+}
+
 /// Serves on the session bus, or on `address` when given (used by tests).
 /// Runs until the compositor goes away.
 ///
 /// The connection is built in `zbus::block_on`; once that returns, zbus's
 /// helper thread answers method calls, and this thread watches the
 /// compositor and sends `Changed`.
-pub fn serve(backend: Arc<dyn Backend>, address: Option<&str>) -> Result<()> {
+pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>) -> Result<()> {
     let dbus = |e: zbus::Error| Error(format!("D-Bus: {e}"));
     let service = CompositorService {
         backend: backend.clone(),
@@ -84,7 +138,11 @@ pub fn serve(backend: Arc<dyn Backend>, address: Option<&str>) -> Result<()> {
         None => connection::Builder::session(),
     };
     let conn = zbus::block_on(async move {
-        let conn = builder.serve_at(PATH, service).build().await?;
+        let conn = builder
+            .serve_at(PATH, service)
+            .serve_at(PATH, DesktopService { desktop })
+            .build()
+            .await?;
         // Never wait in the queue for the name: a second origamid exits.
         let reply = conn
             .request_name_with_flags(BUS_NAME, RequestNameFlags::DO_NOT_QUEUE)
