@@ -78,9 +78,11 @@ No setup is needed after installing: turn things on from inside the app.
 | type | Search apps, frames, themes and Origami's pages; sums are answered |
 | `Up` / `Down` | Pick a result |
 | `Enter` | Run it |
+| `Ctrl` + `K` | The selected result's actions (type to narrow them) |
+| `Ctrl` + `Enter` | Its second action, such as copying it |
 | `Ctrl` + `1` … `9` | Run that row |
-| `Tab` / `Shift` + `Tab` | Step through the prefixes |
-| `Esc` | Clear, then close |
+| `Tab` / `Shift` + `Tab` | Step through the kinds |
+| `Esc` | Close the actions, clear, then close |
 
 **Spotlight prefixes** (change them on the Spotlight page):
 

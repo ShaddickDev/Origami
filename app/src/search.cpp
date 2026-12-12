@@ -495,6 +495,60 @@ void Search::chosen(const Hit &hit) {
     saveHistory();
 }
 
+void Search::forget(const Hit &hit) {
+    if (m_history.remove(hit.key()))
+        saveHistory();
+}
+
+QString Search::primaryLabel(const Hit &hit) {
+    switch (hit.kind) {
+    case Hit::App:
+        return tr("Open app");
+    case Hit::Page:
+        return tr("Open in Origami");
+    case Hit::Window:
+        return tr("Focus frame");
+    case Hit::Theme:
+        return tr("Put on theme");
+    case Hit::Command:
+        return tr("Run command");
+    case Hit::File:
+        return tr("Open file");
+    case Hit::Calc:
+        return tr("Copy answer");
+    }
+    return QString();
+}
+
+QList<HitAction> Search::actions(const Hit &hit) const {
+    QList<HitAction> out{{"open", primaryLabel(hit)}};
+    switch (hit.kind) {
+    case Hit::App:
+        out << HitAction{"copy-title", tr("Copy name")};
+        break;
+    case Hit::Window:
+        out << HitAction{"bring-here", tr("Bring to this workspace")} << HitAction{"copy-title", tr("Copy title")};
+        break;
+    case Hit::Theme:
+        out << HitAction{"copy-title", tr("Copy name")};
+        break;
+    case Hit::Command:
+        out << HitAction{"copy-command", tr("Copy command")};
+        break;
+    case Hit::File:
+        out << HitAction{"open-folder", tr("Open the folder it's in")} << HitAction{"copy-path", tr("Copy path")};
+        break;
+    case Hit::Calc:
+        out << HitAction{"copy-sum", tr("Copy the whole sum")};
+        break;
+    case Hit::Page:
+        break;
+    }
+    if (remembered(hit))
+        out << HitAction{"forget", tr("Take out of suggestions")};
+    return out;
+}
+
 void Search::saveHistory() {
     QJsonObject o;
     for (auto it = m_history.begin(); it != m_history.end(); ++it)
@@ -565,5 +619,28 @@ void Runner::run(const Hit &hit, OrigamiClient *client) {
     case Hit::Calc:
         QGuiApplication::clipboard()->setText(hit.title);
         break;
+    }
+}
+
+void Runner::act(const Hit &hit, const QString &action, OrigamiClient *client) {
+    if (action == "open") {
+        run(hit, client);
+    } else if (action == "copy-title") {
+        QGuiApplication::clipboard()->setText(hit.title);
+    } else if (action == "copy-path") {
+        QGuiApplication::clipboard()->setText(hit.id);
+    } else if (action == "copy-command") {
+        QGuiApplication::clipboard()->setText(hit.command.join(' '));
+    } else if (action == "copy-sum") {
+        QGuiApplication::clipboard()->setText(hit.id + " = " + hit.title);
+    } else if (action == "open-folder") {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(hit.id).absolutePath()));
+    } else if (action == "bring-here" && client) {
+        for (const auto &w : client->state().workspaces)
+            if (w.focused) {
+                client->moveWindow(hit.id, w.id);
+                client->focusWindow(hit.id);
+                break;
+            }
     }
 }

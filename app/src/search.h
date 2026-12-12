@@ -27,6 +27,12 @@ struct Hit {
     QString key() const { return QString::number(kind) + ':' + id; }
 };
 
+// Something to do with a hit: the first a hit has is what Enter does, the
+// second what Ctrl + Enter does; all are in Spotlight's actions (Ctrl + K).
+struct HitAction {
+    QString id, label;
+};
+
 // What's installed and worth finding: desktop apps and Omarchy's commands.
 // Read once, again when an applications folder changes, never polled.
 class Catalog : public QObject {
@@ -79,6 +85,13 @@ public:
     QList<Hit> find(const QString &query, int limit = 40);
     // Remembers a choice, so it ranks higher next time.
     void chosen(const Hit &hit);
+    // Whether it's among the suggestions, and taking it out of them.
+    bool remembered(const Hit &hit) const { return m_history.value(hit.key()) > 0; }
+    void forget(const Hit &hit);
+    // What can be done with a hit, what Enter does first.
+    QList<HitAction> actions(const Hit &hit) const;
+    // What Enter does, in a word or two ("Open app").
+    static QString primaryLabel(const Hit &hit);
 
     // How well text matches what was typed: 0 for not at all, higher for
     // a whole match, a start, a word start, a run, or letters in order.
@@ -112,4 +125,6 @@ class Runner {
 public:
     virtual ~Runner() = default;
     virtual void run(const Hit &hit, OrigamiClient *client);
+    // One of the hit's other actions (see Search::actions); "open" is run().
+    virtual void act(const Hit &hit, const QString &action, OrigamiClient *client);
 };

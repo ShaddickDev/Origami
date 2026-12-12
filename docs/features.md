@@ -61,8 +61,14 @@
   steps aside while it's on and comes back when it's off.
 - **Spotlight:** on Super + Period, or Ctrl + K inside the app. Type to find
   apps, open frames, themes and Origami's pages; a sum is answered as you
-  type. What you pick often rises to the top. On an island bar it drops out
-  of the island. Its key is added to Hyprland only while it runs, and it
+  type, on a card of its own. Results come in sections (suggestions before
+  you type, from what you pick often), in a panel that keeps one size. The
+  bar along the bottom says what Enter does; Ctrl + K lists everything else
+  for the selected result (copy its name or path, open its folder, bring a
+  frame to this workspace, take it out of suggestions), and Ctrl + Enter
+  runs the second action. The kind being searched sits at the end of the
+  search bar: click it, or press Tab. On an island bar it drops out of the
+  island. Its key is added to Hyprland only while it runs, and it
   never takes a key Omarchy uses.
 - **Wallpapers:** Wallhaven's safe-for-work pictures (SFW is asked for and
   checked again, key or not): search, Top, Latest or Random, and pick one to

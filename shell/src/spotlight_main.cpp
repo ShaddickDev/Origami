@@ -71,6 +71,9 @@ int main(int argc, char *argv[]) {
     if (preview) {
         window.resize(1280, 760);
         window.Show(qEnvironmentVariable("ORIGAMI_SPOTLIGHT_QUERY"));
+        // For screenshots: the actions panel open on the first result.
+        if (qEnvironmentVariableIsSet("ORIGAMI_SPOTLIGHT_ACTIONS"))
+            view->setActionsOpen(true);
         if (const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT"); !shot.isEmpty()) {
             const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
             if (size.size() == 2)

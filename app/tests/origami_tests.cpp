@@ -209,7 +209,14 @@ void collect(QtMsgType type, const QMessageLogContext &context, const QString &m
 class FakeRunner : public Runner {
 public:
     void run(const Hit &hit, OrigamiClient *) override { ran << hit; }
+    void act(const Hit &hit, const QString &action, OrigamiClient *client) override {
+        if (action == "open")
+            run(hit, client);
+        else
+            acted << action + " " + hit.title;
+    }
     QList<Hit> ran;
+    QStringList acted;
 };
 
 class OrigamiTests : public QObject {
@@ -1393,12 +1400,13 @@ private slots:
         QTest::keyClick(view.field(), Qt::Key_Backtab);
         QCOMPARE(view.field()->text(), QString("zebra"));
 
-        // Ctrl+2 runs the second row; a click on a chip picks its kind.
+        // Ctrl+2 runs the second row; a click on the kind pill moves to the next kind.
         QTest::keyClick(view.field(), Qt::Key_2, Qt::ControlModifier);
         QCOMPARE(runner.ran.size(), 2);
         view.open("zebra");
-        QTest::mouseClick(&view, Qt::LeftButton, {}, view.chipRect(2).center().toPoint());
-        QCOMPARE(view.field()->text(), QString("=zebra"));
+        QTest::mouseClick(&view, Qt::LeftButton, {}, view.filterRect().center().toPoint());
+        QCOMPARE(view.field()->text(), QString(">zebra"));
+        view.field()->setText("zebra");
 
         // Esc clears, then closes.
         QTest::keyClick(view.field(), Qt::Key_Escape);
@@ -1411,6 +1419,63 @@ private slots:
         view.open("zebra");
         QTest::mouseClick(&view, Qt::LeftButton, {}, view.rowRect(0).center().toPoint());
         QCOMPARE(runner.ran.size(), 3);
+    }
+
+    void spotlightHasSectionsAndActions() {
+        QTemporaryDir dir;
+        QDir().mkpath(dir.filePath("apps"));
+        write(dir.filePath("apps/a.desktop"), "[Desktop Entry]\nType=Application\nName=Zebra Cutter\nExec=a\n");
+        Catalog catalog({dir.filePath("apps")}, dir.filePath("bin"));
+        Settings settings(dir.filePath("settings.json"));
+        DemoOrigamiClient client;
+        Search search(&catalog, &client, &settings, dir.filePath("history.json"));
+        FakeRunner runner;
+        SpotlightView view(&search, &client, &runner);
+        view.resize(view.sizeHint());
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        const QSize size = view.size();
+
+        // Nothing typed: Origami's pages, and no suggestions yet.
+        view.open();
+        QCOMPARE(view.sections(), QStringList({"Origami"}));
+        // A sum comes first, as its own card; the panel keeps its size.
+        view.open("2+2");
+        QCOMPARE(view.sections().first(), QString("Calculator"));
+        QCOMPARE(view.hits().first().title, QString("4"));
+        QCOMPARE(view.sizeHint(), size);
+
+        // Ctrl + K opens the actions; Enter runs one; Esc only closes them.
+        view.open("zebra");
+        QCOMPARE(view.sections(), QStringList({"Results"}));
+        QTest::keyClick(view.field(), Qt::Key_K, Qt::ControlModifier);
+        QVERIFY(view.actionsOpen());
+        QCOMPARE(view.shownActions().first().label, QString("Open app"));
+        QTest::keyClick(view.field(), Qt::Key_Escape);
+        QVERIFY(!view.actionsOpen());
+        QCOMPARE(view.field()->text(), QString("zebra"));
+        // Typing narrows them, without touching the search.
+        QTest::keyClick(view.field(), Qt::Key_K, Qt::ControlModifier);
+        QTest::keyClicks(view.field(), "copy");
+        QCOMPARE(view.shownActions().size(), 1);
+        QCOMPARE(view.field()->text(), QString("zebra"));
+        QTest::keyClick(view.field(), Qt::Key_Return);
+        QCOMPARE(runner.acted, QStringList({"copy-title Zebra Cutter"}));
+
+        // Ctrl + Enter runs the second action straight away.
+        view.open("zebra");
+        QTest::keyClick(view.field(), Qt::Key_Return, Qt::ControlModifier);
+        QCOMPARE(runner.acted.size(), 2);
+
+        // Once chosen it's a suggestion, and an action takes it out again.
+        view.open("zebra");
+        QTest::keyClick(view.field(), Qt::Key_Return);
+        view.open();
+        QCOMPARE(view.sections(), QStringList({"Suggestions", "Origami"}));
+        QTest::keyClick(view.field(), Qt::Key_K, Qt::ControlModifier);
+        QCOMPARE(view.shownActions().last().id, QString("forget"));
+        view.runAction(int(view.shownActions().size()) - 1);
+        QCOMPARE(view.sections(), QStringList({"Origami"}));
     }
 
     void prefixKeysTakeASymbol() {
