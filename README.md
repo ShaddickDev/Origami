@@ -111,6 +111,9 @@ No setup is needed after installing: turn things on from inside the app.
   click, and your own collections with a key.
 - **Flyout picker:** themes and wallpapers from Super + Alt + Period, without
   opening the app.
+- **Frame organiser:** Super + Ctrl + Alt + arrows snap a frame to halves,
+  quarters or the whole display.
+- **Lock screen styles** for Omarchy's own lock screen.
 - **Colours from the wallpaper:** Matugen palettes for Origami alone or the
   whole desktop, following the wallpaper.
 - **Shells:** install custom shells from GitHub (Tide Island first), pinned

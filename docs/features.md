@@ -141,3 +141,13 @@ markers, so the theme's colours still apply and unlocking (password or
 fingerprint) stays Omarchy's. Turning the style off takes out only that
 block; anything else you keep in the file stays as you left it.
 
+## Frame organiser
+
+With the organiser on (Frames page), **Super + Ctrl + Alt + arrows** snap
+the focused frame through its display's zones: left or right takes half the
+display, then up or down a quarter, up from a top quarter fills the display,
+and down from there puts it back in the middle at a comfortable size. The
+zones keep the Frames page's gaps and leave room for bars. A tiled frame
+floats to take its zone; Super + T tiles it again. From a terminal:
+`origamid frame move left|right|up|down`.
+

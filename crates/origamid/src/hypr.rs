@@ -40,6 +40,8 @@ pub enum Generator {
     Frames,
     /// Blur, see-through frames and Origami's glassy surfaces from the Glass page.
     Glass,
+    /// The frame organiser's keys.
+    Organiser,
 }
 
 /// Where Omarchy picks the file up; the name says it is Origami's.
@@ -91,6 +93,7 @@ impl Generator {
         match self {
             Generator::Frames => "frames",
             Generator::Glass => "glass",
+            Generator::Organiser => "organiser",
         }
     }
 
@@ -120,6 +123,7 @@ impl Generator {
         match self {
             Generator::Frames => frames(settings),
             Generator::Glass => glass(settings, found.liquid.as_deref()),
+            Generator::Organiser => organiser(),
         }
     }
 }
@@ -172,6 +176,23 @@ fn word<'a>(
 
 const HEAD: &str = "-- Written by Origami from its settings; turning the module off or removing\n\
                     -- it deletes this file and puts Hyprland back as it was.\n";
+
+fn organiser() -> String {
+    let mut out = format!("{HEAD}-- The frame organiser: Super + Ctrl + Alt + arrows move a frame through its display's zones.\n");
+    for (key, dir, what) in [
+        ("LEFT", "left", "Snap frame left"),
+        ("RIGHT", "right", "Snap frame right"),
+        ("UP", "up", "Snap frame up, or fill the display"),
+        ("DOWN", "down", "Snap frame down, or back to the middle"),
+    ] {
+        let keys = format!("SUPER + CTRL + ALT + {key}");
+        // Unbound first, so feeding the file again never binds twice.
+        out.push_str(&format!(
+            "hl.unbind(\"{keys}\")\nhl.bind(\"{keys}\", hl.dsp.exec_cmd(\"origamid frame move {dir}\"), {{ description = \"{what}\" }})\n"
+        ));
+    }
+    out
+}
 
 fn frames(s: &Map<String, Value>) -> String {
     let gaps_in = int(s, "frames.gapsIn", 5, 0, 40);

@@ -1001,7 +1001,9 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
                 {"origami.spotlight", "Spotlight", "Search from Super + Period.", true, false, false},
                 {"origami.frames", "Frames", "Gaps, borders and corners on your desktop.", true, false, false},
                 {"origami.glass", "Glass", "Glass on your desktop.", true, false, false},
-                {"origami.flyout", "Flyout picker", "Themes and wallpapers from Super + Alt + Period.", true, false, false}});
+                {"origami.flyout", "Flyout picker", "Themes and wallpapers from Super + Alt + Period.", true, false, false},
+                {"origami.organiser", "Frame organiser", "Snap frames from Super + Ctrl + Alt + arrows.", true, false, false},
+                {"origami.lock", "Lock screen style", "How Omarchy's lock screen looks.", true, false, false}});
     setUptime(3 * 86400 + 4 * 3600 + 17 * 60);
     // Two made-up displays: a wide one and a smaller one beside it.
     Display a;

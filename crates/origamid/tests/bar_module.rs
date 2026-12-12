@@ -489,3 +489,23 @@ fn a_lock_style_alone_leaves_no_shell_toml_behind() {
     after.retain(|p, _| !p.starts_with(".config/origami"));
     assert_eq!(after, before);
 }
+
+#[test]
+fn the_organiser_binds_its_keys_and_leaves_no_trace() {
+    let home = Home::new(true);
+    let before = home.snapshot();
+    let file = home.path(".local/state/omarchy/toggles/hypr/origami-organiser.lua");
+    home.run(&["module", "add", "origami.organiser"]);
+    let lua = fs::read_to_string(&file).unwrap();
+    assert_eq!(lua.matches("hl.bind(").count(), 4, "{lua}");
+    assert!(
+        lua.contains("hl.unbind(\"SUPER + CTRL + ALT + LEFT\")"),
+        "{lua}"
+    );
+    assert!(lua.contains("origamid frame move down"), "{lua}");
+    assert_eq!(home.reloads(), ["hyprctl reload"]);
+    home.run(&["uninstall"]);
+    let mut after = home.snapshot();
+    after.retain(|p, _| !p.starts_with(".config/origami"));
+    assert_eq!(after, before);
+}

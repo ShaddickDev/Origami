@@ -1,0 +1,360 @@
+//! The frame organiser's keys: Super + Ctrl + Alt + arrows move the focused
+//! frame through zones of its display, the way snap layouts do. Halves come
+//! first, then quarters, up to the whole display; the way back down returns
+//! the frame to a centred size. A frame that was tiled floats to take its
+//! zone (Super + T tiles it again).
+
+use serde_json::{Map, Value};
+
+use crate::error::{fail, Error, Result};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Dir {
+    pub fn parse(s: &str) -> Result<Dir> {
+        Ok(match s {
+            "left" => Dir::Left,
+            "right" => Dir::Right,
+            "up" => Dir::Up,
+            "down" => Dir::Down,
+            _ => return fail(format!("{s:?}: move left, right, up or down")),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Whole,
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    Centre,
+}
+
+pub const ZONES: [Zone; 8] = [
+    Zone::Whole,
+    Zone::Left,
+    Zone::Right,
+    Zone::TopLeft,
+    Zone::TopRight,
+    Zone::BottomLeft,
+    Zone::BottomRight,
+    Zone::Centre,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Rect {
+    fn near(&self, o: &Rect) -> bool {
+        let t = 12.0;
+        (self.x - o.x).abs() <= t
+            && (self.y - o.y).abs() <= t
+            && (self.w - o.w).abs() <= t
+            && (self.h - o.h).abs() <= t
+    }
+}
+
+/// Where a zone lies in a display's free area, with `outer` gaps at the
+/// display's edges and `inner` gaps between zones.
+pub fn zone_rect(zone: Zone, area: Rect, outer: f64, inner: f64) -> Rect {
+    let x0 = area.x + outer;
+    let y0 = area.y + outer;
+    let w = (area.w - 2.0 * outer).max(1.0);
+    let h = (area.h - 2.0 * outer).max(1.0);
+    let half_w = ((w - inner) / 2.0).floor();
+    let half_h = ((h - inner) / 2.0).floor();
+    let right = x0 + w - half_w;
+    let bottom = y0 + h - half_h;
+    let r = |x, y, w, h| Rect { x, y, w, h };
+    match zone {
+        Zone::Whole => r(x0, y0, w, h),
+        Zone::Left => r(x0, y0, half_w, h),
+        Zone::Right => r(right, y0, half_w, h),
+        Zone::TopLeft => r(x0, y0, half_w, half_h),
+        Zone::TopRight => r(right, y0, half_w, half_h),
+        Zone::BottomLeft => r(x0, bottom, half_w, half_h),
+        Zone::BottomRight => r(right, bottom, half_w, half_h),
+        Zone::Centre => {
+            let (cw, ch) = ((w * 0.6).floor(), (h * 0.7).floor());
+            r(
+                x0 + ((w - cw) / 2.0).floor(),
+                y0 + ((h - ch) / 2.0).floor(),
+                cw,
+                ch,
+            )
+        }
+    }
+}
+
+/// Which zone a frame fills now, if any.
+pub fn zone_of(frame: Rect, area: Rect, outer: f64, inner: f64) -> Option<Zone> {
+    ZONES
+        .into_iter()
+        .find(|z| zone_rect(*z, area, outer, inner).near(&frame))
+}
+
+/// Where a key takes a frame from a zone (or from no zone); None when it's
+/// already as far as that key goes.
+pub fn next(from: Option<Zone>, dir: Dir) -> Option<Zone> {
+    use Dir as D;
+    use Zone as Z;
+    match (from, dir) {
+        (None | Some(Z::Centre) | Some(Z::Whole), D::Left) => Some(Z::Left),
+        (None | Some(Z::Centre) | Some(Z::Whole), D::Right) => Some(Z::Right),
+        (None | Some(Z::Centre), D::Up) => Some(Z::Whole),
+        (None | Some(Z::Whole), D::Down) => Some(Z::Centre),
+        (Some(Z::Whole), D::Up) | (Some(Z::Centre), D::Down) => None,
+
+        (Some(Z::Left), D::Left) | (Some(Z::Right), D::Right) => None,
+        (Some(Z::Left), D::Right) | (Some(Z::Right), D::Left) => Some(Z::Centre),
+        (Some(Z::Left), D::Up) => Some(Z::TopLeft),
+        (Some(Z::Left), D::Down) => Some(Z::BottomLeft),
+        (Some(Z::Right), D::Up) => Some(Z::TopRight),
+        (Some(Z::Right), D::Down) => Some(Z::BottomRight),
+
+        (Some(Z::TopLeft), D::Up) | (Some(Z::TopRight), D::Up) => Some(Z::Whole),
+        (Some(Z::TopLeft), D::Down) => Some(Z::Left),
+        (Some(Z::TopRight), D::Down) => Some(Z::Right),
+        (Some(Z::TopLeft), D::Right) => Some(Z::TopRight),
+        (Some(Z::TopRight), D::Left) => Some(Z::TopLeft),
+        (Some(Z::TopLeft), D::Left) | (Some(Z::TopRight), D::Right) => None,
+
+        (Some(Z::BottomLeft), D::Up) => Some(Z::Left),
+        (Some(Z::BottomRight), D::Up) => Some(Z::Right),
+        (Some(Z::BottomLeft), D::Right) => Some(Z::BottomRight),
+        (Some(Z::BottomRight), D::Left) => Some(Z::BottomLeft),
+        (Some(Z::BottomLeft), D::Left | D::Down) | (Some(Z::BottomRight), D::Right | D::Down) => {
+            None
+        }
+    }
+}
+
+/// The display's free area in layout pixels: its size over its scale,
+/// turned when it's rotated, less what bars keep for themselves.
+pub fn free_area(monitor: &Value) -> Option<Rect> {
+    let n = |k: &str| monitor.get(k).and_then(Value::as_f64);
+    let scale = n("scale").filter(|s| *s > 0.0).unwrap_or(1.0);
+    let (mut w, mut h) = (n("width")? / scale, n("height")? / scale);
+    if n("transform").unwrap_or(0.0) as i64 % 2 == 1 {
+        std::mem::swap(&mut w, &mut h);
+    }
+    let res: Vec<f64> = monitor
+        .get("reserved")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default();
+    let r = |i: usize| res.get(i).copied().unwrap_or(0.0);
+    Some(Rect {
+        x: n("x")? + r(0),
+        y: n("y")? + r(1),
+        w: w - r(0) - r(2),
+        h: h - r(1) - r(3),
+    })
+}
+
+fn gaps(settings: &Map<String, Value>) -> (f64, f64) {
+    let get = |k: &str, d: f64| {
+        settings
+            .get(k)
+            .and_then(Value::as_f64)
+            .unwrap_or(d)
+            .clamp(0.0, 60.0)
+    };
+    (get("frames.gapsOut", 10.0), get("frames.gapsIn", 5.0))
+}
+
+fn hyprctl_json(what: &str) -> Result<Value> {
+    let out = std::process::Command::new("hyprctl")
+        .args(["-j", what])
+        .output()
+        .map_err(|e| Error(format!("could not run hyprctl: {e}")))?;
+    serde_json::from_slice(&out.stdout).map_err(|_| Error("Hyprland didn't answer".into()))
+}
+
+/// What to tell Hyprland to put a frame in a zone.
+pub fn commands(address: &str, floating: bool, to: Rect) -> Vec<String> {
+    let w = format!("address:{address}");
+    let mut out = Vec::new();
+    if !floating {
+        out.push(format!(
+            "hl.dsp.window.float({{ window = \"{w}\", action = \"toggle\" }})"
+        ));
+    }
+    out.push(format!(
+        "hl.dsp.window.resize({{ window = \"{w}\", x = {}, y = {} }})",
+        to.w as i64, to.h as i64
+    ));
+    out.push(format!(
+        "hl.dsp.window.move({{ window = \"{w}\", x = {}, y = {} }})",
+        to.x as i64, to.y as i64
+    ));
+    out
+}
+
+/// Origami's saved settings, for the gaps.
+pub fn saved_settings() -> Map<String, Value> {
+    crate::ctx::Ctx::from_env()
+        .ok()
+        .and_then(|c| std::fs::read(c.config.join("settings.json")).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Moves the focused frame one step `dir`. Returns where it went.
+pub fn move_focused(settings: &Map<String, Value>, dir: Dir) -> Result<Option<Zone>> {
+    let win = hyprctl_json("activewindow")?;
+    let Some(address) = win.get("address").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    if !address.starts_with("0x") || !address[2..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        return fail("Hyprland gave an odd window address");
+    }
+    if win.get("fullscreen").and_then(Value::as_i64).unwrap_or(0) != 0 {
+        return Ok(None);
+    }
+    let monitor_id = win.get("monitor").and_then(Value::as_i64);
+    let monitors = hyprctl_json("monitors")?;
+    let monitor = monitors
+        .as_array()
+        .and_then(|a| {
+            a.iter()
+                .find(|m| m.get("id").and_then(Value::as_i64) == monitor_id)
+        })
+        .ok_or_else(|| Error("couldn't find the frame's display".into()))?;
+    let area =
+        free_area(monitor).ok_or_else(|| Error("Hyprland didn't say the display's size".into()))?;
+    let pair = |k: &str| -> Option<(f64, f64)> {
+        let a = win.get(k)?.as_array()?;
+        Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))
+    };
+    let ((x, y), (w, h)) = (
+        pair("at").unwrap_or_default(),
+        pair("size").unwrap_or_default(),
+    );
+    let floating = win
+        .get("floating")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let (outer, inner) = gaps(settings);
+    let from = if floating {
+        zone_of(Rect { x, y, w, h }, area, outer, inner)
+    } else {
+        None
+    };
+    let Some(to) = next(from, dir) else {
+        return Ok(from);
+    };
+    let batch = commands(address, floating, zone_rect(to, area, outer, inner))
+        .into_iter()
+        .map(|c| format!("dispatch {c}"))
+        .collect::<Vec<_>>()
+        .join(" ; ");
+    let ok = std::process::Command::new("hyprctl")
+        .args(["--batch", &batch])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        return fail("Hyprland didn't move the frame");
+    }
+    Ok(Some(to))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const AREA: Rect = Rect {
+        x: 1920.0,
+        y: 26.0,
+        w: 2560.0,
+        h: 1414.0,
+    };
+
+    #[test]
+    fn zones_fill_the_display_with_its_gaps() {
+        let l = zone_rect(Zone::Left, AREA, 10.0, 5.0);
+        let r = zone_rect(Zone::Right, AREA, 10.0, 5.0);
+        assert_eq!((l.x, l.y, l.h), (1930.0, 36.0, 1394.0));
+        assert_eq!(r.x + r.w, AREA.x + AREA.w - 10.0);
+        assert!(r.x - (l.x + l.w) >= 5.0);
+        let br = zone_rect(Zone::BottomRight, AREA, 10.0, 5.0);
+        assert_eq!(br.y + br.h, AREA.y + AREA.h - 10.0);
+        for z in ZONES {
+            assert_eq!(
+                zone_of(zone_rect(z, AREA, 10.0, 5.0), AREA, 10.0, 5.0),
+                Some(z)
+            );
+        }
+    }
+
+    #[test]
+    fn keys_walk_halves_then_quarters_and_back() {
+        let mut at = None;
+        for (d, want) in [
+            (Dir::Left, Some(Zone::Left)),
+            (Dir::Up, Some(Zone::TopLeft)),
+            (Dir::Right, Some(Zone::TopRight)),
+            (Dir::Down, Some(Zone::Right)),
+            (Dir::Down, Some(Zone::BottomRight)),
+            (Dir::Up, Some(Zone::Right)),
+            (Dir::Left, Some(Zone::Centre)),
+            (Dir::Up, Some(Zone::Whole)),
+            (Dir::Down, Some(Zone::Centre)),
+        ] {
+            at = next(at, d);
+            assert_eq!(at, want, "{d:?}");
+        }
+        assert_eq!(next(Some(Zone::Left), Dir::Left), None);
+        assert_eq!(next(Some(Zone::Whole), Dir::Up), None);
+    }
+
+    #[test]
+    fn the_free_area_leaves_room_for_bars_and_follows_scale() {
+        let m = json!({"x": 1920, "y": 0, "width": 2560, "height": 1440, "scale": 1.0, "transform": 0, "reserved": [0, 26, 0, 0]});
+        assert_eq!(free_area(&m), Some(AREA));
+        let turned = json!({"x": 0, "y": 0, "width": 3840, "height": 2160, "scale": 2.0, "transform": 1, "reserved": [0, 0, 0, 0]});
+        assert_eq!(
+            free_area(&turned),
+            Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 1080.0,
+                h: 1920.0
+            })
+        );
+    }
+
+    #[test]
+    fn a_tiled_frame_floats_to_take_its_zone() {
+        let c = commands(
+            "0xabc",
+            false,
+            Rect {
+                x: 1.0,
+                y: 2.0,
+                w: 3.0,
+                h: 4.0,
+            },
+        );
+        assert_eq!(c.len(), 3);
+        assert!(c[0].contains("float") && c[0].contains("address:0xabc"));
+        assert_eq!(commands("0xabc", true, AREA).len(), 2);
+    }
+}
