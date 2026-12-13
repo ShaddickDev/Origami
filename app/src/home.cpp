@@ -553,10 +553,11 @@ QuickTiles::QuickTiles(Settings *settings, OrigamiClient *client, QWidget *paren
     connect(client, &OrigamiClient::themesChanged, this, qOverload<>(&QWidget::update));
 }
 
-QStringList QuickTiles::ids() const { return {"bar", "spotlight", "frames", "glass", "themes"}; }
+QStringList QuickTiles::ids() const { return {"bar", "spotlight", "frames", "glass", "themes", "kill"}; }
 
 int QuickTiles::columns(int w) const {
-    return qBound(1, int((w + kTileGap) / (kTileMinW + kTileGap)), int(ids().size()));
+    const int fit = qBound(1, int((w + kTileGap) / (kTileMinW + kTileGap)), int(ids().size()));
+    return fit == 4 || fit == 5 ? 3 : fit;
 }
 
 int QuickTiles::heightForWidth(int w) const {
@@ -585,6 +586,8 @@ int QuickTiles::at(QPointF pos) const {
 
 QString QuickTiles::state(const QString &id) const {
     const auto onOff = [this](const char *module) { return m_client->module(QString::fromLatin1(module)).enabled; };
+    if (id == "kill")
+        return tr("Disable until enabled");
     if (id == "bar") {
         if (!onOff("origami.bar"))
             return tr("Off");
@@ -611,7 +614,7 @@ void QuickTiles::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QStringList list = ids();
-    const QStringList names = {tr("Bar"), tr("Spotlight"), tr("Frames"), tr("Glass"), tr("Themes")};
+    const QStringList names = {tr("Bar"), tr("Spotlight"), tr("Frames"), tr("Glass"), tr("Themes"), tr("Kill Origami")};
     const qreal rad = qMin<qreal>(qMax<qreal>(st.radius(), 4), 14);
     const bool rtl = isRightToLeft();
     for (int i = 0; i < list.size(); ++i) {
@@ -659,6 +662,8 @@ void QuickTiles::leaveEvent(QEvent *event) {
 }
 
 void QuickTiles::mouseReleaseEvent(QMouseEvent *event) {
+    if (event->button() != Qt::LeftButton)
+        return;
     const int i = at(event->position());
     if (i >= 0) {
         Burst::from(this, tileRect(i).center());

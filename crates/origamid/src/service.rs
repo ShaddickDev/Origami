@@ -449,6 +449,10 @@ impl WallpapersService {
             .map_err(failed)
     }
 
+    fn save(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+        self.later(emitter, move |w| w.save(&id))
+    }
+
     fn use_saved(&self, file: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
         self.later(emitter, move |w| {
             w.use_saved(std::path::Path::new(&file)).map(|()| file)
@@ -778,6 +782,13 @@ async fn modules_async<T: Send + 'static>(
 
 #[interface(name = "io.github.shaddickdev.Origami.Modules1")]
 impl ModulesService {
+    // Called without a reply after the CLI has released its module lock.
+    fn quit_if_disabled(&self) {
+        if Ctx::from_env().is_ok_and(|ctx| crate::session::disabled(&ctx)) {
+            std::process::exit(0);
+        }
+    }
+
     async fn list(&self) -> fdo::Result<String> {
         let list = modules_async(|o| Ok(o.offered())).await?;
         serde_json::to_string(&list).map_err(|e| fdo::Error::Failed(e.to_string()))

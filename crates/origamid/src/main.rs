@@ -14,6 +14,7 @@ use origamid::{compositor, host, service, Ctx, Error, Origami, Result, Session};
 
 const USAGE: &str = "usage:
   origamid --detect | --version
+  origamid session enable | disable
   origamid module list
   origamid module available          the modules Origami ships
   origamid module add <id>           install a shipped module
@@ -85,7 +86,23 @@ fn print(lines: &[String], dry_run: bool) {
 
 fn run(args: &[&str], dry_run: bool) -> Result<bool> {
     let open = || -> Result<Origami> { Origami::open(Ctx::from_env()?, Session::detect()) };
+    if !matches!(
+        args,
+        ["session", _]
+            | ["--detect"]
+            | ["--version"]
+            | ["uninstall", ..]
+            | ["module", "list" | "available"]
+            | ["log"]
+    ) && origamid::session::disabled(&Ctx::from_env()?)
+    {
+        return Err(Error(
+            "Origami is disabled. Open Origami to enable it.".into(),
+        ));
+    }
     match args {
+        ["session", "disable"] => open()?.set_session(false)?,
+        ["session", "enable"] => open()?.set_session(true)?,
         ["--detect"] => {
             println!("compositor={}", compositor::detect());
             println!("omarchy={}", host::detect().omarchy);
@@ -363,9 +380,7 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
                 origamid::shortcuts::reload_hyprland();
             }
         }
-        ["shortcuts", "capture", on @ ("on" | "off")] => {
-            origamid::shortcuts::capture(*on == "on")?
-        }
+        ["shortcuts", "capture", on @ ("on" | "off")] => origamid::shortcuts::capture(*on == "on")?,
         ["liquid", "status"] => json(&origamid::liquid::Liquid::from_env()?.status())?,
         ["liquid", "rebuild"] => print(&origamid::liquid::rebuild_and_reapply()?, false),
         ["theme", "made"] => json(&MadeThemes::from_env()?.list())?,

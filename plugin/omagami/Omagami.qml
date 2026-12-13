@@ -18,13 +18,19 @@ Item {
   // This file's folder, as a path: <plugin>/plugin/omagami.
   readonly property string here: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, "")).replace(/\/$/, "")
 
-  // Installed by a package, or by this plugin before: nothing to do.
+  // Start the session service at login even when no helper is installed.
+  // Never undo the explicit off switch when the host reloads.
+  Process {
+    id: activate
+    command: ["sh", "-c", 'test -f "${XDG_STATE_HOME:-$HOME/.local/state}/origami/disabled.json" || exec busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su io.github.shaddickdev.Origami 0']
+  }
   Process {
     id: check
     command: ["sh", "-c", "command -v origamid >/dev/null || [ -x \"$HOME/.local/bin/origamid\" ]"]
     onExited: (code) => {
       if (code !== 0)
         Quickshell.execDetached(["xdg-terminal-exec", "--", "bash", root.here + "/install"])
+      else activate.running = true
     }
   }
 

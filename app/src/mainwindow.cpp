@@ -45,6 +45,9 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     brand->addWidget(new Ink(QStringLiteral("Origami"), 21, QFont::Bold));
     brand->addStretch(1);
     sideCol->addLayout(brand);
+    auto *find = new PaperButton(tr("Search    Ctrl + K"));
+    connect(find, &PaperButton::clicked, this, [this] { spotlight()->setOpen(true); });
+    sideCol->addWidget(find);
     m_rail = new Rail;
     sideCol->addWidget(m_rail, 1);
     auto *hint = new Ink(tr("Press ? for shortcuts"), 12, QFont::Normal, Ink::Faint);
@@ -165,12 +168,14 @@ void MainWindow::build() {
     };
     const QList<Entry> entries = {
         {"home", tr("Home"), false, {}},
-        {"appearance", tr("Appearance"), false, tr("Look & feel")},
+        {"appearance", tr("Themes"), false, tr("Appearance")},
         {"wallpapers", tr("Wallpapers"), false, {}},
-        {"desktop", tr("Desktop"), false, tr("Workspace")},
+        {"desktop", tr("Windows & Displays"), false, tr("Desktop")},
+        {"bar", tr("Bar"), false, {}},
+        {"spotlight", tr("Spotlight"), false, tr("Search & keys")},
         {"shortcuts", tr("Shortcuts"), false, {}},
         {"lock", tr("Lock & Login"), false, tr("System")},
-        {"general", tr("General"), false, {}},
+        {"general", tr("Preferences"), false, {}},
     };
     const auto say = [this](const QString &message, bool problem) { m_toast->say(message, {}, problem); };
     QList<Rail::Entry> rail;
@@ -180,19 +185,28 @@ void MainWindow::build() {
         m_ids.append(e.id);
         QWidget *w = nullptr;
         if (e.id == "home")
-            w = Pages::home(m_settings, m_client, [this](const QString &id) { ShowPage(id); });
+            w = Pages::home(m_settings, m_client, [this](const QString &id) {
+                if (id == "kill")
+                    emit disableRequested();
+                else
+                    ShowPage(id);
+            });
         else if (e.id == "appearance")
             w = Pages::appearance(m_settings, m_client, say);
         else if (e.id == "wallpapers")
             w = Pages::wallpapers(m_settings, m_client, say);
         else if (e.id == "desktop")
-            w = Pages::desktop(m_settings, m_client, say, [this] { spotlight()->setOpen(true); });
+            w = Pages::desktop(m_settings, m_client, say);
+        else if (e.id == "bar")
+            w = Pages::bar(m_settings, m_client);
+        else if (e.id == "spotlight")
+            w = Pages::spotlight(m_settings, m_client, [this] { spotlight()->setOpen(true); });
         else if (e.id == "shortcuts")
             w = Pages::shortcuts(m_settings, m_client, say);
         else if (e.id == "lock")
             w = Pages::lock(m_settings, m_client);
         else if (e.id == "general")
-            w = Pages::general(m_settings, m_client, say);
+            w = Pages::general(m_settings, m_client, say, [this] { emit disableRequested(); });
         m_pages->addPage(w);
     }
     m_rail->setEntries(rail);
@@ -312,19 +326,16 @@ void MainWindow::ShowPage(const QString &id) {
     // Route both top-level category ids and specific feature/tab ids cleanly.
     QString target = id;
     QString tab;
-    if (id == "themes" || id == "colours" || id == "glass") {
+    if (id == "browse" || id == "schedule" || id == "themes" || id == "colours" || id == "glass") {
         target = QStringLiteral("appearance");
         tab = id;
-    } else if (id == "pictures" || id == "motion") {
+    } else if (id == "library" || id == "palette" || id == "pictures" || id == "motion") {
         target = QStringLiteral("wallpapers");
         tab = id;
     } else if (id == "frames" || id == "displays") {
         target = QStringLiteral("desktop");
         tab = QStringLiteral("frames");
-    } else if (id == "bar" || id == "spotlight") {
-        target = QStringLiteral("desktop");
-        tab = id;
-    } else if (id == "profiles" || id == "shells") {
+    } else if (id == "profiles" || id == "shells" || id == "advanced") {
         target = QStringLiteral("general");
         tab = id;
     } else if (id == "interface" || id == "preferences") {

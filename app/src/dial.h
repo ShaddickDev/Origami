@@ -1,13 +1,8 @@
 #pragma once
 
-#include <QElapsedTimer>
-
 #include "tactile.h"
 
-// A level as a folded paper knob. Turn it by dragging round it (or up and
-// down), spin it and let go to coast, scroll it, or use the arrow keys
-// (Page Up/Down for big steps, Home/End for the ends). It always comes to rest
-// on a whole step, and the ticks it passes light up.
+// Drag up or right to increase. Hold Shift for fine control.
 class Dial : public Tactile {
     Q_OBJECT
 
@@ -38,7 +33,6 @@ protected:
 
 private:
     qreal angleOf(qreal value) const;
-    qreal valueAt(QPointF pos) const;
     int snapped(qreal value) const;
     void choose(int value, qreal velocity = 0);
 
@@ -46,7 +40,7 @@ private:
     int m_min = 0, m_max = 100, m_step = 1, m_value = 0;
     QString m_unit;
     bool m_dragging = false;
-    qreal m_raw = 0, m_grabAngle = 0, m_grabValue = 0, m_speed = 0, m_lastRaw = 0;
+    qreal m_raw = 0;
     QPointF m_lastPos;
-    QElapsedTimer m_clock;
+    int m_axis = 0;
 };

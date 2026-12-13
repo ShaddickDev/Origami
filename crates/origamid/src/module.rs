@@ -453,6 +453,12 @@ fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
                     Reload::OrigamiSpotlight => (&crate::desktop::SPOTLIGHT, "Spotlight"),
                     _ => (&crate::desktop::FLYOUT, "the flyout picker"),
                 };
+                if on
+                    && (crate::session::disabled(ctx)
+                        || (matches!(r, Reload::OrigamiBar) && host::detect().omarchy))
+                {
+                    continue;
+                }
                 if on {
                     if helper.start() {
                         report.push(format!("started {what}"));
@@ -484,6 +490,7 @@ impl Session {
         hosts.is_empty()
             || hosts.iter().any(|h| {
                 h == "any"
+                    || (h == "standalone" && !self.omarchy)
                     || (h == "omarchy" && self.omarchy)
                     || (h == "hyprland-only"
                         && !self.omarchy
@@ -686,6 +693,14 @@ impl Origami {
             .chain(m.generated.iter().map(|g| &g.only))
             .filter_map(|c| c.when.clone());
         let mut on: BTreeSet<String> = keys.filter(|k| holds(k, &saved, &m.defaults)).collect();
+        if m.id == "origami.bar" && self.session.omarchy {
+            let edge = saved
+                .get("bar.position")
+                .and_then(Value::as_str)
+                .filter(|e| matches!(*e, "top" | "bottom" | "left" | "right"))
+                .unwrap_or("top");
+            on.insert(format!("native-bar:{edge}"));
+        }
         for g in &m.generated {
             let text = g.generator.render(&saved, &self.ctx.home);
             on.insert(format!(
@@ -780,6 +795,13 @@ impl Origami {
         report: &mut Vec<String>,
     ) -> Result<()> {
         let session = self.session;
+        if m.id == "origami.bar" && session.omarchy {
+            let edge = on
+                .iter()
+                .find_map(|k| k.strip_prefix("native-bar:"))
+                .unwrap_or("top");
+            crate::native_bar::install(&self.ctx, &mut self.store, edge)?;
+        }
         for f in m
             .files
             .iter()

@@ -8,7 +8,7 @@
 
 #include "style.h"
 
-static const qreal kRow = 40, kTop = 4, kSectionH = 24, kSectionGap = 12;
+static const qreal kRow = 37, kTop = 4, kSectionH = 22, kSectionGap = 7;
 
 static qreal entryTop(const QList<Rail::Entry> &entries, int index) {
     qreal y = kTop;
@@ -72,7 +72,10 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
     p.setBrush(Qt::NoBrush);
     const qreal x = b.left(), y = b.top(), w = b.width(), h = b.height();
     const auto P = [&](qreal u, qreal v) { return QPointF(x + u * w, y + v * h); };
-    if (id == "home") {
+    if (id == "kill") {
+        p.drawArc(QRectF(P(0.15, 0.18), P(0.85, 0.88)), 125 * 16, 290 * 16);
+        p.drawLine(P(0.5, 0.09), P(0.5, 0.47));
+    } else if (id == "home") {
         p.drawPolyline(QPolygonF({P(0.12, 0.5), P(0.5, 0.15), P(0.88, 0.5)}));
         p.drawPolyline(QPolygonF({P(0.24, 0.42), P(0.24, 0.86), P(0.76, 0.86), P(0.76, 0.42)}));
     } else if (id == "spotlight") {

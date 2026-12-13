@@ -15,6 +15,7 @@ static const qreal kStart = -135, kSweep = 270;
 
 Dial::Dial(QWidget *parent) : Tactile(parent) {
     follow(&m_shown);
+    setToolTip(tr("Drag up or right to increase. Hold Shift for precision, or use the arrow keys."));
     setCursor(Qt::OpenHandCursor);
 }
 
@@ -29,7 +30,8 @@ void Dial::setValue(int value) {
     if (v == m_value && !m_shown.moving() && qFuzzyCompare(m_shown.value() + 1, v + 1))
         return;
     m_value = v;
-    m_raw = v;
+    if (!m_dragging)
+        m_raw = v;
     if (m_shown.value() == 0 && !isVisible())
         m_shown.snap(v);
     else
@@ -51,11 +53,6 @@ void Dial::choose(int value, qreal velocity) {
         m_value = v;
         emit valueChanged(v);
     }
-}
-
-qreal Dial::valueAt(QPointF pos) const {
-    const QPointF c = rect().center();
-    return qRadiansToDegrees(qAtan2(pos.x() - c.x(), -(pos.y() - c.y())));
 }
 
 void Dial::paintEvent(QPaintEvent *) {
@@ -150,12 +147,9 @@ void Dial::mousePressEvent(QMouseEvent *event) {
         return;
     m_dragging = true;
     m_press.setTarget(1);
-    m_grabAngle = valueAt(event->position());
-    m_grabValue = m_value;
-    m_raw = m_lastRaw = m_value;
+    m_axis = 0;
+    m_raw = m_value;
     m_lastPos = event->position();
-    m_speed = 0;
-    m_clock.restart();
     setCursor(Qt::ClosedHandCursor);
 }
 
@@ -163,28 +157,16 @@ void Dial::mouseMoveEvent(QMouseEvent *event) {
     if (!m_dragging)
         return;
     const QPointF pos = event->position();
-    const QPointF c = rect().center();
-    const qreal far = QLineF(c, pos).length();
-    qreal delta;
-    if (far > 18) {
-        // Round the dial: the angle moved, unwrapped across the bottom gap.
-        const qreal a = valueAt(pos);
-        qreal d = a - m_grabAngle;
-        while (d > 180)
-            d -= 360;
-        while (d < -180)
-            d += 360;
-        m_grabAngle = a;
-        delta = d / kSweep * (m_max - m_min);
-    } else {
-        // Near the middle the angle is jumpy, so up and down drive it.
-        delta = -(pos.y() - m_lastPos.y()) / 2.0 * (m_max - m_min) / 100.0;
+    const QPointF d = pos - m_lastPos;
+    if (!m_axis) {
+        if (qMax(qAbs(d.x()), qAbs(d.y())) < 3)
+            return;
+        m_axis = qAbs(d.x()) > qAbs(d.y()) ? 1 : 2;
     }
     m_lastPos = pos;
-    m_raw = qBound<qreal>(m_min, m_raw + delta, m_max);
-    const qreal dt = qMax<qint64>(1, m_clock.restart()) / 1000.0;
-    m_speed = 0.6 * m_speed + 0.4 * (m_raw - m_lastRaw) / dt;
-    m_lastRaw = m_raw;
+    const qreal pixels = m_axis == 1 ? d.x() : -d.y();
+    const qreal span = event->modifiers().testFlag(Qt::ShiftModifier) ? 1000 : 200;
+    m_raw = qBound<qreal>(m_min, m_raw + pixels * (m_max - m_min) / span, m_max);
     m_shown.snap(m_raw);
     const int v = snapped(m_raw);
     if (v != m_value) {
@@ -199,9 +181,7 @@ void Dial::mouseReleaseEvent(QMouseEvent *event) {
     m_dragging = false;
     m_press.setTarget(0);
     setCursor(Qt::OpenHandCursor);
-    // A spin coasts on for a moment before it settles on a step.
-    const qreal coast = qAbs(m_speed) > (m_max - m_min) * 0.6 ? m_speed * 0.22 : 0;
-    choose(snapped(m_raw + coast), m_speed);
+    m_shown.snap(m_value);
 }
 
 void Dial::wheelEvent(QWheelEvent *event) {

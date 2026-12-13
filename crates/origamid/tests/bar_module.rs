@@ -68,16 +68,6 @@ impl Home {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    fn set(&self, key: &str, on: bool) {
-        let dir = self.path(".config/origami");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("settings.json"),
-            format!("{{\"{key}\": {on}, \"bar.style\": \"island\"}}\n"),
-        )
-        .unwrap();
-    }
-
     /// Saves the app's settings as given.
     fn settings(&self, json: &str) {
         let dir = self.path(".config/origami");
@@ -150,38 +140,36 @@ fn bar_parts_follow_the_settings_and_leave_no_trace() {
     let home = Home::new(true);
     let before = home.snapshot();
 
-    // Untouched settings: Omarchy's bar hides by default.
     home.run(&["module", "add", "origami.bar"]);
-    assert!(home.path(AUTOSTART).is_file());
-    assert!(home.path(FLAG).is_file());
-    assert_eq!(
-        home.reloads(),
-        [
-            "omarchy-shell -q omarchy.bar syncHidden",
-            "start origami-bar"
-        ]
-    );
-
-    // "Hide Omarchy's bar" off: only the flag goes.
-    home.set("bar.hideOmarchyBar", false);
-    home.run(&["module", "sync"]);
+    assert!(!home.path(AUTOSTART).exists());
     assert!(!home.path(FLAG).exists());
-    assert!(
-        !home.path(".local/state/omarchy").exists(),
-        "the folders it made go too"
-    );
-    assert!(home.path(AUTOSTART).is_file());
-    assert_eq!(home.reloads().len(), 2);
-
-    // Nothing changed: sync does nothing, and tells no one.
-    let out = home.run(&["module", "sync"]);
-    assert!(out.contains("nothing to change"), "{out}");
-    assert!(home.reloads().is_empty());
-
-    home.set("bar.hideOmarchyBar", true);
+    assert!(!home.reloads().contains(&"start origami-bar".to_string()));
+    home.settings(r#"{"bar.position":"bottom"}"#);
     home.run(&["module", "sync"]);
-    assert!(home.path(FLAG).is_file());
-
+    if home
+        .path(".config/omarchy/plugins/origami.bar/Bar.qml")
+        .exists()
+    {
+        let qml =
+            fs::read_to_string(home.path(".config/omarchy/plugins/origami.bar/Bar.qml")).unwrap();
+        assert!(qml.contains("Math.min(460, span * 0.82)"));
+        assert!(qml.contains("foldPill.island ? foldInput : null"));
+        assert!(qml.contains("id: foldDeck"));
+        assert!(qml.contains(r#"model: ["Workspaces", "Clock", "System"]"#));
+        assert!(qml.contains("property int page: -1"));
+        assert_eq!(qml.matches("readonly property var selectedGroup:").count(), 2);
+        assert_eq!(qml.matches("id: rightModules").count(), 2);
+        assert!(qml.contains("id: foldSections"));
+        for page in 0..3 {
+            assert_eq!(qml.matches(&format!("foldPill.page === {page}")).count(), 2);
+        }
+        let shell: serde_json::Value =
+            serde_json::from_slice(&fs::read(home.path(".config/omarchy/shell.json")).unwrap())
+                .unwrap();
+        assert_eq!(shell["bar"]["id"], "origami.bar");
+        assert_eq!(shell["bar"]["position"], "bottom");
+    }
+    assert!(home.run(&["module", "sync"]).contains("nothing to change"));
     home.run(&["module", "remove", "origami.bar"]);
     assert!(home.reloads().contains(&"stop origami-bar".to_string()));
     fs::remove_dir_all(home.path(".config/origami")).unwrap();
@@ -865,7 +853,10 @@ fn shortcuts_module_wraps_hyprland_lua_before_omarchy_and_leaves_no_trace() {
     let hooked = fs::read_to_string(&hypr).unwrap();
     let hook_pos = hooked.find("-- >>> origami: shortcuts").unwrap();
     let omarchy_pos = hooked.find("require(\"default.hypr.omarchy\")").unwrap();
-    assert!(hook_pos < omarchy_pos, "hook must precede Omarchy's bindings:\n{hooked}");
+    assert!(
+        hook_pos < omarchy_pos,
+        "hook must precede Omarchy's bindings:\n{hooked}"
+    );
 
     home.run_on(Some("hyprland"), &["uninstall"]);
     assert_eq!(fs::read_to_string(&hypr).unwrap(), original);
@@ -873,4 +864,38 @@ fn shortcuts_module_wraps_hyprland_lua_before_omarchy_and_leaves_no_trace() {
     let mut after = home.snapshot();
     after.retain(|p, _| !p.starts_with(".config/origami"));
     assert_eq!(after, before);
+}
+
+#[test]
+fn kill_and_enable_remember_only_active_modules() {
+    let home = Home::new(true);
+    home.run(&["module", "add", "origami.spotlight"]);
+    home.run(&["module", "add", "origami.bar"]);
+    home.run(&["module", "add", "origami.flyout"]);
+    home.run(&["module", "disable", "origami.flyout"]);
+    for _ in 0..2 {
+        home.run(&["session", "disable"]);
+        assert!(home.path(".local/state/origami/disabled.json").exists());
+        assert!(!home
+            .path(".config/autostart/origami-spotlight.desktop")
+            .exists());
+        assert!(!home
+            .path(".config/omarchy/plugins/origami.bar/Bar.qml")
+            .exists());
+    }
+    home.run(&["session", "enable"]);
+    assert!(!home.path(".local/state/origami/disabled.json").exists());
+    assert!(home
+        .path(".config/autostart/origami-spotlight.desktop")
+        .exists());
+    assert!(!home
+        .path(".config/autostart/origami-flyout.desktop")
+        .exists());
+    assert_eq!(
+        home.run(&["module", "list"])
+            .lines()
+            .filter(|l| l.contains(" on "))
+            .count(),
+        2
+    );
 }

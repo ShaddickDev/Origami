@@ -133,13 +133,23 @@ void DayAndNight::refreshThemes() {
 }
 
 Slideshow::Slideshow(Settings *settings, QWidget *parent) : QWidget(parent) {
-    auto *row = new QHBoxLayout(this);
+    auto *row = new QVBoxLayout(this);
+    auto *source = new ChipRow(this);
+    source->setObjectName("slideSource");
+    source->setAccessibleName(tr("Slideshow source"));
+    source->setChips({{"theme", tr("Current theme")}, {"library", tr("Library")}, {"favourites", tr("Favourites")}});
+    source->setCurrent(settings->text("wallpapers.source"));
+    row->addWidget(source, 0, Qt::AlignLeft);
+    connect(source, &ChipRow::picked, this, [settings](const QString &id) { settings->set("wallpapers.source", id); });
+    connect(settings, &Settings::changed, source, [settings, source](const QString &key) {
+        if (key == "wallpapers.source") source->setCurrent(settings->text(key));
+    });
     row->setContentsMargins(0, 0, 0, 0);
     m_every = new ChipRow(this);
     m_every->setAccessibleName(tr("Next background"));
     m_every->setChips({{"0", tr("Off")}, {"15", tr("Every 15 minutes")}, {"60", tr("Every hour")}, {"1440", tr("Every day")}});
     m_every->setCurrent(QString::number(settings->intValue("wallpapers.slideshow")));
-    row->addWidget(m_every);
+    row->addWidget(m_every, 0, Qt::AlignLeft);
     row->addStretch(1);
     connect(m_every, &ChipRow::picked, this, [this, settings](const QString &id) {
         m_every->setCurrent(id);

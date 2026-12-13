@@ -29,6 +29,56 @@ omarchy plugin remove omagami    # on Omarchy, then the plugin itself
 
 No setup is needed after installing: turn things on from inside the app.
 
+## Finding settings
+
+Use the sidebar search or press **Ctrl + K** to jump to a setting.
+
+| Section | Pages |
+|---|---|
+| Appearance | Themes, Wallpapers |
+| Desktop | Windows & Displays, Bar |
+| Search & keys | Spotlight, Shortcuts |
+| System | Lock & Login, Preferences |
+
+Open **Themes** to apply an installed theme. **Browse** installs community themes,
+**Switching** controls day and night themes and the flyout, **Colours & fonts**
+adjusts app colours, icons and fonts, and **Glass** controls transparency.
+Wallpapers, Windows, Bar and Spotlight each have a sidebar entry.
+
+Drag a dial up or right to increase its value, or down or left to decrease it.
+Hold Shift for fine adjustments. Release to stop, or use the arrow keys.
+
+## Managing wallpapers
+
+**Library** opens without an online search. Drop JPEG, PNG or WebP pictures
+onto it or use **Import pictures**. Each file can be up to 64 MB. Imports
+are copies and identical files share a copy. Select a tile to preview it,
+rename it, mark it as a favourite, apply it or remove it. The current
+background is protected until you select another one.
+
+In **Discover**, choose a Wallhaven picture and select **Save to library**
+to keep it without changing the desktop, or **Apply** to use it immediately.
+**Slideshow & Motion** rotates still pictures from the current theme, library
+or favourites. **Colours** controls the palette generated from the wallpaper.
+
+## Turning Origami off
+
+Choose **Home → Kill Origami** and confirm. Origami saves which modules were
+enabled, restores the previous desktop settings managed by those modules,
+stops its helpers and background service, and stays off across logins.
+Launch Origami and choose **Enable Origami** to restore that selection.
+Cancelling leaves it disabled.
+
+### Removing a per-user Omarchy installation
+
+With Origami disabled, reopen it and select **Advanced → Remove Origami**.
+Review the confirmation and choose whether to keep created themes and downloaded
+wallpapers. By default, themes stay in place and saved pictures move to
+`~/Pictures/Wallpapers`. Removal restores changes recorded by Origami, deletes
+app settings and profiles, removes the recorded installation files and sends
+the plugin checkout to Trash. You can preview the plan without making changes
+by running `python3 -I plugin/omagami/remove.py --dry-run` from the checkout.
+
 ## Keys
 
 ### Anywhere on your desktop
@@ -36,7 +86,7 @@ No setup is needed after installing: turn things on from inside the app.
 | Key | Does |
 |---|---|
 | `Super` (tap it on its own) or `Super` + `.` | Spotlight (once it's on, on the Spotlight page) |
-| `Super` + `P` | Flyout picker for themes and wallpapers (once it's on, on the Themes page) |
+| `Super` + `P` | Flyout picker for themes and wallpapers (once it's on, under Themes → Switching) |
 | `Super` + `Ctrl` + `Alt` + arrows | Snap the focused frame to halves, quarters or the whole display (frame organiser) |
 | `Super` + `Z` | Snap layouts, then fill the rest with your other frames; `G` there puts the last snap group back together (frame organiser) |
 
@@ -45,7 +95,7 @@ No setup is needed after installing: turn things on from inside the app.
 | Key | Does |
 |---|---|
 | `Ctrl` + `K` or `/` | Spotlight |
-| `1` … `7` | Go to a category |
+| `1` … `9` | Go to a category |
 | `Ctrl` + `PgUp` / `PgDn` | Previous or next page |
 | `Tab`, arrows, `Space` | Move between controls, turn, pick and fold them |
 | `Ctrl` + `Z` | Undo (a setting, or the last theme put on) |
@@ -106,8 +156,8 @@ No setup is needed after installing: turn things on from inside the app.
 - **Glass:** frosted, clear, or real liquid glass from Origami Liquid, its
   own Hyprland plugin: what's behind bends at the edges, splits into colour
   and catches the light, on frames, the bar and Spotlight.
-- **Wallpapers:** Wallhaven's safe-for-work pictures, searched and set in one
-  click, your own collections with a key, and a slideshow. Under Advanced:
+- **Wallpapers:** A searchable local library, favourites, Wallhaven previews,
+  personal collections and slideshows. Additional sources include
   Openverse and Pexels Photos, and moving wallpapers that rest when covered
   or on battery.
 - **Flyout picker:** themes and wallpapers from Super + P, without
@@ -146,8 +196,17 @@ the app.
 
 ![The flyout picker: a strip of themes, the one in use outlined](docs/images/flyout.png)
 
-**Origami's bar**: the Prism, this display's workspaces, the focused frame
-and the clock.
+**Origami's bar** uses the installed Omarchy bar and your existing widget layout
+on Omarchy. Island shows a compact clock, widens for track and volume changes,
+and opens a compact switcher on hover. The prism opens Home. The three
+buttons show workspaces, clock and status, or system controls. Each uses
+the corresponding group of native widgets. With auto-hide on, move to the
+centre of the chosen edge to reveal it. Turning the module off restores the
+previous bar. After a major
+Omarchy shell update, turn the module off and back on to refresh the local copy.
+Older shells without the bar plugin files keep their existing bar.
+
+On standalone desktops the bar shows the Prism, workspaces, focused frame and clock.
 
 ![Origami's bar as a strip along the top](docs/images/bar.png)
 

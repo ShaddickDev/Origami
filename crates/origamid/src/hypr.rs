@@ -233,12 +233,14 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
         // it while this file asks for it and unloads it once it stops; the
         // plugin reloads the config when it's up, so its settings apply then.
         let blur = frost as f64 / 8.0;
+        let bend = int(s, "glass.refraction", 60, 0, 100) as f64 / 100.0;
+        let shine = int(s, "glass.highlights", 80, 0, 100) as f64 / 100.0;
         out += &format!(
             "hl.plugin.load(\"{path}\")\n\
              if hl.plugin.origami_liquid then\n  \
              local liquid = hl.plugin.origami_liquid\n  \
-             liquid.config({{\n    blur_strength = {blur:.2},\n    refraction_strength = 0.6,\n    chromatic_aberration = 0.5,\n    \
-             fresnel_strength = 0.6,\n    specular_strength = 0.8,\n    layers = {{ enabled = true, mask_threshold = 0.15 }},\n  }})\n  \
+             liquid.config({{\n    blur_strength = {blur:.2},\n    refraction_strength = {bend:.2},\n    chromatic_aberration = 0.5,\n    \
+             fresnel_strength = 0.6,\n    specular_strength = {shine:.2},\n    layers = {{ enabled = true, mask_threshold = 0.15 }},\n  }})\n  \
              -- Each shape Origami draws gets its own edge: the island, Spotlight's card.\n  \
              liquid.layer(\"origami-bar\", {{ mask_mode = \"contour\" }})\n  \
              liquid.layer(\"origami-spotlight\", {{ mask_mode = \"contour\" }})\n  \
@@ -406,6 +408,14 @@ mod tests {
             "{lua}"
         );
         assert!(lua.contains("blur_strength = 2.00"), "{lua}");
+        assert!(lua.contains("refraction_strength = 0.60"));
+        assert!(lua.contains("specular_strength = 0.80"));
+        let tuned = Generator::Glass.render(
+            &map(json!({"glass.style":"liquid", "glass.refraction":32, "glass.highlights":0})),
+            &liquid,
+        );
+        assert!(tuned.contains("refraction_strength = 0.32"));
+        assert!(tuned.contains("specular_strength = 0.00"));
         assert!(
             lua.contains("liquid.layer(\"origami-bar\", { mask_mode = \"contour\" })"),
             "{lua}"

@@ -162,18 +162,59 @@ pub fn tick(ctx: &Ctx, desktop: &Desktop, now: u32) -> Option<&'static str> {
     Some(p)
 }
 
+// Only advance through files recognised by the wallpaper store. Library
+// metadata is never interpreted as a filesystem path.
+fn next_slide(ctx: &Ctx, desktop: &Desktop, source: &str) -> Result<()> {
+    if !matches!(source, "library" | "favourites") {
+        desktop.next_background();
+        return Ok(());
+    }
+    let meta: Value = fs::read(ctx.config.join("wallpaper-library.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let walls = crate::wallpapers::Wallpapers::new(ctx.clone(), desktop.clone());
+    let slides: Vec<_> = walls
+        .saved()
+        .into_iter()
+        .filter(|wall| {
+            let name = wall.file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let ext = wall.file.extension().and_then(|n| n.to_str()).unwrap_or("");
+            matches!(ext, "jpg" | "jpeg" | "png" | "webp")
+                && (source == "library" || meta[name]["favourite"].as_bool() == Some(true))
+        })
+        .collect();
+    if !slides.is_empty() {
+        let next = slides
+            .iter()
+            .position(|w| w.current)
+            .map_or(0, |i| (i + 1) % slides.len());
+        if !slides[next].current {
+            walls.use_saved(&slides[next].file)?;
+        }
+    }
+    Ok(())
+}
+
 /// Runs the slideshow and the day and night themes, for `origamid serve`.
 pub fn run(ctx: Ctx, desktop: Desktop) {
     let mut since_step = 0u64;
     loop {
         std::thread::sleep(std::time::Duration::from_secs(60));
         tick(&ctx, &desktop, now_minutes());
-        match slideshow(&settings(&ctx)) {
+        let config = settings(&ctx);
+        match slideshow(&config) {
             Some(every) => {
                 since_step += 1;
                 if since_step >= every {
                     since_step = 0;
-                    desktop.next_background();
+                    let source = config
+                        .get("wallpapers.source")
+                        .and_then(Value::as_str)
+                        .unwrap_or("theme");
+                    if let Err(e) = next_slide(&ctx, &desktop, source) {
+                        eprintln!("origamid: slideshow: {e}");
+                    }
                 }
             }
             None => since_step = 0,
@@ -383,6 +424,55 @@ mod tests {
         assert_eq!(period(&s(json!({})), 600), None);
         let bad = s(json!({"themes.timeOfDay": true, "themes.dayStarts": "25:00"}));
         assert_eq!(period(&bad, 600), None);
+    }
+
+    #[test]
+    fn library_rotation_respects_favourites_and_skips_videos() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Ctx::for_home(dir.path());
+        let command = dir.path().join("omarchy");
+        let log = dir.path().join("picked");
+        fs::write(&command, "#!/bin/sh\necho \"$4\" > \"${0%/*}/picked\"\n").unwrap();
+        fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+        let desktop = Desktop::at(
+            dir.path().into(),
+            dir.path().into(),
+            Some(command),
+            dir.path().join("uptime"),
+        );
+        let walls = crate::wallpapers::Wallpapers::new(ctx.clone(), desktop.clone());
+        let folder = walls.folder();
+        let current = dir.path().join(".local/state/omarchy/current");
+        for path in [&ctx.config, &current, &folder] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let local = format!("local-{}.png", "a".repeat(64));
+        for name in ["pexels-123.mp4", "wallhaven-abc123.jpg", local.as_str()] {
+            fs::write(folder.join(name), b"photo").unwrap();
+        }
+        symlink(
+            folder.join("wallhaven-abc123.jpg"),
+            current.join("background"),
+        )
+        .unwrap();
+        let metadata = ctx.config.join("wallpaper-library.json");
+        fs::write(&metadata, r#"{"pexels-123.mp4":{"favourite":true}}"#).unwrap();
+        next_slide(&ctx, &desktop, "favourites").unwrap();
+        assert!(!log.exists());
+        fs::write(
+            &metadata,
+            json!({(local.clone()): {"favourite":true}}).to_string(),
+        )
+        .unwrap();
+        next_slide(&ctx, &desktop, "favourites").unwrap();
+        assert!(fs::read_to_string(&log).unwrap().trim().ends_with(&local));
+        fs::remove_file(&log).unwrap();
+        next_slide(&ctx, &desktop, "library").unwrap();
+        assert!(fs::read_to_string(&log).unwrap().trim().ends_with(&local));
+        assert!(walls.forget("wallhaven-abc123").is_err());
+        walls.forget(local.trim_end_matches(".png")).unwrap();
+        assert!(!folder.join(local).exists());
     }
 
     #[test]

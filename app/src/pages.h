@@ -18,11 +18,10 @@ public:
     // Organized system categories (multi-tabbed where a category holds several areas).
     static QWidget *appearance(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *wallpapers(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
-    static QWidget *desktop(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say,
-                            const std::function<void()> &trySpotlight);
+    static QWidget *desktop(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *shortcuts(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *lock(Settings *settings, OrigamiClient *client);
-    static QWidget *general(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
+    static QWidget *general(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say, const std::function<void()> &disable);
     // Sub-tab navigation on tabbed category pages.
     static bool selectTab(QWidget *page, const QString &tabId);
     static QString currentTab(QWidget *page);

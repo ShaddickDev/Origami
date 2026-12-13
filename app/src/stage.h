@@ -59,7 +59,7 @@ class GlassPreview : public Tactile {
 
 public:
     explicit GlassPreview(QWidget *parent = nullptr);
-    void setGlass(bool enabled, const QString &style, int blur, int opacity);
+    void setGlass(bool enabled, const QString &style, int blur, int opacity, int bend = 60, int shine = 80);
     QSize sizeHint() const override { return {520, 260}; }
 
     // A box blur (three passes come close to a Gaussian), on premultiplied ARGB.
@@ -70,12 +70,15 @@ protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
 private:
     QImage backdrop() const;
     QRectF pane() const;
 
+    QString m_wallpaper;
+    qreal m_bend = 0.6, m_shine = 0.8;
     bool m_enabled = true;
     QString m_style = "frosted";
     int m_blur = 12, m_opacity = 85;

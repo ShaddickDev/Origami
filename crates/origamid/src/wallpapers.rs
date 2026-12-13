@@ -533,6 +533,12 @@ impl Wallpapers {
 
     /// Downloads a picture (once) and makes it the background.
     pub fn set(&self, id: &str) -> Result<PathBuf> {
+        let file = self.save(id)?;
+        self.use_saved(&file)?;
+        Ok(file)
+    }
+
+    pub fn save(&self, id: &str) -> Result<PathBuf> {
         if !valid_id(id) {
             return fail(format!("{id:?} isn't a Wallhaven picture"));
         }
@@ -545,7 +551,6 @@ impl Wallpapers {
             Some(s) => s.file,
             None => self.download(id)?,
         };
-        self.use_saved(&file)?;
         Ok(file)
     }
 
@@ -605,6 +610,9 @@ impl Wallpapers {
             .flatten()
             .filter_map(|e| {
                 let file = e.path();
+                if !e.file_type().ok()?.is_file() {
+                    return None;
+                }
                 let name = file.file_name()?.to_str()?;
                 if name.starts_with('.') {
                     return None;
@@ -612,6 +620,14 @@ impl Wallpapers {
                 let (source, rest) = name.split_once('-')?;
                 let id = rest.split('.').next()?.to_string();
                 let page = match source {
+                    "local"
+                        if id.len() == 64
+                            && id.bytes().all(|b| b.is_ascii_hexdigit())
+                            && matches!(file.extension()?.to_str()?, "jpg" | "png" | "webp")
+                            && file.file_stem()?.to_str()? == format!("local-{id}") =>
+                    {
+                        String::new()
+                    }
                     "wallhaven" if valid_id(&id) => format!("https://wallhaven.cc/w/{id}"),
                     "motionbgs" | "pexels" | "pexelsphoto" if crate::moving::valid_id(&id) => {
                         crate::moving::page(source, &id)

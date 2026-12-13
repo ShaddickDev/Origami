@@ -116,14 +116,11 @@ class WallpaperBrowser : public QWidget {
 public:
     explicit WallpaperBrowser(OrigamiClient *client, QWidget *parent = nullptr);
     TileGrid *results() const { return m_results; }
-    TileGrid *downloaded() const { return m_downloaded; }
     QLineEdit *field() const { return m_field; }
     ChipRow *sorts() const { return m_sorts; }
     ChipRow *collections() const { return m_collectionChips; }
     PaperButton *more() const { return m_more; }
-    WallpaperColors *colors() const { return m_colors; }
     PaperButton *themeFromCollection() const { return m_themeFromCollection; }
-    PaperButton *themeFromDownloaded() const { return m_themeFromDownloaded; }
     QString status() const;
     // Searches what the field and the sort say, from the first page.
     void search();
@@ -136,20 +133,17 @@ protected:
 
 private:
     void found(const OrigamiClient::WallpaperPage &page, bool more);
-    void refreshSaved();
     void refreshAccount();
     void markResults();
 
     OrigamiClient *m_client;
     QLineEdit *m_field, *m_user, *m_key;
     ChipRow *m_sorts, *m_collectionChips;
-    Ink *m_status, *m_savedNote, *m_accountNote;
-    TileGrid *m_results, *m_downloaded;
-    WallpaperColors *m_colors;
-    PaperButton *m_more, *m_saveAccount, *m_forgetAccount, *m_themeFromCollection, *m_themeFromDownloaded;
+    Ink *m_status, *m_accountNote;
+    TileGrid *m_results;
+    PaperButton *m_more, *m_saveAccount, *m_forgetAccount, *m_themeFromCollection;
     QString m_collectionLabel;
     void refreshMaking();
-    QWidget *m_savedSection;
     bool m_searched = false;
     // Where the next page comes from: a search, or a collection.
     int m_page = 1, m_lastPage = 1;

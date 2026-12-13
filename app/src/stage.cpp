@@ -1,4 +1,7 @@
 #include "stage.h"
+#include "home.h"
+#include <QFileInfo>
+#include <QStandardPaths>
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -244,6 +247,13 @@ void Stage::leaveEvent(QEvent *event) {
 }
 
 GlassPreview::GlassPreview(QWidget *parent) : Tactile(parent) {
+    connect(&Thumbs::get(), &Thumbs::loaded, this, [this](const QString &path) {
+        if (path == m_wallpaper) {
+            m_back = {};
+            m_blurredRadius = -1;
+            update();
+        }
+    });
     follow(&m_px);
     follow(&m_py);
     m_px.snap(0.5);
@@ -258,12 +268,29 @@ GlassPreview::GlassPreview(QWidget *parent) : Tactile(parent) {
     });
 }
 
-void GlassPreview::setGlass(bool enabled, const QString &style, int blur, int opacity) {
+void GlassPreview::setGlass(bool enabled, const QString &style, int blur, int opacity, int bend, int shine) {
+    m_bend = bend / 100.0;
+    m_shine = shine / 100.0;
     m_enabled = enabled;
     m_style = style;
     m_blur = blur;
     m_opacity = opacity;
     update();
+}
+
+void GlassPreview::showEvent(QShowEvent *event) {
+    Tactile::showEvent(event);
+    const QFileInfo file(QFileInfo(QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation)
+                                    + "/omarchy/current/background").canonicalFilePath());
+    QString path = file.filePath();
+    if (QStringList{"mp4", "webm", "mkv", "mov"}.contains(file.suffix().toLower()))
+        path = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+               + "/origami/moving/" + file.completeBaseName() + ".jpg";
+    if (path != m_wallpaper) {
+        m_wallpaper = path;
+        m_back = {};
+        m_blurredRadius = -1;
+    }
 }
 
 void GlassPreview::resizeEvent(QResizeEvent *event) {
@@ -281,14 +308,20 @@ QImage GlassPreview::backdrop() const {
     img.setDevicePixelRatio(dpr);
     img.fill(Style::mix(st.ground(), st.ink(), 0.05));
     QPainter p(&img);
-    // The Prism's light, with some lines of text across it so the clarity
-    // dial has something to read.
-    st.prismLight(p, QRectF(0, 0, width(), height()));
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(Style::alpha(st.ink(), 0.4), 3, Qt::SolidLine, Qt::RoundCap));
-    for (int l = 0; l < 9; ++l) {
-        const qreal y = height() * 0.14 + l * height() * 0.085;
-        p.drawLine(QPointF(width() * 0.06, y), QPointF(width() * (0.2 + 0.3 * ((l * 37) % 10) / 10.0), y));
+    const QImage picture = Thumbs::get().image(m_wallpaper);
+    if (!picture.isNull()) {
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const QSizeF cover = QSizeF(picture.size()).scaled(size(), Qt::KeepAspectRatioByExpanding);
+        p.drawImage(QRectF((width()-cover.width())/2, (height()-cover.height())/2,
+                           cover.width(), cover.height()), picture);
+    } else {
+        st.prismLight(p, QRectF(rect()));
+        p.setPen(Qt::NoPen);
+        for (int i = 0; i < 5; ++i) {
+            p.setBrush(Style::alpha(st.spectrum(i), 0.6));
+            p.drawEllipse(QPointF(width() * (0.16 + i * 0.17), height() * (i % 2 ? 0.7 : 0.28)),
+                          width() * 0.17, width() * 0.17);
+        }
     }
     p.end();
     m_back = img;
@@ -334,7 +367,7 @@ QImage GlassPreview::blurred(const QImage &source, int radius) {
 }
 
 QRectF GlassPreview::pane() const {
-    const qreal w = width() * 0.46, h = height() * 0.56;
+    const qreal w = width() * 0.60, h = height() * 0.54;
     const QPointF c(m_px.value() * width(), m_py.value() * height());
     return QRectF(c.x() - w / 2, c.y() - h / 2, w, h);
 }
@@ -369,41 +402,54 @@ void GlassPreview::paintEvent(QPaintEvent *) {
             m_blurred.setDevicePixelRatio(back.devicePixelRatio());
             m_blurredRadius = radius;
         }
-        if (m_style == "liquid") {
-            // Liquid glass bends the light: magnify what's behind it a little,
-            // more toward the rim.
-            const qreal zoom = 1.08;
+        p.drawImage(QRectF(rect()), m_blurred);
+        if (m_style == "liquid" && m_bend > 0) {
+            // Curve the outer band while leaving the centre undistorted.
             const QPointF c = g.center();
-            p.save();
-            p.translate(c);
-            p.scale(zoom, zoom);
-            p.translate(-c);
-            p.drawImage(QRectF(rect()), m_blurred);
-            p.restore();
-        } else {
-            p.drawImage(QRectF(rect()), m_blurred);
+            QPainterPath outer = glass;
+            for (int i = 0; i < 10; ++i) {
+                const qreal inset = i + 1;
+                const qreal radius = qMax(1.0, rad + 4 - inset);
+                QPainterPath inner;
+                inner.addRoundedRect(g.adjusted(inset, inset, -inset, -inset), radius, radius);
+                QPainterPath band = outer;
+                band.addPath(inner);
+                p.save();
+                p.setClipPath(band, Qt::IntersectClip);
+                const qreal zoom = 1 + m_bend * 0.22 * qPow(1 - i / 10.0, 2);
+                p.translate(c);
+                p.scale(zoom, zoom);
+                p.translate(-c);
+                p.drawImage(QRectF(rect()), m_blurred);
+                p.restore();
+                outer = inner;
+            }
         }
-        p.fillRect(g, Style::alpha(st.ground(), (m_opacity - 40) / 60.0 * 0.75));
+        p.fillRect(g, Style::alpha(st.ground(), m_opacity / 100.0));
         if (m_style == "liquid") {
             // A lit rim and a caustic glint.
             QRadialGradient glint(g.topLeft() + QPointF(g.width() * 0.3, g.height() * 0.15), g.width() * 0.6);
-            glint.setColorAt(0, QColor(255, 255, 255, 60));
+            glint.setColorAt(0, QColor(255, 255, 255, int(86 * m_shine)));
             glint.setColorAt(1, QColor(255, 255, 255, 0));
             p.fillRect(g, glint);
         }
     }
-    // A pane's worth of text, so the clarity setting has something to read.
+    const QRectF content = g.adjusted(16, 12, -16, -12);
+    p.setPen(Qt::NoPen);
+    for (int i = 0; i < 3; ++i) {
+        p.setBrush(st.spectrum(i));
+        p.drawEllipse(content.topLeft() + QPointF(4 + 13*i, 5), 4, 4);
+    }
     p.setPen(st.ink());
-    p.setFont(st.font(15, QFont::DemiBold));
-    p.drawText(g.adjusted(18, 14, -18, -14), Qt::AlignLeft | Qt::AlignTop, tr("Glass"));
-    p.setPen(st.inkSoft());
+    p.setFont(st.font(17, QFont::DemiBold));
+    p.drawText(content.adjusted(0, 19, 0, 0), Qt::AlignLeft | Qt::AlignTop,
+               m_style == "liquid" ? tr("Liquid") : m_style == "clear" ? tr("Clear") : tr("Frosted"));
     p.setFont(st.font(12));
-    p.drawText(g.adjusted(18, 40, -18, -14), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
-               tr("Drag me around. Text on glass should always stay easy to read."));
+    p.drawText(content.adjusted(0, 46, 0, 0), Qt::AlignLeft | Qt::AlignTop, tr("%1% opacity").arg(m_opacity));
     p.restore();
 
     QLinearGradient rim(g.topLeft(), g.bottomRight());
-    const qreal edge = m_style == "liquid" ? 0.85 : m_style == "clear" ? 0.35 : 0.5;
+    const qreal edge = m_style == "liquid" ? 0.2 + 0.8 * m_shine : m_style == "clear" ? 0.35 : 0.5;
     rim.setColorAt(0, QColor(255, 255, 255, int(255 * edge)));
     rim.setColorAt(0.5, QColor(255, 255, 255, int(40 * edge)));
     rim.setColorAt(1, QColor(255, 255, 255, int(160 * edge)));
@@ -425,8 +471,8 @@ void GlassPreview::mouseMoveEvent(QMouseEvent *event) {
     if (!m_dragging)
         return;
     const QPointF c = event->position() - m_grab;
-    m_px.setTarget(qBound(0.2, c.x() / width(), 0.8));
-    m_py.setTarget(qBound(0.25, c.y() / height(), 0.75));
+    m_px.setTarget(qBound(0.32, c.x() / width(), 0.68));
+    m_py.setTarget(qBound(0.30, c.y() / height(), 0.70));
 }
 
 void GlassPreview::mouseReleaseEvent(QMouseEvent *) {

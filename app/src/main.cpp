@@ -5,11 +5,17 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QIcon>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QProcess>
+#include <QPushButton>
+#include <QStandardPaths>
 #include <QKeySequence>
 #include <QShortcut>
 #include <QTimer>
 
 #include "mainwindow.h"
+#include "disabled.h"
 #include "origamiclient.h"
 #include "settings.h"
 #include "style.h"
@@ -44,20 +50,74 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
+    const bool live = !look && !qEnvironmentVariableIsSet("ORIGAMI_DEMO");
+    const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
+    const QString marker = state + "/origami/disabled.json";
+    const QString daemon = QCoreApplication::applicationDirPath() + "/origamid";
+    const auto setSession = [&](QWidget *owner, bool enable, Settings *pending = nullptr) {
+        if (!enable) {
+            QMessageBox confirm(owner);
+            confirm.setWindowTitle("Origami");
+            confirm.setText(QObject::tr("Disable Origami?"));
+            confirm.setInformativeText(QObject::tr("Stop the background service, turn off all modules and close Origami. Reopen it to enable your setup or choose Advanced to remove it."));
+            auto *action = confirm.addButton(QObject::tr("Kill Origami"), QMessageBox::AcceptRole);
+            confirm.setDefaultButton(confirm.addButton(QMessageBox::Cancel));
+            confirm.exec();
+            if (confirm.clickedButton() != action)
+                return false;
+        }
+        if (pending && !pending->flush())
+            return false;
+        QProcess command;
+        command.start(QFileInfo::exists(daemon) ? daemon : QStringLiteral("origamid"),
+                      {"session", enable ? "enable" : "disable"});
+        if (!command.waitForFinished(-1) || command.exitStatus() != QProcess::NormalExit || command.exitCode()) {
+            QString error = QString::fromUtf8(command.readAllStandardError()).trimmed();
+            QMessageBox::critical(owner, "Origami", error.isEmpty() ? command.errorString() : error);
+            return false;
+        }
+        return true;
+    };
     Theme theme;
     Settings settings;
     Style::get().install(&theme, &settings);
+    if (live && QFileInfo::exists(marker)) {
+        DisabledDialog disabled(page == "advanced");
+        if (disabled.exec() != QDialog::Accepted || !setSession(nullptr, true))
+            return 0;
+    }
 
     // ORIGAMI_DEMO shows made-up monitors and windows instead of the real ones.
     OrigamiClient *client = qEnvironmentVariableIsSet("ORIGAMI_DEMO")
                                 ? static_cast<OrigamiClient *>(new DemoOrigamiClient(&app))
                                 : static_cast<OrigamiClient *>(new DBusOrigamiClient(&app));
 
+    // Source builds and minimal sessions may lack a D-Bus activation file.
+    if (live) {
+        QObject::connect(client, &OrigamiClient::statusChanged, client, [client, marker, tried = false]() mutable {
+            if (client->status() == OrigamiClient::Status::Ready)
+                tried = false;
+            else if (!tried && client->status() == OrigamiClient::Status::Missing && !QFileInfo::exists(marker)) {
+                tried = true;
+                client->start();
+            }
+        });
+    }
+
     // A theme switched from anywhere (Omarchy's switcher too) moves the shelf.
     QObject::connect(&theme, &Theme::changed, client, &OrigamiClient::refreshThemes);
 
     MainWindow window(&settings, client);
     QObject::connect(&translator, &Translator::changed, &window, &MainWindow::retranslate);
+    QObject::connect(&window, &MainWindow::disableRequested, &window, [&] {
+        if (!live || !setSession(&window, false, &settings))
+            return;
+        auto msg = QDBusMessage::createMethodCall("io.github.shaddickdev.Origami",
+            "/io/github/shaddickdev/Origami", "io.github.shaddickdev.Origami.Modules1", "QuitIfDisabled");
+        msg.setAutoStartService(false);
+        bus.call(msg, QDBus::Block, 1500);
+        app.quit();
+    });
     window.show();
     if (!page.isEmpty())
         window.ShowPage(page);

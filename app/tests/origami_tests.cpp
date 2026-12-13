@@ -1,3 +1,4 @@
+#include <QSlider>
 #include <memory>
 #include <QDir>
 #include <QVBoxLayout>
@@ -14,6 +15,7 @@
 #include <QtTest>
 
 #include "appcolours.h"
+#include "disabled.h"
 #include "barplacer.h"
 #include "chrome.h"
 #include "desktopmap.h"
@@ -40,6 +42,8 @@
 #include "solidapps.h"
 #include "themecatalog.h"
 #include "wallpaperpage.h"
+#include "wallpaperlibrary.h"
+#include <QDialog>
 #include "specimen.h"
 #include "spotlightview.h"
 #include "stage.h"
@@ -336,6 +340,24 @@ private slots:
         // Set from outside (an undo), it says nothing.
         fold.setChecked(true);
         QCOMPARE(toggled.count(), 2);
+    }
+
+    void dialDragLocksDirectionAndStopsOnRelease() {
+        Dial dial;
+        dial.resize(150, 150);
+        dial.setValue(50);
+        QTest::mousePress(&dial, Qt::LeftButton, {}, {75, 105});
+        QTest::mouseMove(&dial, {75, 45});
+        QCOMPARE(dial.value(), 80);
+        QTest::mouseMove(&dial, {120, 45});
+        QTest::mouseRelease(&dial, Qt::LeftButton, {}, {120, 45});
+        QCOMPARE(dial.value(), 80);
+        QTest::mousePress(&dial, Qt::LeftButton, {}, {100, 75});
+        QMouseEvent fine(QEvent::MouseMove, QPointF(50, 75), QPointF(50, 75),
+                         Qt::NoButton, Qt::LeftButton, Qt::ShiftModifier);
+        QCoreApplication::sendEvent(&dial, &fine);
+        QTest::mouseRelease(&dial, Qt::LeftButton, {}, {50, 75});
+        QCOMPARE(dial.value(), 75);
     }
 
     void dialTurnsWithKeysAndWheel() {
@@ -1020,8 +1042,25 @@ private slots:
         QVERIFY(first->isCurrent());
     }
 
+    void importsAreCopiesAndDuplicatesShareOneFile() {
+        QTemporaryDir dir;
+        QImage picture(45, 32, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        const auto original = dir.filePath("sunset.png");
+        QVERIFY(picture.save(original));
+        const auto folder = dir.filePath("library");
+        const auto name = WallpaperLibrary::importPicture(original, folder);
+        QVERIFY(name.startsWith("local-"));
+        QCOMPARE(WallpaperLibrary::importPicture(original, folder), name);
+        QCOMPARE(QDir(folder).entryList(QDir::Files).size(), 1);
+        QVERIFY(QFileInfo::exists(original));
+        QVERIFY(WallpaperLibrary::importPicture(dir.filePath("missing.jpg"), folder).isEmpty());
+    }
+
     void wallpapersSearchPickAndRemember() {
         DemoOrigamiClient client;
+        QTemporaryDir config;
+        WallpaperLibrary library(&client, nullptr, config.path());
         WallpaperBrowser browser(&client);
         QSignalSpy said(&browser, &WallpaperBrowser::said);
         QVERIFY(client.calls.filter("searchWallpapers").isEmpty());
@@ -1032,7 +1071,7 @@ private slots:
         QCOMPARE(client.calls.filter("searchWallpapers"), QStringList{"searchWallpapers  top 1"});
         QCOMPARE(browser.results()->tiles().size(), 8);
         QVERIFY(browser.status().contains("24 pictures"));
-        QVERIFY(browser.downloaded()->tiles().isEmpty());
+        QVERIFY(library.grid()->tiles().isEmpty());
 
         // Words and an order.
         browser.field()->setText("sea");
@@ -1042,12 +1081,26 @@ private slots:
         QCOMPARE(client.calls.last(), QString("searchWallpapers sea latest 2"));
         QCOMPARE(browser.results()->tiles().size(), 16);
 
-        // Picked: it's the background and among the downloaded.
+        // Preview and save without replacing the desktop.
+        const auto press = [&browser](const char *name) {
+            for (auto *dialog : browser.findChildren<QDialog *>("discoverPreview"))
+                if (dialog->isVisible()) {
+                    emit dialog->findChild<PaperButton *>(name)->clicked();
+                    return;
+                }
+            QFAIL("No open preview");
+        };
         WallTile *first = browser.results()->tiles().first();
         emit first->picked();
+        press("saveWallpaper");
+        QCOMPARE(client.calls.last(), "saveWallpaper " + first->id());
+        QVERIFY(!first->isCurrent());
+        QCOMPARE(library.grid()->tiles().size(), 1);
+        emit first->picked();
+        press("applyWallpaper");
         QCOMPARE(client.calls.last(), "setWallpaper " + first->id());
         QVERIFY(first->isCurrent());
-        QCOMPARE(browser.downloaded()->tiles().size(), 1);
+        QCOMPARE(library.grid()->tiles().size(), 1);
         QCOMPARE(said.last().first().toString(), QString("New background"));
 
         // Arrows move between tiles; Enter picks.
@@ -1056,16 +1109,31 @@ private slots:
         QTest::keyClick(first, Qt::Key_Right);
         QVERIFY(second->hasFocus());
         QTest::keyClick(second, Qt::Key_Return);
+        press("applyWallpaper");
         QCOMPARE(client.calls.last(), "setWallpaper " + second->id());
-        QCOMPARE(browser.downloaded()->tiles().size(), 2);
+        QCOMPARE(library.grid()->tiles().size(), 2);
 
-        // Delete forgets one that isn't the background.
-        WallTile *old = browser.downloaded()->tile(first->id());
-        QVERIFY(!old->isCurrent());
-        old->setFocus();
-        QTest::keyClick(old, Qt::Key_Delete);
-        QCOMPARE(client.calls.last(), "forgetWallpaper " + first->id());
-        QCOMPARE(browser.downloaded()->tiles().size(), 1);
+        // Selecting a saved image previews it without changing the desktop.
+        auto *old = library.grid()->tile(first->id());
+        QVERIFY(old && !old->isCurrent());
+        const auto before = client.calls;
+        emit old->picked();
+        auto *preview = library.findChild<QDialog *>("wallpaperPreview");
+        QVERIFY(preview);
+        preview->findChild<QLineEdit *>()->setText("Sunrise over the water");
+        emit preview->findChild<PaperButton *>("renameWallpaper")->clicked();
+        emit preview->findChild<PaperButton *>("toggleFavourite")->clicked();
+        QCOMPARE(client.calls, before);
+        preview->reject();
+        emit library.findChild<ChipRow *>("libraryFilter")->picked("favourites");
+        QCOMPARE(library.grid()->tiles().size(), 1);
+        WallpaperLibrary reopened(&client, nullptr, config.path());
+        emit reopened.findChild<ChipRow *>("libraryFilter")->picked("favourites");
+        QCOMPARE(reopened.grid()->tiles().first()->id(), first->id());
+        QCOMPARE(reopened.grid()->tiles().first()->accessibleName(), QString("Sunrise over the water"));
+        reopened.findChild<QLineEdit *>()->setText("no match");
+        QVERIFY(reopened.grid()->tiles().isEmpty());
+        emit library.findChild<ChipRow *>("libraryFilter")->picked("all");
 
         // A key opens collections.
         QVERIFY(!browser.collections()->isVisibleTo(&browser));
@@ -1080,7 +1148,7 @@ private slots:
         emit browser.themeFromCollection()->clicked();
         QCOMPARE(client.calls.last(), QString("makeTheme collection:7:Calm on"));
         QCOMPARE(said.last().first().toString(), QString("Made the theme wallhaven-calm and put it on"));
-        emit browser.themeFromDownloaded()->clicked();
+        emit library.findChild<PaperButton *>("libraryTheme")->clicked();
         QCOMPARE(client.calls.last(), QString("makeTheme downloaded on"));
         browser.search();
         QVERIFY(!browser.themeFromCollection()->isVisibleTo(&browser));
@@ -1319,6 +1387,21 @@ private slots:
         QCOMPARE(client.calls.last(), QString("arrangeDisplays DP-1=0x0 HDMI-A-1=2560x180"));
     }
 
+    void disabledRemovalOnlyAppearsUnderAdvanced() {
+        DisabledDialog dialog;
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        auto *tabs = dialog.findChild<ChipRow *>("disabledTabs");
+        auto *remove = dialog.findChild<PaperButton *>("removeOrigami");
+        auto *enable = dialog.findChild<PaperButton *>("enableOrigami");
+        QVERIFY(tabs && remove && enable);
+        QVERIFY(!remove->isVisible() && enable->isVisible());
+        QTest::mouseClick(tabs, Qt::LeftButton, {}, tabs->chipRect(1).center().toPoint());
+        QVERIFY(remove->isVisible() && !enable->isVisible());
+        QTest::mouseClick(tabs, Qt::LeftButton, {}, tabs->chipRect(0).center().toPoint());
+        QVERIFY(!remove->isVisible() && enable->isVisible());
+    }
+
     void homeTilesSayHowThingsAreAndGoThere() {
         QTemporaryDir dir;
         Settings settings(dir.filePath("settings.json"));
@@ -1327,16 +1410,19 @@ private slots:
         tiles.resize(900, tiles.heightForWidth(900));
         tiles.show();
         QVERIFY(QTest::qWaitForWindowExposed(&tiles));
-        QCOMPARE(tiles.ids(), QStringList({"bar", "spotlight", "frames", "glass", "themes"}));
+        QCOMPARE(tiles.ids(), QStringList({"bar", "spotlight", "frames", "glass", "themes", "kill"}));
         QCOMPARE(tiles.state("bar"), QString("Off"));
         client.setModule("origami.bar", true);
         settings.set("bar.style", "island");
         QCOMPARE(tiles.state("bar"), QString("On · island"));
         QCOMPARE(tiles.state("frames"), QString("Gaps 5 · 10 px"));
         QCOMPARE(tiles.state("themes"), QString("7 themes"));
-        // Five across when there's room.
-        QCOMPARE(tiles.tileRect(4).top(), tiles.tileRect(0).top());
+        // Two balanced rows of three.
+        QCOMPARE(tiles.tileRect(5).top(), tiles.tileRect(3).top());
+        QVERIFY(tiles.tileRect(5).top() > tiles.tileRect(0).top());
         QSignalSpy chosen(&tiles, &QuickTiles::chosen);
+        QTest::mouseClick(&tiles, Qt::LeftButton, {}, tiles.tileRect(5).center().toPoint());
+        QCOMPARE(chosen.last().first().toString(), QString("kill"));
         QTest::mouseClick(&tiles, Qt::LeftButton, {}, tiles.tileRect(2).center().toPoint());
         QCOMPARE(chosen.last().first().toString(), QString("frames"));
         tiles.setFocus();
@@ -1689,12 +1775,16 @@ private slots:
             QVERIFY(window.toast()->text().startsWith("Couldn't put on Lilac"));
             QCOMPARE(client.themes().current, QString("ember"));
 
+            for (const auto &tab : {"browse", "schedule", "themes", "colours"}) {
+                window.ShowPage(tab);
+                QCOMPARE(window.currentTab(), QString(tab));
+            }
+
             // Origami's bar is a module under Desktop -> Bar: its switch adds it,
             // and saved settings ask origamid to bring modules in line.
             window.ShowPage("bar");
-            QCOMPARE(window.pageId(window.page()), QString("desktop"));
-            QCOMPARE(window.currentTab(), QString("bar"));
-            auto *barPane = Pages::activeTabWidget(window.pages()->page(window.page()));
+            QCOMPARE(window.pageId(window.page()), QString("bar"));
+            auto *barPane = window.pages()->page(window.page());
             QVERIFY(barPane);
             auto *barSwitch = barPane->findChild<FoldRow *>();
             QVERIFY(barSwitch);
@@ -1739,12 +1829,26 @@ private slots:
             QCOMPARE(settings.text("motion.pauseFor"), QString("vlc"));
             QCOMPARE(settings.intValue("frames.gapsIn"), 12);
             window.ShowPage("spotlight");
-            QCOMPARE(window.pageId(window.page()), QString("desktop"));
-            QCOMPARE(window.currentTab(), QString("spotlight"));
-            auto *spotSwitch = Pages::activeTabWidget(window.pages()->page(window.page()))->findChild<FoldRow *>();
+            QCOMPARE(window.pageId(window.page()), QString("spotlight"));
+            auto *spotSwitch = window.pages()->page(window.page())->findChild<FoldRow *>();
             QVERIFY(spotSwitch);
             spotSwitch->fold()->flip();
             QCOMPARE(client.calls.last(), QString("setModule origami.spotlight on"));
+
+            window.ShowPage("glass");
+            auto *glassPage = Pages::activeTabWidget(window.pages()->page(window.page()));
+            auto *blur = glassPage->findChild<QSlider *>("glass.blur");
+            auto *bend = glassPage->findChild<QSlider *>("glass.refraction");
+            auto *shine = glassPage->findChild<QSlider *>("glass.highlights");
+            QVERIFY(blur && bend && shine);
+            settings.set("glass.style", "clear");
+            QVERIFY(!blur->isVisible() && !bend->isVisible());
+            settings.set("glass.style", "liquid");
+            QVERIFY(blur->isVisible() && bend->isVisible() && shine->isVisible());
+            bend->setValue(37);
+            QCOMPARE(settings.intValue("glass.refraction"), 37);
+            settings.set("glass.highlights", 12);
+            QCOMPARE(shine->value(), 12);
 
             // Frames and Glass each turn their module on from the top of their tab.
             for (const QString &id : {QStringLiteral("frames"), QStringLiteral("glass")}) {
@@ -1757,6 +1861,9 @@ private slots:
             }
 
             // General sub-tabs and Lock & Login deep-link cleanly.
+            window.ShowPage("advanced");
+            QCOMPARE(window.currentTab(), QString("advanced"));
+            QVERIFY(!window.findChild<PaperButton *>("removeOrigami"));
             window.ShowPage("shells");
             QCOMPARE(window.pageId(window.page()), QString("general"));
             QCOMPARE(window.currentTab(), QString("shells"));

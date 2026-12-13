@@ -185,3 +185,7 @@ busctl --user call io.github.shaddickdev.Origami /io/github/shaddickdev/Origami 
 Hyprland 0.55+ uses a Lua config, where `dispatch X` runs `hl.dispatch(X)`.
 origamid sends the Lua form (`hl.dsp.focus({ window = "address:0x…" })`) and
 falls back to the classic dispatchers on older versions.
+
+### Saving a wallpaper without applying it
+
+The Wallpapers1 method `Save(s id) → u` accepts a Wallhaven ID and returns a request token. The existing `Done` signal reports the saved path or error. Use `Saved` to refresh the library.

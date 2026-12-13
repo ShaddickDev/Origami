@@ -161,6 +161,7 @@ public:
     virtual void refreshCollections() = 0;
     // Downloads it once and makes it the background; wallpaperSet says how it went.
     virtual void setWallpaper(const QString &id) = 0;
+    virtual void saveWallpaper(const QString &id) = 0;
     // Moving wallpapers from "motionbgs" or "pexels": movingFound or movingProblem.
     virtual void searchMoving(const QString &provider, const QString &query, int page) = 0;
     // Downloads one and makes it the background; wallpaperSet says how it went,
@@ -300,6 +301,7 @@ signals:
     void profileDone(const QString &what, const QString &name, bool ok, const QString &error);
     void collectionsChanged();
     void wallhavenAccountChanged();
+    void wallpaperSaved();
     void wallpaperSet(const QString &id, bool ok, const QString &error);
     void themeMade(const QString &id, bool ok, const QString &error);
     void liquidChanged();
@@ -418,6 +420,7 @@ public:
     void openCollection(qint64 id, int page) override;
     void refreshCollections() override;
     void setWallpaper(const QString &id) override;
+    void saveWallpaper(const QString &id) override;
     void searchMoving(const QString &provider, const QString &query, int page) override;
     void setMoving(const QString &provider, const QString &id) override;
     void setPexelsKey(const QString &key) override;
@@ -517,6 +520,7 @@ public:
     void openCollection(qint64 id, int page) override;
     void refreshCollections() override;
     void setWallpaper(const QString &id) override;
+    void saveWallpaper(const QString &id) override;
     void searchMoving(const QString &provider, const QString &query, int page) override;
     void setMoving(const QString &provider, const QString &id) override;
     void setPexelsKey(const QString &key) override;

@@ -351,7 +351,7 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     if (bus.interface()->isServiceRegistered(kService))
         connected();
     else
-        setStatus(Status::Missing, tr("origamid isn't running."));
+        refresh(); // Calling State activates the installed D-Bus service.
 }
 
 void DBusOrigamiClient::refresh() {
@@ -689,6 +689,11 @@ void DBusOrigamiClient::wallpaperCall(const QString &method, const QVariantList 
         QDBusPendingReply<uint> reply = *w;
         if (reply.isError()) {
             const QString err = reply.error().message();
+            if (kind == "save") {
+                setSettingWallpaper({});
+                emit wallpaperProblem(err);
+                return;
+            }
             if (kind.startsWith("set:")) {
                 setSettingWallpaper({});
                 emit wallpaperSet(kind.mid(4), false, err);
@@ -770,6 +775,13 @@ void DBusOrigamiClient::makeTheme(const QString &source, bool putOn) {
 }
 
 void DBusOrigamiClient::refreshCollections() { wallpaperCall("Collections", {}, "collections"); }
+
+void DBusOrigamiClient::saveWallpaper(const QString &id) {
+    if (!settingWallpaper().isEmpty())
+        return;
+    setSettingWallpaper(id);
+    wallpaperCall("Save", {id}, "save");
+}
 
 void DBusOrigamiClient::setWallpaper(const QString &id) {
     if (!settingWallpaper().isEmpty())
@@ -1012,6 +1024,14 @@ void DBusOrigamiClient::onWallpapersDone(uint token, bool ok, const QString &err
         return;
     }
     const QString kind = m_wallpaperTokens.take(token);
+    if (kind == "save") {
+        setSettingWallpaper({});
+        if (ok) {
+            refreshSavedWallpapers();
+            emit wallpaperSaved();
+        } else emit wallpaperProblem(error);
+        return;
+    }
     if (kind.startsWith("moving:") || kind.startsWith("moving-more:")) {
         const QString provider = kind.section(':', 1);
         if (!ok) {
@@ -1512,6 +1532,17 @@ void DemoOrigamiClient::openCollection(qint64 id, int page) {
 
 void DemoOrigamiClient::refreshCollections() {
     setCollections({{7, "Calm", 3}, {8, "Night", 12}});
+}
+
+void DemoOrigamiClient::saveWallpaper(const QString &id) {
+    calls << "saveWallpaper " + id;
+    auto saved = savedWallpapers();
+    for (const auto &wall : saved)
+        if (wall.id == id) return;
+    for (const auto &wall : demoWallpapers(id.mid(4, 1).toInt()))
+        if (wall.id == id) saved << SavedWallpaper{id, wall.thumb, wall.page, false};
+    setSavedWallpapers(saved);
+    emit wallpaperSaved();
 }
 
 void DemoOrigamiClient::setWallpaper(const QString &id) {

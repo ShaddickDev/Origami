@@ -36,6 +36,9 @@ public:
     // The app search, for tests that bring their own catalog.
     void setSearch(Search *search);
 
+signals:
+    void disableRequested();
+
 public slots:
     // Rebuilds every page in the current language.
     void retranslate();

@@ -23,7 +23,7 @@ ORIGAMI_DEMO=1 ./build/app/origami           # a made-up desktop instead of your
 Turn on the bar or Spotlight at the top of their pages, or:
 
 ```sh
-./target/debug/origamid module add origami.bar          # Omarchy's bar steps aside
+./target/debug/origamid module add origami.bar          # Omarchy hosts the styled bar with its configured widgets
 ./target/debug/origamid module add origami.spotlight    # Super + Period
 ./target/debug/origamid module remove origami.bar       # everything it changed is back
 ./target/debug/origamid uninstall --dry-run             # what removing Origami would undo

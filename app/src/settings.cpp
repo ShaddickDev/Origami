@@ -48,6 +48,8 @@ const QList<Settings::Spec> &Settings::specs() {
         {"glass.enabled", true, 0, 0, {}},
         {"glass.style", "frosted", 0, 0, {"frosted", "liquid", "clear"}},
         {"glass.blur", 12, 0, 40, {}},
+        {"glass.refraction", 60, 0, 100, {}},
+        {"glass.highlights", 80, 0, 100, {}},
         {"glass.opacity", 85, 40, 100, {}},
         // Apps that stay solid: games and video by kind, others by class.
         {"glass.solidGames", true, 0, 0, {}},
@@ -71,6 +73,7 @@ const QList<Settings::Spec> &Settings::specs() {
         {"themes.dayStarts", "07:00", 0, 0, {}},
         {"themes.nightStarts", "19:00", 0, 0, {}},
         // Minutes between backgrounds; 0 is off.
+        {"wallpapers.source", "theme", 0, 0, {"theme", "library", "favourites"}},
         {"wallpapers.slideshow", 0, 0, 1440, {}},
         // Advanced: finding moving wallpapers on MotionBGs and Pexels.
         {"motion.find", false, 0, 0, {}},
@@ -282,6 +285,8 @@ QString Settings::describe(const QString &key) const {
     if (key == "glass.style")
         return tr("Glass: %1").arg(v.toString() == "liquid" ? tr("Liquid") : v.toString() == "clear" ? tr("Clear")
                                                                                                      : tr("Frosted"));
+    if (key == "glass.refraction") return tr("Refraction: %1%").arg(v.toInt());
+    if (key == "glass.highlights") return tr("Highlights: %1%").arg(v.toInt());
     if (key == "glass.blur")
         return tr("Frost: %1").arg(v.toInt());
     if (key == "motion.pauseCovered")
@@ -295,6 +300,8 @@ QString Settings::describe(const QString &key) const {
         return tr("Day starts at %1").arg(v.toString());
     if (key == "themes.nightStarts")
         return tr("Night starts at %1").arg(v.toString());
+    if (key == "wallpapers.source")
+        return tr("Slideshow source changed");
     if (key == "wallpapers.slideshow")
         return v.toInt() == 0 ? tr("Slideshow off") : tr("A new background every %n minutes", "", v.toInt());
     if (key == "motion.find")
@@ -316,7 +323,7 @@ QString Settings::describe(const QString &key) const {
         return v.toString().isEmpty() ? tr("%1: the theme's").arg(what) : tr("%1: %2").arg(what, v.toString());
     }
     if (key == "glass.opacity")
-        return tr("Clarity: %1%").arg(v.toInt());
+        return tr("Opacity: %1%").arg(v.toInt());
     if (key == "glass.solidGames")
         return onOff(tr("Games stay solid"), tr("Games get glass"));
     if (key == "glass.solidVideo")

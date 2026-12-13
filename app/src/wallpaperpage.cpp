@@ -1,6 +1,9 @@
 #include "wallpaperpage.h"
 
 #include <QFileInfo>
+#include <QDialog>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPainter>
@@ -235,7 +238,7 @@ void WallTile::paintEvent(QPaintEvent *) {
     QString caption = m_caption;
     if (m_busy)
         caption = tr("Downloading…");
-    p.drawText(strip.adjusted(10, 0, -10, 0), Qt::AlignVCenter | Qt::AlignLeading, caption);
+    p.drawText(strip.adjusted(10, 0, -10, 0), Qt::AlignVCenter | Qt::AlignLeading, p.fontMetrics().elidedText(caption, Qt::ElideRight, int(strip.width()) - 20));
     if (m_current || m_saved) {
         const QString badge = m_current ? tr("Background") : tr("Downloaded");
         p.setFont(st.font(10, QFont::Bold));
@@ -296,7 +299,7 @@ TileGrid::TileGrid(QWidget *parent) : QWidget(parent) {
 }
 
 void TileGrid::clear() {
-    qDeleteAll(m_tiles);
+    for (auto *tile : m_tiles) { tile->hide(); tile->deleteLater(); }
     m_tiles.clear();
     updateGeometry();
 }
@@ -383,10 +386,7 @@ WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWi
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
 
-    auto *colors = new WallpaperColors(client, this);
-    connect(colors, &WallpaperColors::said, this, &WallpaperBrowser::said);
-    col->addWidget(colors);
-    m_colors = colors;
+    connect(client, &OrigamiClient::wallpaperSaved, this, [this] { emit said(tr("Saved to library"), false); });
 
     auto *row = new QHBoxLayout;
     row->setSpacing(12);
@@ -432,28 +432,6 @@ WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWi
             m_client->searchWallpapers(m_field->text(), m_sorts->current(), m_page + 1, m_seed);
     });
 
-    // What's been downloaded, ready without the network.
-    m_savedSection = new QWidget(this);
-    auto *savedCol = new QVBoxLayout(m_savedSection);
-    savedCol->setContentsMargins(0, 18, 0, 0);
-    savedCol->setSpacing(10);
-    auto *savedTop = new QHBoxLayout;
-    savedTop->addWidget(new Ink(tr("Downloaded"), 15, QFont::DemiBold), 1);
-    m_themeFromDownloaded = new PaperButton(tr("Make a theme from these"), false, m_savedSection);
-    savedTop->addWidget(m_themeFromDownloaded);
-    savedCol->addLayout(savedTop);
-    connect(m_themeFromDownloaded, &PaperButton::clicked, this, [this] {
-        m_client->makeTheme(QStringLiteral("downloaded"), true);
-        refreshMaking();
-    });
-    m_savedNote = new Ink(tr("Kept in Origami's own folder. Delete forgets one; removing Origami asks whether to keep them."),
-                          12, QFont::Normal, Ink::Faint);
-    m_savedNote->setWordWrap(true);
-    savedCol->addWidget(m_savedNote);
-    m_downloaded = new TileGrid(m_savedSection);
-    savedCol->addWidget(m_downloaded);
-    col->addWidget(m_savedSection);
-
     // The user's own Wallhaven, with a key.
     auto *account = new Card(this);
     auto *acol = new QVBoxLayout(account);
@@ -478,7 +456,14 @@ WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWi
     m_collectionChips = new ChipRow(account);
     m_collectionChips->setAccessibleName(tr("Collections"));
     acol->addWidget(m_collectionChips);
-    col->addWidget(account);
+    auto *toggle = new PaperButton(tr("Wallhaven account & collections"));
+    col->insertWidget(0, toggle, 0, Qt::AlignLeft);
+    col->insertWidget(1, account);
+    account->setVisible(client->wallhavenKey());
+    connect(toggle, &PaperButton::clicked, account, [account] { account->setVisible(account->isHidden()); });
+    connect(client, &OrigamiClient::wallhavenAccountChanged, account, [account, client] {
+        if (client->wallhavenKey()) account->show();
+    });
     connect(m_saveAccount, &PaperButton::clicked, this, [this] {
         m_client->setWallhavenAccount(m_user->text().trimmed(), m_key->text().trimmed());
         m_key->clear();
@@ -505,7 +490,7 @@ WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWi
         m_status->setText(error);
         emit said(error, true);
     });
-    connect(client, &OrigamiClient::savedWallpapersChanged, this, &WallpaperBrowser::refreshSaved);
+    connect(client, &OrigamiClient::savedWallpapersChanged, this, &WallpaperBrowser::markResults);
     connect(client, &OrigamiClient::wallhavenAccountChanged, this, &WallpaperBrowser::refreshAccount);
     connect(client, &OrigamiClient::collectionsChanged, this, &WallpaperBrowser::refreshAccount);
     connect(client, &OrigamiClient::wallpaperSet, this, [this](const QString &, bool ok, const QString &error) {
@@ -522,7 +507,7 @@ WallpaperBrowser::WallpaperBrowser(OrigamiClient *client, QWidget *parent) : QWi
             emit said(error, true);
     });
     connect(client, &OrigamiClient::savedWallpapersChanged, this, &WallpaperBrowser::refreshMaking);
-    refreshSaved();
+    markResults();
     refreshAccount();
     refreshMaking();
     m_more->hide();
@@ -542,8 +527,6 @@ void WallpaperBrowser::refreshMaking() {
     m_themeFromCollection->setVisible(m_collection > 0);
     m_themeFromCollection->setText(busy ? tr("Making the theme…") : tr("Make a theme from %1").arg(m_collectionLabel));
     m_themeFromCollection->setEnabled(!busy);
-    m_themeFromDownloaded->setText(busy ? tr("Making the theme…") : tr("Make a theme from these"));
-    m_themeFromDownloaded->setEnabled(!busy);
 }
 
 void WallpaperBrowser::search() {
@@ -566,7 +549,47 @@ void WallpaperBrowser::found(const OrigamiClient::WallpaperPage &page, bool more
     for (const auto &w : page.wallpapers) {
         auto *t = new WallTile(w.id, w.thumb);
         t->setCaption(sizeCaption(w.width, w.height));
-        connect(t, &WallTile::picked, this, [this, id = w.id] { m_client->setWallpaper(id); });
+        connect(t, &WallTile::picked, this, [this, w] {
+            auto *dialog = new QDialog(this);
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            dialog->setObjectName("discoverPreview");
+            dialog->setWindowTitle(tr("Wallhaven preview"));
+            auto *layout = new QVBoxLayout(dialog);
+            auto *image = new QLabel;
+            image->setAlignment(Qt::AlignCenter);
+            const QPixmap pix(w.thumb);
+            if (!pix.isNull())
+                image->setPixmap(pix.scaled(640, 350, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            else image->setText(tr("Preview unavailable"));
+            layout->addWidget(image);
+            layout->addWidget(new Ink(sizeCaption(w.width, w.height), 13, QFont::Normal, Ink::Soft));
+            auto *buttons = new QHBoxLayout;
+            auto *source = new PaperButton(tr("Source"));
+            buttons->addWidget(source);
+            connect(source, &PaperButton::clicked, dialog, [w] { QDesktopServices::openUrl(QUrl(w.page)); });
+            buttons->addStretch();
+            bool saved = false, current = false;
+            for (const auto &entry : m_client->savedWallpapers())
+                if (entry.id == w.id) { saved = true; current = entry.current; }
+            auto *save = new PaperButton(saved ? tr("In library") : tr("Save to library"));
+            save->setObjectName("saveWallpaper");
+            save->setEnabled(!saved && m_client->settingWallpaper().isEmpty());
+            buttons->addWidget(save);
+            connect(save, &PaperButton::clicked, dialog, [this, dialog, w] {
+                dialog->accept();
+                m_client->saveWallpaper(w.id);
+            });
+            auto *apply = new PaperButton(current ? tr("Current background") : tr("Apply"), true);
+            apply->setObjectName("applyWallpaper");
+            apply->setEnabled(!current && m_client->settingWallpaper().isEmpty());
+            buttons->addWidget(apply);
+            connect(apply, &PaperButton::clicked, dialog, [this, dialog, w] {
+                dialog->accept();
+                m_client->setWallpaper(w.id);
+            });
+            layout->addLayout(buttons);
+            dialog->open();
+        });
         m_results->add(t);
     }
     markResults();
@@ -588,32 +611,6 @@ void WallpaperBrowser::markResults() {
         t->setCurrent(current);
         t->setBusy(m_client->settingWallpaper() == t->id());
     }
-}
-
-void WallpaperBrowser::refreshSaved() {
-    const auto saved = m_client->savedWallpapers();
-    // Rebuilt only when the set changed, so keyboard focus stays put.
-    QStringList now, had;
-    for (const auto &s : saved)
-        now << s.id;
-    for (WallTile *t : m_downloaded->tiles())
-        had << t->id();
-    if (now != had) {
-        m_downloaded->clear();
-        for (const auto &s : saved) {
-            auto *t = new WallTile(s.id, s.file);
-            connect(t, &WallTile::picked, this, [this, file = s.file] { m_client->useSavedWallpaper(file); });
-            connect(t, &WallTile::forget, this, [this, id = s.id] { m_client->forgetWallpaper(id); });
-            m_downloaded->add(t);
-        }
-    }
-    for (const auto &s : saved)
-        if (WallTile *t = m_downloaded->tile(s.id)) {
-            t->setCurrent(s.current);
-            t->setBusy(m_client->settingWallpaper() == s.id);
-        }
-    m_savedSection->setVisible(!saved.isEmpty());
-    markResults();
 }
 
 void WallpaperBrowser::refreshAccount() {

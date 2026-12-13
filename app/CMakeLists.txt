@@ -1,3 +1,4 @@
+find_package(Qt6 REQUIRED COMPONENTS Concurrent)
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB origami_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
@@ -5,7 +6,7 @@ list(REMOVE_ITEM origami_sources ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
 add_library(origami_core STATIC ${origami_sources})
 target_include_directories(origami_core PUBLIC src)
 target_link_libraries(origami_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg Qt6::DBus)
+  Qt6::Concurrent Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg Qt6::DBus)
 target_compile_options(origami_core PUBLIC -Wall -Wextra)
 
 add_executable(origami src/main.cpp src/resources.qrc)
