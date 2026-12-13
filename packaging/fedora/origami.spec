@@ -64,6 +64,7 @@ QT_QPA_PLATFORM=offscreen %ctest
 %{_bindir}/origami
 %{_bindir}/origami-bar
 %{_bindir}/origami-flyout
+%{_bindir}/origami-prism
 %{_bindir}/origami-snap
 %{_bindir}/origami-spotlight
 %{_bindir}/origamid

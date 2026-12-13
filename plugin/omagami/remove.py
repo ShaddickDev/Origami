@@ -25,7 +25,7 @@ def check_paths(home, receipt):
     local = home / ".local"
     allowed = {
         "bin/origami", "bin/origamid", "bin/origami-bar", "bin/origami-flyout",
-        "bin/origami-spotlight", "bin/origami-snap", "lib/origami/origami-login",
+        "bin/origami-prism", "bin/origami-spotlight", "bin/origami-snap", "lib/origami/origami-login",
         "share/applications/origami.desktop", "share/icons/hicolor/scalable/apps/origami.svg",
         "share/dbus-1/services/io.github.shaddickdev.Origami.service",
         "share/licenses/origami/LICENSE", "share/licenses/origami/LICENSE.origami-liquid",
