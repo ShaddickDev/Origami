@@ -114,6 +114,15 @@ Network calls return a token at once; `Done` carries the answer.
 | `Leftovers(s id)` → `as` | method | Packages installed for it that nothing else needs |
 | `ShellChanged(s id, b ok, s error, as report)` | signal | One of those finished |
 
+## io.github.shaddickdev.Origami.Updates1
+
+| Member | Kind | What |
+|---|---|---|
+| `Status()` → `s` | method | Cached GitHub update state as JSON (`installed_commit`, `latest_commit`, `latest_subject`, `available`, `busy`, `notified`, `repo`, `branch`) |
+| `Check(b notify)` → `s` | method | Poll GitHub (using ETag caching) and optionally post an interactive desktop notification with an **Update now** action |
+| `Apply()` → `s` | method | Launch the detached updater (`setsid`) to pull, rebuild, install, and restart `origamid` |
+| `UpdatesChanged(s status_json)` | signal | Emitted after an update check finishes |
+
 ## Origami's bar
 
 While it runs, `origami-bar` owns `io.github.shaddickdev.Origami.Bar` with

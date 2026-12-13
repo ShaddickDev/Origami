@@ -306,6 +306,15 @@ build_and_install_cmake() {
     sudo_prefix
     run_cmd "${SUDO[@]}" cmake --install "$build_dir"
   fi
+  if ((DRY_RUN == 0)) && [[ -d "$src/.git" ]]; then
+    local sha state_dir
+    sha="$(git -C "$src" rev-parse HEAD 2>/dev/null || true)"
+    state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/origami"
+    if [[ -n $sha ]]; then
+      mkdir -p "$state_dir"
+      printf '%s\n' "$sha" >"$state_dir/installed.commit"
+    fi
+  fi
 }
 
 install_arch_prebuilt() {

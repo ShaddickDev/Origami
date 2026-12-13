@@ -32,6 +32,15 @@ omarchy plugin add https://github.com/ShaddickDev/Origami --enable
 (`makepkg -si` there), or run `./install.sh`. Other distros: run `./install.sh`
 or build from source, below.
 
+**Updates:** while `origamid` runs, it checks GitHub `main` periodically (using
+ETag caching) and posts a desktop notification with an **Update now** button
+when a new commit is pushed. You can also check or update from a terminal:
+
+```sh
+origamid update check --notify
+origamid update apply
+```
+
 **Remove it**, along with everything it ever changed:
 
 ```sh

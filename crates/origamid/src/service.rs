@@ -25,7 +25,7 @@
 //!   theme takes a few seconds, and `ThemeApplied(s id, b ok, s error)` says
 //!   how it went.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -1154,6 +1154,49 @@ impl LiquidService {
     ) -> zbus::Result<()>;
 }
 
+struct UpdatesService {
+    active_notify_id: Arc<Mutex<u32>>,
+}
+
+#[interface(name = "io.github.shaddickdev.Origami.Updates1")]
+impl UpdatesService {
+    async fn status(&self) -> fdo::Result<String> {
+        let u = crate::updater::Updater::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        serde_json::to_string(&u.status()).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    async fn check(
+        &self,
+        notify: bool,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<String> {
+        let u = crate::updater::Updater::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        let status = u.check().map_err(|e| fdo::Error::Failed(e.0))?;
+        if notify
+            && status.available
+            && crate::updater::notify_once_async(&status, &self.active_notify_id)
+                .await
+                .is_ok()
+        {
+            let _ = u.mark_notified(&status.latest_commit);
+        }
+        let json = serde_json::to_string(&status).map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        let _ = Self::updates_changed(&emitter, json.clone()).await;
+        Ok(json)
+    }
+
+    async fn apply(&self) -> fdo::Result<String> {
+        let u = crate::updater::Updater::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        u.spawn_apply(true).map_err(|e| fdo::Error::Failed(e.0))
+    }
+
+    #[zbus(signal)]
+    async fn updates_changed(
+        emitter: &SignalEmitter<'_>,
+        status_json: String,
+    ) -> zbus::Result<()>;
+}
+
 pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>) -> Result<()> {
     let dbus = |e: zbus::Error| Error(format!("D-Bus: {e}"));
     let service = CompositorService {
@@ -1161,6 +1204,8 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
     };
     let liquid_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let liquid_served = liquid_busy.clone();
+    let update_notify_id = Arc::new(Mutex::new(0u32));
+    let update_served_id = update_notify_id.clone();
     let builder = match address {
         Some(a) => connection::Builder::address(a),
         None => connection::Builder::session(),
@@ -1177,6 +1222,12 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
                 PATH,
                 LiquidService {
                     busy: liquid_served,
+                },
+            )
+            .serve_at(
+                PATH,
+                UpdatesService {
+                    active_notify_id: update_served_id,
                 },
             )
             .build()
@@ -1209,6 +1260,20 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
     if let Ok(ctx) = Ctx::from_env() {
         let d = Desktop::from_env();
         thread::spawn(move || crate::extras::run(ctx, d));
+    }
+    // Watch GitHub pushes and post an interactive "Update now" notification.
+    if address.is_none() {
+        if let Ok(ctx) = Ctx::from_env() {
+            let updates = emitter.clone();
+            let active_id = update_notify_id.clone();
+            thread::spawn(move || {
+                crate::updater::run_watcher(ctx, active_id, move |status| {
+                    if let Ok(json) = serde_json::to_string(status) {
+                        let _ = zbus::block_on(UpdatesService::updates_changed(&updates, json));
+                    }
+                });
+            });
+        }
     }
     // Without Omarchy, a new Hyprland session starts without Origami's
     // glass and frames: give them to it.

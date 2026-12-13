@@ -37,6 +37,7 @@ pub mod shells;
 pub mod shortcuts;
 pub mod sources;
 pub mod theme_sources;
+pub mod updater;
 pub mod wallpaper_engine;
 pub mod wallpapers;
 

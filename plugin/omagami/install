@@ -82,6 +82,14 @@ fi
 
 install -m 0755 "$root/plugin/omagami/leave" "$state/leave"
 printf '%s\n' "$root" >"$state/plugin"
+if [[ -d "$root/.git" ]]; then
+  sha="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
+  if [[ -n $sha ]]; then
+    origami_state="${XDG_STATE_HOME:-$HOME/.local/state}/origami"
+    mkdir -p "$origami_state"
+    printf '%s\n' "$sha" >"$origami_state/installed.commit"
+  fi
+fi
 
 echo
 echo "Origami is installed. Open it from the app launcher."

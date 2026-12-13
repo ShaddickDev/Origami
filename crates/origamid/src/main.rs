@@ -62,6 +62,7 @@ const USAGE: &str = "usage:
                      omarchytheme.com's themes, or a collection's palettes
   origamid theme install <slug> [--accept-warnings] | uninstall <slug>   with Omarchy
   origamid theme convert base16 <scheme.yaml>   a base16 scheme into an Omarchy theme
+  origamid update status | check [--notify] | apply [--foreground] [--no-notify]   check and apply GitHub updates
   origamid uninstall [--keep-wallpapers] [--keep-themes] [--dry-run]   remove Origami and everything it changed";
 
 fn json(value: &impl serde::Serialize) -> Result<()> {
@@ -93,6 +94,7 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             | ["--version"]
             | ["uninstall", ..]
             | ["module", "list" | "available"]
+            | ["update", ..]
             | ["log"]
     ) && origamid::session::disabled(&Ctx::from_env()?)
     {
@@ -531,6 +533,62 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             Wallpapers::from_env()?.set_account(username, &key)?
         }
         ["wallpaper", "account", "clear"] => Wallpapers::from_env()?.set_account("", "")?,
+        ["update", "status"] => json(&origamid::updater::Updater::from_env()?.status())?,
+        ["update", "check", rest @ ..] => {
+            let mut notify = false;
+            for arg in rest {
+                match *arg {
+                    "--notify" => notify = true,
+                    _ => return Ok(false),
+                }
+            }
+            if notify {
+                // Route through the running daemon so clicking "Update now" on
+                // the notification is caught by its ActionInvoked listener.
+                let via_bus = zbus::block_on(async {
+                    let conn = zbus::Connection::session().await.ok()?;
+                    let proxy = zbus::Proxy::new(
+                        &conn,
+                        origamid::service::BUS_NAME,
+                        origamid::service::PATH,
+                        "io.github.shaddickdev.Origami.Updates1",
+                    )
+                    .await
+                    .ok()?;
+                    proxy.call::<_, _, String>("Check", &(true,)).await.ok()
+                });
+                if let Some(raw) = via_bus {
+                    println!("{raw}");
+                    return Ok(true);
+                }
+            }
+            let u = origamid::updater::Updater::from_env()?;
+            let st = u.check()?;
+            if notify && st.available {
+                let id = std::sync::Arc::new(std::sync::Mutex::new(0u32));
+                if origamid::updater::notify_once(&st, &id).is_ok() {
+                    let _ = u.mark_notified(&st.latest_commit);
+                }
+            }
+            json(&st)?;
+        }
+        ["update", "apply", rest @ ..] => {
+            let mut foreground = false;
+            let mut notify = true;
+            for arg in rest {
+                match *arg {
+                    "--foreground" => foreground = true,
+                    "--no-notify" => notify = false,
+                    _ => return Ok(false),
+                }
+            }
+            let u = origamid::updater::Updater::from_env()?;
+            if foreground {
+                u.apply_foreground(notify)?;
+            } else {
+                println!("{}", u.spawn_apply(notify)?);
+            }
+        }
         _ => return Ok(false),
     }
     Ok(true)
