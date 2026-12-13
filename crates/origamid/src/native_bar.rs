@@ -8,7 +8,7 @@ use crate::{
 use serde_json::json;
 use std::{fs, path::Path};
 
-pub const REVISION: &str = "0.4.1";
+pub const REVISION: &str = "0.5.0";
 
 pub fn revision_fingerprint() -> String {
     let upstream = fs::read_to_string("/usr/share/omarchy/shell/plugins/bar/Bar.qml").unwrap_or_default();
@@ -99,8 +99,9 @@ const SETTINGS: &str = r##"
 const REVEAL: &str = r#"
     Region { id: foldInput; item: foldPill }
     property bool foldRevealed: false
+    property bool foldPanelOpen: false
     property int foldFrozenReserve: 0
-    readonly property bool foldHeld: foldHover.hovered || dragActive || root.foldResizing || root.foldDraggingBar || !!root.activePopout
+    readonly property bool foldHeld: foldHover.hovered || foldPanelOpen || dragActive || root.foldResizing || root.foldDraggingBar || !!root.activePopout
     onFoldHeldChanged: {
       if (foldHeld) { foldDelay.stop(); foldRevealed = true }
       else foldDelay.restart()
@@ -319,6 +320,7 @@ fn style(source: &str) -> String {
           }}
         }}"#), 1)
         .replacen("id: barStrip\n", &format!("id: barStrip\n{}{}", INTERACTIVE_HANDLES, include_str!("Island.qml")), 1)
+        .replacen("    PopupWindow {\n      id: tooltipWindow", &format!("{}\n    PopupWindow {{\n      id: tooltipWindow", include_str!("IslandPanel.qml")), 1)
         .replacen("id: root\n", &format!("id: root\n{SETTINGS}{}", include_str!("FoldChoice.qml")), 1)
         .replacen("id: barWindow\n", &format!("id: barWindow\n{REVEAL}"), 1)
         .replace(
