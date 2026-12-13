@@ -390,16 +390,56 @@ impl Wallpapers {
 
     /// One page of a search; an empty query lists them all.
     pub fn search(&self, query: &str, sort: Sort, page: u32, seed: Option<&str>) -> Result<Page> {
+        self.search_filtered(query, sort, page, seed, "111", "", "", "")
+    }
+
+    /// One page of a Wallhaven search with optional categories (3-bit string like "111"),
+    /// minimum resolution ("1920x1080"), aspect ratio ("16x9"), and hex color ("336699").
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        sort: Sort,
+        page: u32,
+        seed: Option<&str>,
+        categories: &str,
+        atleast: &str,
+        ratios: &str,
+        color: &str,
+    ) -> Result<Page> {
         if query.chars().count() > 200 {
             return fail("that search is too long");
         }
+        let cats = if categories.len() == 3 && categories.bytes().all(|b| b == b'0' || b == b'1') && categories != "000" {
+            categories
+        } else {
+            "111"
+        };
         let mut url = format!(
-            "{API}/search?categories=111&purity=100&{}&page={}",
+            "{API}/search?categories={cats}&purity=100&{}&page={}",
             sort.query(),
             page.max(1)
         );
         if !query.trim().is_empty() {
             url.push_str(&format!("&q={}", encode(query.trim())));
+        }
+        if !atleast.is_empty()
+            && atleast
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'x')
+        {
+            url.push_str(&format!("&atleast={atleast}"));
+        }
+        if !ratios.is_empty()
+            && ratios
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'x' || b == b',')
+        {
+            url.push_str(&format!("&ratios={ratios}"));
+        }
+        let clean_color = color.trim().trim_start_matches('#');
+        if clean_color.len() == 6 && clean_color.bytes().all(|b| b.is_ascii_hexdigit()) {
+            url.push_str(&format!("&colors={}", clean_color.to_ascii_lowercase()));
         }
         if let Some(seed) =
             seed.filter(|s| s.len() <= 16 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
@@ -634,6 +674,26 @@ impl Wallpapers {
                     }
                     "openverse" if crate::moving::valid_uuid(&id) => {
                         crate::moving::page(source, &id)
+                    }
+                    "steamwe"
+                        if !id.is_empty()
+                            && id.len() <= 64
+                            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') =>
+                    {
+                        format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}")
+                    }
+                    "reddit"
+                        if (3..=16).contains(&id.len())
+                            && id.bytes().all(|b| b.is_ascii_alphanumeric()) =>
+                    {
+                        format!("https://redd.it/{id}")
+                    }
+                    s if s.starts_with("custom_")
+                        && !id.is_empty()
+                        && id.len() <= 64
+                        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
+                    {
+                        String::new()
                     }
                     _ => return None,
                 };

@@ -5,6 +5,7 @@
 class HelpOverlay;
 class OrigamiClient;
 class PageStack;
+class PaperButton;
 class Rail;
 class Settings;
 class Catalog;
@@ -50,17 +51,20 @@ public slots:
 
 protected:
     void paintEvent(QPaintEvent *) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     void applyPalette();
     void build();
+    void placeSearchButton();
 
     Settings *m_settings;
     OrigamiClient *m_client;
-    Rail *m_rail;
-    PageStack *m_pages;
-    Toast *m_toast;
-    HelpOverlay *m_help;
+    Rail *m_rail = nullptr;
+    PageStack *m_pages = nullptr;
+    PaperButton *m_searchBtn = nullptr;
+    Toast *m_toast = nullptr;
+    HelpOverlay *m_help = nullptr;
     QStringList m_ids;
     bool m_quiet = false;
     // The theme to go back to when the last thing done was putting one on.

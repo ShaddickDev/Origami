@@ -20,6 +20,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,9 @@ use serde_json::Value;
 use crate::ctx::Ctx;
 use crate::desktop::{find_in_path, Desktop};
 use crate::error::{fail, At, Error, Result};
+
+/// Serializes state-file reads/writes and syncs across `ColorsService` and `follow`.
+static STATE_LOCK: Mutex<()> = Mutex::new(());
 
 pub const THEME: &str = "origami-wallpaper";
 
@@ -167,6 +171,134 @@ fn harmonized(hue: f64, accent: f64, light: bool) -> String {
     to_hex(from_hsl(hue + lean, 0.60, l))
 }
 
+fn mix_rgb(a: (f64, f64, f64), b: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
+    let t = t.clamp(0.0, 1.0);
+    (
+        a.0 + (b.0 - a.0) * t,
+        a.1 + (b.1 - a.1) * t,
+        a.2 + (b.2 - a.2) * t,
+    )
+}
+
+fn mix_hex(a: &str, b: &str, t: f64) -> String {
+    let ca = hex(a).unwrap_or((0.1, 0.1, 0.1));
+    let cb = hex(b).unwrap_or((0.9, 0.9, 0.9));
+    to_hex(mix_rgb(ca, cb, t))
+}
+
+fn brighten(color: &str, light: bool) -> String {
+    let target = if light { "#000000" } else { "#ffffff" };
+    mix_hex(color, target, if light { 0.16 } else { 0.22 })
+}
+
+/// Fills in every canonical Omarchy `colors.toml` semantic key from whatever
+/// subset (Matugen, Base16, Noctalia, or user-picked core roles) is present.
+pub fn complete_palette(
+    base: &BTreeMap<String, String>,
+    light: bool,
+) -> BTreeMap<String, String> {
+    let mut p = base.clone();
+    p.insert("mode".into(), if light { "light" } else { "dark" }.into());
+
+    let get = |m: &BTreeMap<String, String>, keys: &[&str], fallback: &str| -> String {
+        for k in keys {
+            if let Some(v) = m.get(*k) {
+                if hex(v).is_some() {
+                    return v.to_ascii_lowercase();
+                }
+            }
+        }
+        fallback.to_string()
+    };
+
+    let bg = get(&p, &["background", "color0"], if light { "#f5f5f7" } else { "#14161b" });
+    let fg = get(&p, &["foreground", "color7"], if light { "#181a20" } else { "#e6e9ef" });
+    let accent = get(&p, &["accent", "color4"], if light { "#2463eb" } else { "#7aa2f7" });
+    let dark_bg = get(
+        &p,
+        &["dark_background"],
+        &mix_hex(&bg, if light { "#d8dce6" } else { "#000000" }, if light { 0.35 } else { 0.28 }),
+    );
+    let darker_bg = get(
+        &p,
+        &["darker_background"],
+        &mix_hex(&dark_bg, if light { "#c8cdd8" } else { "#000000" }, if light { 0.30 } else { 0.35 }),
+    );
+    let lighter_bg = get(
+        &p,
+        &["lighter_background", "color8"],
+        &mix_hex(&bg, &fg, if light { 0.08 } else { 0.12 }),
+    );
+    let dark_fg = get(&p, &["dark_foreground"], &mix_hex(&fg, &bg, 0.26));
+    let light_fg = get(
+        &p,
+        &["light_foreground"],
+        &mix_hex(&fg, if light { "#000000" } else { "#ffffff" }, 0.14),
+    );
+    let bright_fg = get(
+        &p,
+        &["bright_foreground", "color15"],
+        &mix_hex(&fg, if light { "#000000" } else { "#ffffff" }, 0.32),
+    );
+    let selection = get(
+        &p,
+        &["selection", "selection_background"],
+        &mix_hex(&bg, &accent, 0.28),
+    );
+    let sel_fg = get(&p, &["selection_foreground"], &fg);
+    let muted = get(&p, &["muted", "color8"], &mix_hex(&bg, &fg, 0.48));
+
+    let accent_hue = hue_of(hex(&accent).unwrap_or((0.5, 0.5, 0.5)));
+    let red = get(&p, &["red", "color1"], &harmonized(4.0, accent_hue, light));
+    let orange = get(&p, &["orange"], &harmonized(28.0, accent_hue, light));
+    let yellow = get(&p, &["yellow", "color3"], &harmonized(48.0, accent_hue, light));
+    let green = get(&p, &["green", "color2"], &harmonized(128.0, accent_hue, light));
+    let cyan = get(&p, &["cyan", "color6"], &harmonized(185.0, accent_hue, light));
+    let blue = get(&p, &["blue", "color4"], &harmonized(218.0, accent_hue, light));
+    let magenta = get(&p, &["magenta", "color5"], &harmonized(295.0, accent_hue, light));
+    let brown = get(&p, &["brown"], &mix_hex(&orange, &bg, 0.35));
+
+    let bright_red = get(&p, &["bright_red", "color9"], &brighten(&red, light));
+    let bright_yellow = get(&p, &["bright_yellow", "color11"], &brighten(&yellow, light));
+    let bright_green = get(&p, &["bright_green", "color10"], &brighten(&green, light));
+    let bright_cyan = get(&p, &["bright_cyan", "color14"], &brighten(&cyan, light));
+    let bright_blue = get(&p, &["bright_blue", "color12"], &brighten(&blue, light));
+    let bright_magenta = get(&p, &["bright_magenta", "color13"], &brighten(&magenta, light));
+
+    for (k, v) in [
+        ("background", bg),
+        ("dark_background", dark_bg),
+        ("darker_background", darker_bg),
+        ("lighter_background", lighter_bg),
+        ("foreground", fg),
+        ("dark_foreground", dark_fg),
+        ("light_foreground", light_fg),
+        ("bright_foreground", bright_fg),
+        ("accent", accent),
+        ("selection", selection.clone()),
+        ("selection_background", selection),
+        ("selection_foreground", sel_fg),
+        ("muted", muted),
+        ("red", red),
+        ("orange", orange),
+        ("yellow", yellow),
+        ("green", green),
+        ("cyan", cyan),
+        ("blue", blue),
+        ("magenta", magenta),
+        ("brown", brown),
+        ("bright_red", bright_red),
+        ("bright_yellow", bright_yellow),
+        ("bright_green", bright_green),
+        ("bright_cyan", bright_cyan),
+        ("bright_blue", bright_blue),
+        ("bright_magenta", bright_magenta),
+    ] {
+        p.insert(k.into(), v);
+    }
+    p
+}
+
 /// Matugen's roles → an Omarchy colors.toml palette.
 pub fn palette_from(matugen_json: &Value, light: bool) -> Result<BTreeMap<String, String>> {
     let scheme = if light { "light" } else { "dark" };
@@ -205,7 +337,7 @@ pub fn palette_from(matugen_json: &Value, light: bool) -> Result<BTreeMap<String
     ] {
         p.insert(key.to_string(), harmonized(hue, accent, light));
     }
-    Ok(p)
+    Ok(complete_palette(&p, light))
 }
 
 fn toml_text(p: &BTreeMap<String, String>) -> String {
@@ -250,7 +382,85 @@ impl Colors {
     fn save(&self, r: &Remembered) -> Result<()> {
         fs::create_dir_all(&self.ctx.state).at(&self.ctx.state)?;
         let f = self.state_file();
-        fs::write(&f, serde_json::to_vec_pretty(r)?).at(&f)
+        let bytes = serde_json::to_vec_pretty(r)?;
+        crate::fsx::write_atomic(&f, &bytes, 0o600)
+    }
+
+    /// Installs `matugen` automatically via `pkexec pacman -S --needed --noconfirm matugen`
+    /// when missing, and records `installed_matugen = true` so Origami can safely
+    /// remove it later without touching user-installed packages.
+    pub fn ensure_matugen(&self) -> Result<bool> {
+        if matugen().is_some() {
+            return Ok(false);
+        }
+        if env::var_os("ORIGAMI_MATUGEN").is_some() || env::var_os("ORIGAMI_OMARCHY_LOG").is_some()
+        {
+            return fail("wallpaper colours need Matugen, which isn't installed");
+        }
+        let pkexec = find_in_path("pkexec")
+            .ok_or_else(|| Error("installing Matugen needs pkexec".into()))?;
+        let pacman = find_in_path("pacman")
+            .ok_or_else(|| Error("installing Matugen needs pacman".into()))?;
+        let out = Command::new(pkexec)
+            .arg(pacman)
+            .args(["-S", "--needed", "--noconfirm", "matugen"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| Error(format!("could not run pkexec pacman for matugen: {e}")))?;
+        if !out.status.success() || matugen().is_none() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return fail(if err.is_empty() {
+                "could not install matugen automatically".into()
+            } else {
+                format!("could not install matugen: {err}")
+            });
+        }
+        let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut r = self.load();
+        r.installed_matugen = true;
+        self.save(&r)?;
+        Ok(true)
+    }
+
+    /// Safely removes `matugen` when Origami installed it and wallpaper colours
+    /// are no longer active (or user explicitly asks to remove Origami's copy).
+    pub fn remove_matugen(&self) -> Result<bool> {
+        let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut r = self.load();
+        if !r.installed_matugen {
+            return Ok(false);
+        }
+        if matugen().is_none() {
+            r.installed_matugen = false;
+            self.save(&r)?;
+            return Ok(true);
+        }
+        let pkexec = find_in_path("pkexec")
+            .ok_or_else(|| Error("removing Matugen needs pkexec".into()))?;
+        let pacman = find_in_path("pacman")
+            .ok_or_else(|| Error("removing Matugen needs pacman".into()))?;
+        let out = Command::new(pkexec)
+            .arg(pacman)
+            .args(["-Rs", "--noconfirm", "matugen"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| Error(format!("could not run pkexec pacman to remove matugen: {e}")))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return fail(if err.is_empty() {
+                "could not remove matugen".into()
+            } else {
+                format!("could not remove matugen: {err}")
+            });
+        }
+        r.installed_matugen = false;
+        self.save(&r)?;
+        Ok(true)
+    }
+
+    /// Whether Origami installed `matugen` itself (eligible for safe removal).
+    pub fn installed_by_origami(&self) -> bool {
+        self.load().installed_matugen
     }
 
     pub fn status(&self) -> Status {
@@ -274,23 +484,48 @@ impl Colors {
 
     /// Makes a palette from a picture.
     pub fn palette(&self, picture: &Path, light: bool) -> Result<BTreeMap<String, String>> {
+        self.palette_with_options(picture, light, "tonal-spot", 0)
+    }
+
+    /// Makes a palette from a picture with selectable Matugen scheme and seed index.
+    pub fn palette_with_options(
+        &self,
+        picture: &Path,
+        light: bool,
+        scheme: &str,
+        source_index: u8,
+    ) -> Result<BTreeMap<String, String>> {
         let matugen = matugen()
             .ok_or_else(|| Error("wallpaper colours need Matugen, which isn't installed".into()))?;
+        let scheme_flag = match scheme {
+            "vibrant" => "scheme-vibrant",
+            "fidelity" => "scheme-fidelity",
+            "neutral" => "scheme-neutral",
+            "content" => "scheme-content",
+            "monochrome" => "scheme-monochrome",
+            "expressive" => "scheme-expressive",
+            "fruit-salad" => "scheme-fruit-salad",
+            "rainbow" => "scheme-rainbow",
+            _ => "scheme-tonal-spot",
+        };
+        let idx = source_index.min(3).to_string();
         // An empty config, so the user's own Matugen templates never run.
         fs::create_dir_all(&self.ctx.cache).at(&self.ctx.cache)?;
         let config = self.ctx.cache.join("matugen.toml");
-        fs::write(&config, "[config]\n").at(&config)?;
+        crate::fsx::write_atomic(&config, b"[config]\n", 0o644)?;
         let mut child = Command::new(matugen)
             .arg("image")
             .arg(picture)
             .args([
                 "--mode",
                 if light { "light" } else { "dark" },
+                "--type",
+                scheme_flag,
                 "--json",
                 "hex",
                 "--dry-run",
                 "--source-color-index",
-                "0",
+                &idx,
                 "--config",
             ])
             .arg(&config)
@@ -331,6 +566,7 @@ impl Colors {
     /// Turns wallpaper colours off, or on for Origami or everything. `got`
     /// names packages the app just installed for it (matugen).
     pub fn set_mode(&self, mode: Mode, got: &[String]) -> Result<Vec<String>> {
+        let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut r = self.load();
         if got.iter().any(|g| g == "matugen") {
             r.installed_matugen = true;
@@ -357,7 +593,7 @@ impl Colors {
             report.push("wallpaper colours are off".into());
             return Ok(report);
         }
-        report.extend(self.sync(true)?);
+        report.extend(self.sync_locked(true)?);
         Ok(report)
     }
 
@@ -381,6 +617,11 @@ impl Colors {
 
     /// Remakes the palette if the wallpaper changed (or always, with `force`).
     pub fn sync(&self, force: bool) -> Result<Vec<String>> {
+        let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        self.sync_locked(force)
+    }
+
+    fn sync_locked(&self, force: bool) -> Result<Vec<String>> {
         let mut r = self.load();
         if r.mode == Mode::Off || matugen().is_none() {
             return Ok(Vec::new());
@@ -429,15 +670,13 @@ impl Colors {
         match r.mode {
             Mode::Origami => {
                 let f = self.published();
-                let tmp = f.with_extension("tmp");
-                fs::write(&tmp, &text).at(&tmp)?;
-                fs::rename(&tmp, &f).at(&f)?;
+                crate::fsx::write_atomic(&f, text.as_bytes(), 0o644)?;
                 Ok(vec![format!("colours from {}", self.ctx.show(&picture))])
             }
             Mode::Everything => {
                 let dir = self.theme_dir();
                 fs::create_dir_all(&dir).at(&dir)?;
-                fs::write(dir.join("colors.toml"), &text).at(&dir)?;
+                crate::fsx::write_atomic(&dir.join("colors.toml"), text.as_bytes(), 0o644)?;
                 if !r.applied {
                     self.link_backgrounds(r.previous_theme.as_deref(), &picture)?;
                 }
@@ -507,6 +746,17 @@ pub fn follow(home: &Path, colors: &dyn Fn() -> Result<Colors>, changed: &dyn Fn
     use rustix::event::{poll, PollFd, PollFlags};
     use rustix::fs::inotify;
     let current = home.join(".local/state/omarchy/current");
+    let settle = rustix::event::Timespec {
+        tv_sec: 0,
+        tv_nsec: 120_000_000,
+    };
+    let flags = inotify::WatchFlags::CREATE
+        | inotify::WatchFlags::MOVED_TO
+        | inotify::WatchFlags::CLOSE_WRITE
+        | inotify::WatchFlags::DELETE_SELF
+        | inotify::WatchFlags::MOVE_SELF;
+    let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
+
     loop {
         let Ok(fd) = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)
         else {
@@ -520,49 +770,51 @@ pub fn follow(home: &Path, colors: &dyn Fn() -> Result<Colors>, changed: &dyn Fn
             }
         }
         let there = watched == current;
-        let flags = inotify::WatchFlags::CREATE
-            | inotify::WatchFlags::MOVED_TO
-            | inotify::WatchFlags::CLOSE_WRITE
-            | inotify::WatchFlags::DELETE_SELF
-            | inotify::WatchFlags::MOVE_SELF;
         if inotify::add_watch(&fd, &watched, flags).is_err() {
             return;
         }
-        let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
-        // Waits for a change, then lets a burst (a theme switch writes many
-        // files) settle before remaking once.
-        let wait = |timeout: Option<&rustix::event::Timespec>| -> bool {
-            let mut fds = [PollFd::new(&fd, PollFlags::IN)];
-            matches!(poll(&mut fds, timeout), Ok(n) if n > 0)
-        };
-        let mut relevant = false;
-        let settle = rustix::event::Timespec {
-            tv_sec: 0,
-            tv_nsec: 400_000_000,
-        };
-        if !wait(None) {
-            continue;
-        }
+        // Keep this inotify fd alive across bursts so events arriving during
+        // `c.sync(false)` stay queued in the kernel and are never dropped.
         loop {
-            let mut reader = inotify::Reader::new(&fd, &mut buf);
-            while let Ok(e) = reader.next() {
-                let name = e
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                if !there || matches!(name.as_str(), "background" | "theme.name" | "theme") {
-                    relevant = true;
+            let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+            if !matches!(poll(&mut fds, None), Ok(n) if n > 0) {
+                continue;
+            }
+            let mut relevant = false;
+            let mut rearm = false;
+            loop {
+                let mut reader = inotify::Reader::new(&fd, &mut buf);
+                while let Ok(e) = reader.next() {
+                    let ev_flags = e.events();
+                    if ev_flags.intersects(
+                        inotify::ReadFlags::DELETE_SELF
+                            | inotify::ReadFlags::MOVE_SELF
+                            | inotify::ReadFlags::IGNORED,
+                    ) {
+                        rearm = true;
+                    }
+                    let name = e
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    if !there || matches!(name.as_str(), "background" | "theme.name" | "theme") {
+                        relevant = true;
+                    }
+                }
+                let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+                if !matches!(poll(&mut fds, Some(&settle)), Ok(n) if n > 0) {
+                    break;
                 }
             }
-            if !wait(Some(&settle)) {
+            if there && relevant {
+                if let Ok(c) = colors() {
+                    if c.sync(false).is_ok_and(|r| !r.is_empty()) {
+                        changed();
+                    }
+                }
+            }
+            if rearm || (!there && current.exists()) {
                 break;
-            }
-        }
-        if there && relevant {
-            if let Ok(c) = colors() {
-                if c.sync(false).is_ok_and(|r| !r.is_empty()) {
-                    changed();
-                }
             }
         }
     }

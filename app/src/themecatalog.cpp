@@ -64,11 +64,14 @@ void CatalogTile::paintEvent(QPaintEvent *) {
         // No preview: the theme's own background, a band of its palette,
         // and a sample of its text.
         p.fillRect(r, m_theme.color("background", st.paperHi()));
-        const char *keys[] = {"accent", "color1", "color2", "color3", "color4", "color5"};
+        const char *semantic[] = {"accent", "red", "green", "yellow", "blue", "magenta"};
+        const char *legacy[] = {"accent", "color1", "color2", "color3", "color4", "color5"};
         const qreal bw = r.width() / 6;
-        for (int k = 0; k < 6; ++k)
+        for (int k = 0; k < 6; ++k) {
+            const QColor fallback = m_theme.color(legacy[k], m_theme.color("accent", st.accent()));
             p.fillRect(QRectF(r.left() + k * bw, r.bottom() - 26 - r.height() * 0.22, bw + 1, r.height() * 0.22),
-                       m_theme.color(keys[k], m_theme.color("accent", st.accent())));
+                       m_theme.color(semantic[k], fallback));
+        }
         p.setPen(m_theme.color("foreground", st.ink()));
         p.setFont(st.font(24, QFont::Bold));
         p.drawText(QRectF(r.left(), r.top(), r.width(), r.height() * 0.5), Qt::AlignCenter, QStringLiteral("Aa"));
@@ -123,6 +126,16 @@ ThemeCatalog::ThemeCatalog(OrigamiClient *client, QWidget *parent) : QWidget(par
     m_sources->setAccessibleName(tr("Where from"));
     m_sources->hide();
     row->addWidget(m_sources);
+    auto *refreshBtn = new PaperButton(tr("Refresh"), false, this);
+    connect(refreshBtn, &PaperButton::clicked, this, [this] {
+        m_page = 1;
+        m_status->setText(tr("Refreshing catalog…"));
+        if (m_source.isEmpty())
+            m_client->searchCatalog(m_field->text().trimmed(), m_hues->current(), 1, true);
+        else
+            m_client->searchPalettes(m_source, m_field->text().trimmed(), m_hues->current(), 1);
+    });
+    row->addWidget(refreshBtn);
     col->addLayout(row);
     connect(m_sources, &ChipRow::picked, this, [this](const QString &id) {
         m_source = id;

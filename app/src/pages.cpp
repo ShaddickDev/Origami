@@ -1,5 +1,6 @@
 #include "pages.h"
 
+#include <QDesktopServices>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QPainter>
@@ -12,6 +13,7 @@
 #include <QSignalBlocker>
 #include <QtMath>
 #include <QTime>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <pwd.h>
 #include <unistd.h>
@@ -35,8 +37,10 @@
 #include "ownlayouts.h"
 #include "solidapps.h"
 #include "themecatalog.h"
+#include "themestudio.h"
 #include "wallpaperpage.h"
 #include "wallpaperlibrary.h"
+#include "wallpapersources.h"
 #include "specimen.h"
 #include "stage.h"
 #include "style.h"
@@ -590,18 +594,89 @@ QWidget *barTabBody(Settings *s, OrigamiClient *client) {
     placer->setMinimumHeight(240);
     placer->setEdge(s->text("bar.position"));
     placer->setBarStyle(s->text("bar.style"));
+    placer->setBarWidth(s->intValue("bar.width"));
+    placer->setBarThickness(s->intValue("bar.thickness"));
+    placer->setIslandOffset(s->intValue("bar.islandOffset"));
     QObject::connect(placer, &BarPlacer::placed, s, [s](const QString &edge) { s->set("bar.position", edge); });
+    QObject::connect(placer, &BarPlacer::islandOffsetChanged, s, [s](int off) { s->set("bar.islandOffset", off); });
     QObject::connect(s, &Settings::changed, placer, [placer, s](const QString &k) {
         if (k == "bar.position")
             placer->setEdge(s->text(k));
         if (k == "bar.style")
             placer->setBarStyle(s->text(k));
+        if (k == "bar.width")
+            placer->setBarWidth(s->intValue(k));
+        if (k == "bar.thickness")
+            placer->setBarThickness(s->intValue(k));
+        if (k == "bar.islandOffset")
+            placer->setIslandOffset(s->intValue(k));
     });
-    col->addWidget(section(Pages::tr("Position"), placer, Pages::tr("Grab the bar and drop it on any edge.")));
+    col->addWidget(section(Pages::tr("Position"), placer,
+                           Pages::tr("Grab the bar and drop it on any edge, or drag empty space and edges directly on your desktop bar (double-click an edge grip to reset).")));
 
     auto *autohide = new FoldRow(Pages::tr("Tuck the bar away"), Pages::tr("It slides out of sight until the pointer reaches its edge."));
     bindFold(autohide->fold(), s, "bar.autohide");
     col->addWidget(autohide);
+
+    // Geometry & behavior controls shared across Omarchy's native bar and the standalone bar.
+    auto *tune = new QWidget;
+    auto *tuneCol = new QVBoxLayout(tune);
+    tuneCol->setContentsMargins(0, 0, 0, 0);
+    tuneCol->setSpacing(10);
+
+    auto *dials = new QHBoxLayout;
+    dials->setSpacing(14);
+    auto *widthDial = new DialCard(Pages::tr("Bar length"));
+    bindDial(widthDial->dial(), s, "bar.width", QStringLiteral("%"));
+    auto *thickDial = new DialCard(Pages::tr("Bar size"));
+    bindDial(thickDial->dial(), s, "bar.thickness", QStringLiteral(" px"));
+    auto *gapDial = new DialCard(Pages::tr("Edge gap"));
+    bindDial(gapDial->dial(), s, "bar.gap", QStringLiteral(" px"));
+    dials->addWidget(widthDial, 1);
+    dials->addWidget(thickDial, 1);
+    dials->addWidget(gapDial, 1);
+    tuneCol->addLayout(dials);
+
+    auto *dials2 = new QHBoxLayout;
+    dials2->setSpacing(14);
+    auto *roundDial = new DialCard(Pages::tr("Corner roundness"));
+    bindDial(roundDial->dial(), s, "bar.roundness", QStringLiteral("%"));
+    auto *islandPosDial = new DialCard(Pages::tr("Island position"));
+    bindDial(islandPosDial->dial(), s, "bar.islandOffset", QStringLiteral("%"));
+    dials2->addWidget(roundDial, 1);
+    dials2->addWidget(islandPosDial, 1);
+    tuneCol->addLayout(dials2);
+
+    auto *activities = new FoldRow(Pages::tr("Island live activities"),
+                                   Pages::tr("Show compact album art, equalizer, volume and now-playing banners right inside the Notch Island."));
+    bindFold(activities->fold(), s, "bar.islandActivities");
+    tuneCol->addWidget(activities);
+
+    auto *clock24 = new FoldRow(Pages::tr("24-hour clock"),
+                                Pages::tr("Use 24-hour time on the bar and Island pill instead of AM/PM."));
+    bindFold(clock24->fold(), s, "bar.clock24h");
+    tuneCol->addWidget(clock24);
+
+    auto *showTitle = new FoldRow(Pages::tr("Focused window title"),
+                                  Pages::tr("Show the active window title on Origami's standalone bar."));
+    bindFold(showTitle->fold(), s, "bar.showTitle");
+    tuneCol->addWidget(showTitle);
+
+    const auto syncBarOptions = [s, widthDial, gapDial, roundDial, islandPosDial, activities] {
+        const QString st = s->text("bar.style");
+        widthDial->setVisible(st == "floating");
+        gapDial->setVisible(st == "floating");
+        roundDial->setVisible(st == "floating");
+        islandPosDial->setVisible(st == "island");
+        activities->setVisible(st == "island");
+    };
+    syncBarOptions();
+    QObject::connect(s, &Settings::changed, tune, [syncBarOptions](const QString &k) {
+        if (k == "bar.style")
+            syncBarOptions();
+    });
+    col->addWidget(section(Pages::tr("Bar details"), tune,
+                           Pages::tr("Drag any edge directly on the live bar to resize thickness or length, drag empty space to move edges, or scroll the Island to switch workspaces.")));
     return body;
 }
 
@@ -831,16 +906,63 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
     auto *blur = slider("glass.blur", Pages::tr("Blur"), {});
     auto *bend = slider("glass.refraction", Pages::tr("Refraction"), "%");
     auto *shine = slider("glass.highlights", Pages::tr("Highlights"), "%");
+    auto *disp = slider("glass.dispersion", Pages::tr("Dispersion"), "%");
+    auto *depth = slider("glass.depth", Pages::tr("Rim depth"), " px");
+    auto *tint = slider("glass.tint", Pages::tr("Glass tint"), "%");
     controls->addStretch();
+    auto *presetBar = new QHBoxLayout;
+    presetBar->setSpacing(6);
+    auto *presets = new ChipRow;
+    presets->setObjectName("glassPresets");
+    presets->setAccessibleName(Pages::tr("Liquid glass presets"));
+    presets->setChips({{"apple", Pages::tr("Apple Liquid")}, {"crystal", Pages::tr("Crystal")}, {"tinted", Pages::tr("Tinted")}});
+    QObject::connect(presets, &ChipRow::picked, body, [s](const QString &id) {
+        s->set("glass.style", "liquid");
+        if (id == "apple") {
+            s->set("glass.opacity", 78);
+            s->set("glass.blur", 12);
+            s->set("glass.refraction", 70);
+            s->set("glass.highlights", 90);
+            s->set("glass.dispersion", 48);
+            s->set("glass.depth", 18);
+            s->set("glass.tint", 16);
+            s->set("glass.adaptiveFrost", true);
+        } else if (id == "crystal") {
+            s->set("glass.opacity", 72);
+            s->set("glass.blur", 6);
+            s->set("glass.refraction", 82);
+            s->set("glass.highlights", 96);
+            s->set("glass.dispersion", 65);
+            s->set("glass.depth", 22);
+            s->set("glass.tint", 8);
+            s->set("glass.adaptiveFrost", true);
+        } else if (id == "tinted") {
+            s->set("glass.opacity", 86);
+            s->set("glass.blur", 18);
+            s->set("glass.refraction", 52);
+            s->set("glass.highlights", 76);
+            s->set("glass.dispersion", 30);
+            s->set("glass.depth", 14);
+            s->set("glass.tint", 38);
+            s->set("glass.adaptiveFrost", true);
+        }
+    });
+    presetBar->addWidget(presets);
+    presetBar->addStretch();
     auto *reset = new PaperButton(Pages::tr("Reset sliders"), false, body);
     QObject::connect(reset, &PaperButton::clicked, body, [=] {
         for (const auto &spec : Settings::specs())
             if (auto *bar = body->findChild<QSlider *>(spec.key); bar && bar->isVisible())
                 bar->setValue(spec.fallback.toInt());
     });
-    controls->addWidget(reset, 0, Qt::AlignLeft);
+    presetBar->addWidget(reset);
+    controls->addLayout(presetBar);
     row->addLayout(controls, 2);
     col->addLayout(row);
+    auto *adaptiveFrost = new FoldRow(Pages::tr("Adaptive frost"),
+                                      Pages::tr("Stay clear over the wallpaper and frost automatically over overlapping windows."));
+    bindFold(adaptiveFrost->fold(), s, "glass.adaptiveFrost");
+    col->addWidget(adaptiveFrost);
     auto *hint = new Ink({}, 13, QFont::Normal, Ink::Soft);
     hint->setWordWrap(true);
     col->addWidget(hint);
@@ -856,12 +978,18 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
         blur->setVisible(kind != "clear");
         bend->setVisible(lens);
         shine->setVisible(lens);
+        disp->setVisible(lens);
+        depth->setVisible(lens);
+        tint->setVisible(lens);
+        presets->setVisible(lens);
+        adaptiveFrost->setVisible(lens);
         liquid->setVisible(lens && !client->liquid().state.isEmpty());
-        hint->setText(lens ? Pages::tr("Drag the pane to see how its edges bend light. Highlights control the reflection.")
+        hint->setText(lens ? Pages::tr("Drag the pane to see how its curved meniscus bends sharp detail and catches light.")
                            : kind == "clear" ? Pages::tr("Clear keeps the background sharp. Raise opacity for stronger contrast.")
                                              : Pages::tr("Drag the pane across the background to check readability at this blur level."));
         preview->setGlass(true, kind, s->intValue("glass.blur"), s->intValue("glass.opacity"),
-                          s->intValue("glass.refraction"), s->intValue("glass.highlights"));
+                          s->intValue("glass.refraction"), s->intValue("glass.highlights"),
+                          s->intValue("glass.dispersion"), s->intValue("glass.depth"), s->intValue("glass.tint"));
     };
     refresh();
     QObject::connect(client, &OrigamiClient::liquidChanged, body, refresh);
@@ -945,13 +1073,38 @@ QWidget *Pages::activeTabWidget(QWidget *pageWidget) {
 }
 
 QWidget *Pages::appearance(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
-    return tabbedPage(tr("Themes"),
-                      tr("Choose a desktop theme or customise its colours, fonts and transparency."),
-                      {{"themes", tr("Installed"), themesTabBody(client)},
-                       {"browse", tr("Browse"), browseThemes(s, say, client)},
-                       {"schedule", tr("Switching"), themeOptions(s, client)},
-                       {"colours", tr("Colours & fonts"), coloursTabBody(s, client, say)},
-                       {"glass", tr("Glass"), glassTabBody(s, client, say)}});
+    auto *studio = new ThemeStudio(client);
+    QObject::connect(studio, &ThemeStudio::said, studio, say);
+
+    auto *installed = themesTabBody(client);
+    auto *installedCol = qobject_cast<QVBoxLayout *>(installed->layout());
+    auto *studioBar = new QWidget;
+    auto *barRow = new QHBoxLayout(studioBar);
+    barRow->setContentsMargins(0, 0, 0, 0);
+    barRow->setSpacing(10);
+    auto *newBtn = new PaperButton(tr("Create custom theme"), true, studioBar);
+    auto *editCurBtn = new PaperButton(tr("Edit current in Studio"), false, studioBar);
+    barRow->addWidget(newBtn);
+    barRow->addWidget(editCurBtn);
+    barRow->addStretch();
+    installedCol->addWidget(studioBar);
+
+    QWidget *pg = tabbedPage(tr("Themes"),
+                             tr("Choose a desktop theme, craft your own in Studio, or customise colours and Liquid Glass."),
+                             {{"themes", tr("Installed"), installed},
+                              {"browse", tr("Browse"), browseThemes(s, say, client)},
+                              {"studio", tr("Studio"), studio},
+                              {"schedule", tr("Switching"), themeOptions(s, client)},
+                              {"colours", tr("Colours & fonts"), coloursTabBody(s, client, say)},
+                              {"glass", tr("Glass"), glassTabBody(s, client, say)}});
+    QObject::connect(newBtn, &PaperButton::clicked, pg, [pg] { Pages::selectTab(pg, QStringLiteral("studio")); });
+    QObject::connect(editCurBtn, &PaperButton::clicked, pg, [pg, studio, client] {
+        Pages::selectTab(pg, QStringLiteral("studio"));
+        const QString cur = client->themes().current;
+        if (!cur.isEmpty())
+            studio->loadTheme(cur);
+    });
+    return pg;
 }
 
 QWidget *Pages::desktop(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
@@ -1063,40 +1216,75 @@ QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::functio
 QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *library = new WallpaperLibrary(client);
     QObject::connect(library, &WallpaperLibrary::said, library, say);
-    auto *pictures = new QWidget;
-    auto *picCol = new QVBoxLayout(pictures);
-    picCol->setContentsMargins(0, 0, 0, 0);
-    picCol->setSpacing(14);
-    auto *browser = new WallpaperBrowser(client);
-    QObject::connect(browser, &WallpaperBrowser::said, browser, say);
-    picCol->addWidget(browser, 1);
+
+    auto *discover = new UnifiedDiscoverView(client);
+    QObject::connect(discover, &UnifiedDiscoverView::said, discover, say);
+
+    auto *sources = new WallpaperSourcesView(client);
+    QObject::connect(sources, &WallpaperSourcesView::said, sources, say);
+
     auto *colors = new WallpaperColors(client);
     QObject::connect(colors, &WallpaperColors::said, colors, say);
-
-    // Beyond Wallhaven (Advanced): Openverse, or Pexels Photos with a key.
-    auto *more = new QWidget;
-    auto *moreCol = new QVBoxLayout(more);
-    moreCol->setContentsMargins(0, 0, 0, 0);
-    moreCol->setSpacing(10);
-    auto *findMore = new FoldRow(tr("More places for pictures (Advanced)"),
-                                 tr("Search Openverse's openly licensed pictures, or Pexels Photos with your own free key."));
-    bindFold(findMore->fold(), s, "wallpapers.more");
-    moreCol->addWidget(findMore);
-    auto *stills = new MovingBrowser(client, MovingBrowser::Still);
-    stills->setObjectName("stillBrowser");
-    QObject::connect(stills, &MovingBrowser::said, stills, say);
-    moreCol->addWidget(stills);
-    stills->setVisible(s->boolValue("wallpapers.more"));
-    QObject::connect(s, &Settings::changed, stills, [stills, s](const QString &k) {
-        if (k == "wallpapers.more")
-            stills->setVisible(s->boolValue("wallpapers.more"));
-    });
-    picCol->addWidget(section(tr("More places"), more, tr("Open a saved picture in Library to visit its source.")));
 
     auto *motionPage = new QWidget;
     auto *motionPageCol = new QVBoxLayout(motionPage);
     motionPageCol->setContentsMargins(0, 0, 0, 0);
     motionPageCol->setSpacing(14);
+
+    // Native Steam Wallpaper Engine (default animated wallpaper engine)
+    auto *weCard = new Card;
+    auto *weCol = new QVBoxLayout(weCard);
+    weCol->setContentsMargins(20, 16, 20, 16);
+    weCol->setSpacing(10);
+    auto *weTitle = new Ink(tr("Steam Wallpaper Engine (Default)"), 15, QFont::DemiBold, Ink::Strong, weCard);
+    auto *weSummary = new Ink(tr("Checking Steam account and Wallpaper Engine library…"), 13, QFont::Normal, Ink::Soft, weCard);
+    weSummary->setWordWrap(true);
+    auto *weMeta = new Ink({}, 12, QFont::Normal, Ink::Faint, weCard);
+    weMeta->setWordWrap(true);
+    auto *weBtns = new QHBoxLayout;
+    weBtns->setSpacing(8);
+    auto *weInstallBtn = new PaperButton(tr("Install in Steam"), false, weCard);
+    auto *weWorkshopBtn = new PaperButton(tr("Browse Steam Workshop"), false, weCard);
+    auto *weRefreshBtn = new PaperButton(tr("Refresh"), false, weCard);
+    weBtns->addWidget(weInstallBtn);
+    weBtns->addWidget(weWorkshopBtn);
+    weBtns->addWidget(weRefreshBtn);
+    weBtns->addStretch(1);
+    weCol->addWidget(weTitle);
+    weCol->addWidget(weSummary);
+    weCol->addWidget(weMeta);
+    weCol->addLayout(weBtns);
+
+    const auto syncWeCard = [client, weSummary, weMeta, weInstallBtn] {
+        const auto &st = client->wallpaperEngineStatus();
+        weSummary->setText(st.summary.isEmpty()
+                               ? tr("Sign into Steam in the desktop app with Wallpaper Engine in your library to browse and play Workshop wallpapers natively.")
+                               : st.summary);
+        QStringList bits;
+        if (st.steamSignedIn)
+            bits << tr("Steam account: %1").arg(st.personaName);
+        if (st.owned)
+            bits << (st.installed ? tr("Wallpaper Engine installed") : tr("Wallpaper Engine owned (not yet downloaded)"));
+        if (!st.runner.isEmpty())
+            bits << tr("Renderer: %1").arg(st.runner);
+        weMeta->setText(bits.join(QStringLiteral(" · ")));
+        weInstallBtn->setVisible(st.owned && !st.installed);
+    };
+    syncWeCard();
+    QObject::connect(client, &OrigamiClient::wallpaperEngineStatusChanged, weCard, syncWeCard);
+    QObject::connect(weInstallBtn, &PaperButton::clicked, weCard, [] {
+        QDesktopServices::openUrl(QUrl(QStringLiteral("steam://install/431960")));
+    });
+    QObject::connect(weWorkshopBtn, &PaperButton::clicked, weCard, [] {
+        QDesktopServices::openUrl(QUrl(QStringLiteral("steam://url/SteamWorkshopPage/431960")));
+    });
+    QObject::connect(weRefreshBtn, &PaperButton::clicked, weCard, [client] {
+        client->refreshWallpaperEngineStatus();
+        client->refreshSources();
+    });
+    motionPageCol->addWidget(section(tr("Wallpaper Engine"), weCard,
+                                     tr("Wallpaper Engine is the default animated engine. Video Workshop items play natively via owe; Scene/Web items use linux-wallpaperengine when installed.")));
+
     motionPageCol->addWidget(section(tr("Slideshow"), new Slideshow(s), tr("Choose a source and interval. Library slideshows skip videos and pause when no pictures match.")));
 
     // Moving wallpapers: Omarchy plays them; Origami says when to rest.
@@ -1117,30 +1305,24 @@ QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::functi
                          {"poster", tr("A still picture"), [](QPainter &p, const QRectF &r, bool c) { paintBattery(p, r, c, "poster"); }}});
     bindPicker(battery, s, "motion.battery");
     motionCol->addWidget(battery);
-    auto *find = new FoldRow(tr("Find moving wallpapers (Advanced)"),
-                             tr("Search MotionBGs, or Pexels Videos with your own free key, and pick one to play."));
-    bindFold(find->fold(), s, "motion.find");
-    motionCol->addWidget(find);
-    auto *moving = new MovingBrowser(client);
-    QObject::connect(moving, &MovingBrowser::said, moving, say);
-    motionCol->addWidget(moving);
-    moving->setVisible(s->boolValue("motion.find"));
-    QObject::connect(s, &Settings::changed, moving, [moving, s](const QString &k) {
-        if (k == "motion.find")
-            moving->setVisible(s->boolValue("motion.find"));
-    });
-    motionPageCol->addWidget(section(tr("Moving wallpapers"), motion, tr("On battery, a still picture lasts longest.")));
+    motionPageCol->addWidget(section(tr("Moving wallpapers"), motion, tr("On battery, a still picture lasts longest. Enable MotionBGs or Pexels Videos under Aggregators to discover more.")));
 
     auto *palette = new QWidget;
     auto *paletteCol = new QVBoxLayout(palette);
     paletteCol->setContentsMargins(0, 0, 0, 0);
     paletteCol->addWidget(colors);
-    return tabbedPage(tr("Wallpapers"),
-                      tr("Manage saved backgrounds or find something new."),
-                      {{"library", tr("Library"), library},
-                       {"pictures", tr("Discover"), pictures},
-                       {"motion", tr("Slideshow & Motion"), motionPage},
-                       {"palette", tr("Colours"), palette}});
+
+    QWidget *pg = tabbedPage(tr("Wallpapers"),
+                             tr("Manage saved backgrounds, search across aggregators, or configure wallpaper sources."),
+                             {{"library", tr("Library"), library},
+                              {"pictures", tr("Discover"), discover},
+                              {"sources", tr("Aggregators"), sources},
+                              {"motion", tr("Slideshow & Motion"), motionPage},
+                              {"palette", tr("Colours"), palette}});
+    QObject::connect(discover, &UnifiedDiscoverView::openAggregators, pg, [pg] {
+        Pages::selectTab(pg, QStringLiteral("sources"));
+    });
+    return pg;
 }
 
 QWidget *Pages::shells(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {

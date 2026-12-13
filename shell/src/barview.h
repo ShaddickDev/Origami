@@ -22,7 +22,7 @@ public:
     QString barStyle() const;
     bool vertical() const;
     // Across the bar.
-    int thickness() const { return 36; }
+    int thickness() const;
     // Along the bar, for an island: just its contents.
     int contentLength() const;
     // How much room the bar needs in its window, gap included.
@@ -61,6 +61,7 @@ private:
         int windows = 0;
     };
     QList<Chip> chips() const;
+    qreal chipLength(const Chip &c) const;
     QRectF along(qreal start, qreal length) const;
     void syncActive(bool animate);
     void tick();

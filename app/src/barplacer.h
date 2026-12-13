@@ -14,12 +14,16 @@ public:
     void setEdge(const QString &edge);
     // strip, island or floating: changes the bar's shape on the screen.
     void setBarStyle(const QString &style);
+    void setBarWidth(int percent);
+    void setBarThickness(int px);
+    void setIslandOffset(int percent);
     QRectF screenRect() const;
     QRectF barRect(const QString &edge) const;
     QSize sizeHint() const override { return {300, 200}; }
 
 signals:
     void placed(const QString &edge);
+    void islandOffsetChanged(int percent);
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -31,9 +35,13 @@ protected:
 
 private:
     QString nearest(QPointF pos) const;
+    int offsetFor(const QString &edge, QPointF pos) const;
     void aim(const QString &edge, bool animate = true);
 
     QString m_edge = "top", m_aim = "top", m_style = "strip";
+    int m_widthPct = 100;
+    int m_thicknessPx = 36;
+    int m_islandOffset = 50;
     Spring m_x{this}, m_y{this}, m_w{this}, m_h{this};
     bool m_dragging = false;
     QPointF m_pointer;

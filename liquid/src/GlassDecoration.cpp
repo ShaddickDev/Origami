@@ -585,6 +585,12 @@ void CGlassDecoration::renderPass(Render::CRenderContext& ctx, PHLMONITOR monito
                 GlassRenderer::blendOwnContent(ctx, m_sampleFramebuffer, window, monitor, windowBox,
                                                m_sampleMap, m_lastSelfSample, cornerRadius, roundingPower);
 
+            const float edgeHeightValue = resolvePresetFloat(resolveContext, &SPresetValues::edgeHeight, &SOverridableConfig::edgeHeight);
+            if (edgeHeightValue > 0.0f)
+                GlassRenderer::captureSharpCopy(m_sampleFramebuffer, m_sharpFramebuffer);
+            else
+                m_sharpFramebuffer.reset();
+
             float blurRadius     = blurStrength * 12.0f / downscale;
             int blurIterations   = std::clamp(static_cast<int>(resolvePresetInt(resolveContext, &SPresetValues::blurIterations, &SOverridableConfig::blurIterations)), 1, 5);
 
@@ -674,7 +680,7 @@ void CGlassDecoration::renderPass(Render::CRenderContext& ctx, PHLMONITOR monito
                                      windowBox, glassAlpha,
                                      std::array<float, 4>{cornerRadius, cornerRadius, cornerRadius, cornerRadius},
                                      roundingPower, m_sampleMap, resolveContext, nullptr, focusLight,
-                                     frostInput.copy ? &frostInput : nullptr);
+                                     frostInput.copy ? &frostInput : nullptr, m_sharpFramebuffer);
 }
 
 eDecorationType CGlassDecoration::getDecorationType() {

@@ -68,6 +68,8 @@ struct SGlassUniforms {
     GLint lensHeightPx = -1;
     GLint lensReflection = -1;
     GLint lensReflectionReachPx = -1;
+    GLint sharpTex = -1;
+    GLint hasSharpTex = -1;
 
     // GLASS_FEATURE_FOCUS_LIGHT variant only.
     GLint focusLight = -1;

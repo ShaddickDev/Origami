@@ -79,27 +79,20 @@ DialCard::DialCard(const QString &title, QWidget *parent) : QWidget(parent) {
     col->addWidget(label);
 }
 
-// The old page, drawn folding away over the new one.
-class FoldAway : public QWidget {
+// The old page, fading cleanly out over the new one.
+class FadeTransition : public QWidget {
 public:
-    FoldAway(QWidget *parent, const QPixmap *old, Spring *t) : QWidget(parent), m_old(old), m_t(t) {
+    FadeTransition(QWidget *parent, const QPixmap *old, Spring *t) : QWidget(parent), m_old(old), m_t(t) {
         setAttribute(Qt::WA_TransparentForMouseEvents);
     }
 
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
-        p.setRenderHint(QPainter::SmoothPixmapTransform);
-        p.setRenderHint(QPainter::Antialiasing);
-        const qreal t = m_t->value();
-        // The new page rises out of the ground as the old one leaves.
-        p.fillRect(rect(), Style::alpha(Style::get().ground(), qBound<qreal>(0, 1 - t * 1.4, 1)));
-        QTransform tr;
-        tr.translate(width() / 2.0, 0);
-        tr.rotate(-78 * t, Qt::XAxis, 1400);
-        tr.translate(-width() / 2.0, 0);
-        p.setTransform(tr);
-        p.setOpacity(qBound<qreal>(0, 1 - t, 1));
+        const qreal t = qBound<qreal>(0.0, m_t->value(), 1.0);
+        // Clean, restrained crossfade with no 3D rotation or bounce.
+        const qreal ease = 1.0 - (1.0 - t) * (1.0 - t);
+        p.setOpacity(1.0 - ease);
         p.drawPixmap(QPointF(0, 0), *m_old);
     }
 
@@ -109,7 +102,8 @@ private:
 };
 
 PageStack::PageStack(QWidget *parent) : QWidget(parent) {
-    m_overlay = new FoldAway(this, &m_old, &m_t);
+    m_t.setParams(460, 44);
+    m_overlay = new FadeTransition(this, &m_old, &m_t);
     m_overlay->hide();
     connect(&m_t, &Spring::changed, m_overlay, qOverload<>(&QWidget::update));
     connect(&m_t, &Spring::settled, this, [this] {

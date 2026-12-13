@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
@@ -187,6 +187,7 @@ impl Desktop {
         if logged(&format!("omarchy theme bg set {path}")) {
             return Ok(());
         }
+        crate::wallpaper_engine::stop_active(&crate::ctx::Ctx::for_home(self.home.clone()));
         let out = run_output(omarchy, &["theme", "bg", "set", path])
             .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
         if out.status.success() {
@@ -217,6 +218,7 @@ impl Desktop {
         if logged(&format!("omarchy theme set {id} (keeping the background)")) {
             return Ok(());
         }
+        self.fast_theme_browser(id);
         let out = Command::new(omarchy)
             .args(["theme", "set", id])
             .env("OMARCHY_THEME_SKIP_BACKGROUND", "1")
@@ -237,8 +239,18 @@ impl Desktop {
         }
         fs::read_to_string(dir.join("colors.toml")).is_ok_and(|t| {
             t.lines().any(|l| {
-                let l = l.split('#').next().unwrap_or("").trim();
-                l.starts_with("mode") && l.contains("light")
+                let l = l.trim();
+                if l.is_empty() || l.starts_with('#') {
+                    return false;
+                }
+                let Some((k, v)) = l.split_once('=') else {
+                    return false;
+                };
+                if k.trim() != "mode" {
+                    return false;
+                }
+                let v = v.split('#').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'');
+                v.eq_ignore_ascii_case("light")
             })
         })
     }
@@ -337,20 +349,131 @@ impl Desktop {
         }))
     }
 
+    fn theme_dir(&self, id: &str) -> Option<PathBuf> {
+        let user = self.user_themes().join(id);
+        if user.is_dir() {
+            return Some(user);
+        }
+        let built = self.omarchy_path.join("themes").join(id);
+        if built.is_dir() {
+            return Some(built);
+        }
+        None
+    }
+
+    /// Reads the target theme's background colour (`rrggbb`, no `#`) for fast
+    /// Chromium-family policy pre-application.
+    fn theme_background_hex(&self, id: &str) -> Option<String> {
+        let dir = self.theme_dir(id)?;
+        if let Ok(text) = fs::read_to_string(dir.join("chromium.theme")) {
+            let parts: Vec<u8> = text
+                .trim()
+                .split(',')
+                .filter_map(|p| p.trim().parse::<u8>().ok())
+                .collect();
+            if parts.len() == 3 {
+                return Some(format!("{:02x}{:02x}{:02x}", parts[0], parts[1], parts[2]));
+            }
+        }
+        let text = fs::read_to_string(dir.join("colors.toml")).ok()?;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((k, raw_v)) = trimmed.split_once('=') else {
+                continue;
+            };
+            if k.trim() != "background" {
+                continue;
+            }
+            let raw_v = raw_v.trim();
+            let val = if let Some(q) = raw_v.chars().next().filter(|&c| c == '"' || c == '\'') {
+                raw_v[1..].split(q).next().unwrap_or("").trim()
+            } else {
+                raw_v.split_whitespace().next().unwrap_or("").trim()
+            };
+            let hex = val.trim_start_matches('#').to_ascii_lowercase();
+            if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Some(hex);
+            }
+        }
+        None
+    }
+
+    /// Pre-applies Omarchy's browser colour policy in parallel with
+    /// `omarchy theme set` and refreshes all running Chromium-family browsers
+    /// (including Helium, which upstream `omarchy-theme-set-browser` skips).
+    fn fast_theme_browser(&self, id: &str) {
+        if std::env::var_os("ORIGAMI_OMARCHY_LOG").is_some()
+            || !Path::new("/usr/bin/omarchy-theme-set-browser-policy").is_file()
+        {
+            return;
+        }
+        let Some(hex) = self.theme_background_hex(id) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let ok = Command::new("sudo")
+                .args(["-n", "/usr/bin/omarchy-theme-set-browser-policy", &hex])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if !ok {
+                return;
+            }
+            refresh_running_browsers();
+        });
+    }
+
     pub fn set_theme(&self, id: &str) -> Result<()> {
         let omarchy = self
             .omarchy
             .as_ref()
             .ok_or_else(|| Error("themes need Omarchy".into()))?;
-        if !valid_id(id) || !self.themes()?.themes.iter().any(|t| t.id == id) {
+        if !valid_id(id) || self.theme_dir(id).is_none() {
             return Err(Error(format!("there is no theme called {id:?}")));
         }
         if logged(&format!("omarchy theme set {id}")) {
             return Ok(());
         }
+        self.fast_theme_browser(id);
         let out = run_output(omarchy, &["theme", "set", id])
             .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
         if out.status.success() {
+            // If the activated theme asks for Origami's live Prism wallpaper, start it once without leaving zombies.
+            if let Some(dir) = self.theme_dir(id) {
+                if (dir.join("origami-wallpaper").exists() || dir.join("omagami-wallpaper").exists())
+                    && !process_running("origami-prism")
+                {
+                    if let Some(bin) = find_in_path("origami-prism").or_else(|| {
+                        let local = self.home.join(".local/bin/origami-prism");
+                        local.is_file().then_some(local)
+                    }) {
+                        std::thread::spawn(move || {
+                            if let Ok(mut child) = Command::new(bin)
+                                .arg("--wallpaper")
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .spawn()
+                            {
+                                let _ = child.wait();
+                            }
+                        });
+                    }
+                }
+            }
+            // Keep Liquid Glass `default_theme` (light/dark) aligned with the newly applied theme.
+            if std::env::var_os("ORIGAMI_OMARCHY_LOG").is_none() {
+                std::thread::spawn(|| {
+                    if let Ok(mut o) = crate::module::Origami::open_env() {
+                        let _ = o.sync(Some("origami.glass"));
+                    }
+                });
+            }
             Ok(())
         } else {
             let why = String::from_utf8_lossy(&out.stderr);
@@ -479,12 +602,15 @@ impl Desktop {
 
     /// Places displays: `NAME=XxY` for each, in Hyprland's layout space.
     pub fn arrange_displays(&self, layout: &str) -> Result<()> {
+        let known = self.displays()?;
         let mut args = vec!["hyprland".to_string(), "monitor".into(), "layout".into()];
         for place in layout.split_whitespace() {
             let (name, at) = place
                 .split_once('=')
                 .ok_or_else(|| Error(format!("{place:?} isn't NAME=XxY")))?;
-            self.listed(name)?;
+            if !known.iter().any(|d| d.name == name) {
+                return Err(Error(format!("there is no display called {name:?}")));
+            }
             let (x, y) = at
                 .split_once('x')
                 .and_then(|(x, y)| Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?)))
@@ -821,6 +947,76 @@ impl Helper {
             .ok()
         })
         .is_some()
+    }
+}
+
+/// Checks `/proc/*/comm` for an active process named `target` without forking.
+pub fn process_running(target: &str) -> bool {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(s) = name.to_str() else {
+            continue;
+        };
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(comm) = fs::read_to_string(entry.path().join("comm")) {
+            if comm.trim() == target {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Sends `--refresh-platform-policy --no-startup-window` to every running
+/// Chromium-family browser (including Helium, Chromium, Chrome, Brave, Edge,
+/// and Vivaldi) so browser chrome follows theme changes in ~150 ms.
+fn refresh_running_browsers() {
+    let mut comms = std::collections::HashSet::new();
+    if let Ok(entries) = fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name
+                .to_str()
+                .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            {
+                if let Ok(c) = fs::read_to_string(entry.path().join("comm")) {
+                    comms.insert(c.trim().to_string());
+                }
+            }
+        }
+    }
+    const BROWSERS: &[(&str, &[&str])] = &[
+        ("helium", &["helium-browser", "helium"]),
+        ("chromium", &["chromium"]),
+        ("chrome", &["google-chrome-stable", "google-chrome"]),
+        ("brave", &["brave", "brave-browser"]),
+        ("brave-origin", &["brave-origin"]),
+        ("msedge", &["microsoft-edge-stable", "microsoft-edge"]),
+        ("vivaldi-bin", &["vivaldi-stable", "vivaldi"]),
+    ];
+    for (comm, bins) in BROWSERS {
+        if !comms.contains(*comm) {
+            continue;
+        }
+        let Some(bin) = bins.iter().find_map(|b| find_in_path(b)) else {
+            continue;
+        };
+        std::thread::spawn(move || {
+            if let Ok(mut child) = Command::new(bin)
+                .args(["--refresh-platform-policy", "--no-startup-window"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                let _ = child.wait();
+            }
+        });
     }
 }
 

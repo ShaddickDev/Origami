@@ -169,21 +169,14 @@ impl Palette {
             },
             source.site()
         );
-        if self.light {
-            out.push_str("mode = \"light\"\n");
-        }
-        let order = [
-            "accent",
-            "background",
-            "foreground",
-            "cursor",
-            "selection_background",
-            "selection_foreground",
-        ];
-        for k in order {
-            if let Some(v) = self.colors.get(k) {
+        let complete = crate::colors::complete_palette(&self.colors, self.light);
+        for (k, v) in &complete {
+            if !k.starts_with("color") && k != "cursor" {
                 out.push_str(&format!("{k} = \"{v}\"\n"));
             }
+        }
+        if let Some(v) = self.colors.get("cursor") {
+            out.push_str(&format!("cursor = \"{v}\"\n"));
         }
         for i in 0..16 {
             if let Some(v) = self.colors.get(&format!("color{i}")) {

@@ -108,6 +108,76 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             println!("omarchy={}", host::detect().omarchy);
         }
         ["--version"] => println!("origamid {}", env!("CARGO_PKG_VERSION")),
+        ["setting", "set", key, value] => {
+            let ctx = Ctx::from_env()?;
+            let path = ctx.config.join("settings.json");
+            let mut doc: serde_json::Map<String, serde_json::Value> = std::fs::read(&path)
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            let parsed = match *key {
+                "bar.position" => match *value {
+                    "top" | "bottom" | "left" | "right" => serde_json::json!(value),
+                    _ => return Err(Error(format!("invalid bar.position: {value}"))),
+                },
+                "bar.style" => match *value {
+                    "strip" | "floating" | "island" => serde_json::json!(value),
+                    _ => return Err(Error(format!("invalid bar.style: {value}"))),
+                },
+                "bar.width" => {
+                    let n: i64 = value
+                        .parse()
+                        .map_err(|_| Error(format!("invalid bar.width: {value}")))?;
+                    serde_json::json!(n.clamp(15, 100))
+                }
+                "bar.thickness" => {
+                    let n: i64 = value
+                        .parse()
+                        .map_err(|_| Error(format!("invalid bar.thickness: {value}")))?;
+                    serde_json::json!(if n <= 0 { 0 } else { n.clamp(24, 80) })
+                }
+                "bar.gap" => {
+                    let n: i64 = value
+                        .parse()
+                        .map_err(|_| Error(format!("invalid bar.gap: {value}")))?;
+                    serde_json::json!(n.clamp(0, 24))
+                }
+                "bar.roundness" => {
+                    let n: i64 = value
+                        .parse()
+                        .map_err(|_| Error(format!("invalid bar.roundness: {value}")))?;
+                    serde_json::json!(n.clamp(0, 100))
+                }
+                "bar.islandOffset" => {
+                    let n: i64 = value
+                        .parse()
+                        .map_err(|_| Error(format!("invalid bar.islandOffset: {value}")))?;
+                    serde_json::json!(n.clamp(0, 100))
+                }
+                "bar.autohide" => {
+                    let b = matches!(*value, "true" | "1" | "on");
+                    serde_json::json!(b)
+                }
+                "glass.style" => match *value {
+                    "frosted" | "clear" | "liquid" => serde_json::json!(value),
+                    _ => return Err(Error(format!("invalid glass.style: {value}"))),
+                },
+                _ => return Err(Error(format!("unsupported setting key: {key}"))),
+            };
+            doc.insert((*key).to_string(), parsed);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| Error(e.to_string()))?;
+            }
+            let mut bytes = serde_json::to_vec_pretty(&serde_json::Value::Object(doc))
+                .map_err(|e| Error(e.to_string()))?;
+            bytes.push(b'\n');
+            origamid::fsx::write_atomic(&path, &bytes, 0o644)?;
+            if *key == "bar.position" {
+                let _ = open()?.sync(Some("origami.bar"));
+            } else if *key == "glass.style" {
+                let _ = open()?.sync(Some("origami.glass"));
+            }
+        }
         ["module", "list"] => {
             let o = open()?;
             if o.modules().is_empty() {

@@ -413,6 +413,37 @@ void blurBackground(Render::CRenderContext& ctx, SP<Render::IFramebuffer> sample
         static_cast<int>(callerFramebuffer->m_size.y));
 }
 
+bool captureSharpCopy(const SP<Render::IFramebuffer>& sample, SP<Render::IFramebuffer>& sharp) {
+    if (!sample || !sample->isAllocated() || !sample->getTexture())
+        return false;
+
+    const int width  = static_cast<int>(sample->m_size.x);
+    const int height = static_cast<int>(sample->m_size.y);
+    if (width < 1 || height < 1)
+        return false;
+
+    if (!sharp)
+        sharp = g_pHyprRenderer->createFB("origami-liquid-sharp");
+    if (sharp->m_size.x != width || sharp->m_size.y != height || sharp->m_drmFormat != sample->m_drmFormat)
+        sharp->alloc(width, height, sample->m_drmFormat);
+
+    if (!sharp->isAllocated() || !sharp->getTexture()) {
+        sharp.reset();
+        return false;
+    }
+
+    g_pHyprOpenGL->setCapStatus(GL_SCISSOR_TEST, false);
+    if (glIsEnabled(GL_SCISSOR_TEST)) {
+        glDisable(GL_SCISSOR_TEST);
+        Diagnostics::recordStateDesync("scissor on before the sharp copy blit");
+    }
+
+    g_pHyprOpenGL->bindFramebuffer(GL_READ_FRAMEBUFFER, fbId(sample));
+    g_pHyprOpenGL->bindFramebuffer(GL_DRAW_FRAMEBUFFER, fbId(sharp));
+    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    return true;
+}
+
 bool buildFrostCopy(Render::CRenderContext& ctx, const SP<Render::IFramebuffer>& sample, SP<Render::IFramebuffer>& copy,
                     SP<Render::IFramebuffer>& temporary, float radius, int iterations,
                     const SP<Render::IFramebuffer>& callerFramebuffer) {
@@ -473,13 +504,15 @@ static GlassFeatureMask glassFeaturesFor(float edgeHeight, float focusLight, boo
 
 static constexpr int FROST_TEXTURE_UNIT   = 2; // 0 is the sample, 1 the layer surface mask
 static constexpr int CONTOUR_TEXTURE_UNIT = 3; // layers only, so never at the same time as frost
+static constexpr int SHARP_TEXTURE_UNIT   = 4; // unblurred sample copy for crisp meniscus rim refraction
 
 void applyGlassEffect(Render::CRenderContext& ctx,
                        SP<Render::IFramebuffer> sampleFramebuffer, SP<Render::IFramebuffer> targetFramebuffer,
                        const CBox& box,
                        float alpha, const std::array<float, 4>& radii, float roundingPower,
                        const SSampleMap& sampleMap, const SResolveContext& resolveContext,
-                       const SMaskInfo* mask, float focusLight, const SFrostInput* frost) {
+                       const SMaskInfo* mask, float focusLight, const SFrostInput* frost,
+                       const SP<Render::IFramebuffer>& sharpFramebuffer) {
     if (!sampleFramebuffer || !targetFramebuffer)
         return;
 
@@ -523,6 +556,13 @@ void applyGlassEffect(Render::CRenderContext& ctx,
     if (contoured) {
         g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0 + CONTOUR_TEXTURE_UNIT);
         glBindTexture(GL_TEXTURE_2D, mask->contourTextureId);
+        g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
+    }
+
+    const bool hasSharp = (features & GLASS_FEATURE_LENS_EDGE) && sharpFramebuffer && sharpFramebuffer->getTexture();
+    if (hasSharp) {
+        g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0 + SHARP_TEXTURE_UNIT);
+        sharpFramebuffer->getTexture()->bind();
         g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
     }
 
@@ -614,6 +654,8 @@ void applyGlassEffect(Render::CRenderContext& ctx,
         glUniform1f(uniforms.lensHeightPx, edgeHeightValue * monitorScale);
         glUniform1f(uniforms.lensReflection, reflection > 0.0f ? std::min(reflection, 1.0f) : 0.0f);
         glUniform1f(uniforms.lensReflectionReachPx, LENS_REFLECTION_REACH_PX);
+        glUniform1i(uniforms.sharpTex, SHARP_TEXTURE_UNIT);
+        glUniform1i(uniforms.hasSharpTex, hasSharp ? 1 : 0);
     }
 
     if (features & GLASS_FEATURE_FOCUS_LIGHT) {

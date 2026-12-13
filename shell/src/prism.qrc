@@ -1,0 +1,5 @@
+<RCC>
+  <qresource prefix="/wallpaper">
+    <file alias="prism.frag">../../data/wallpaper/prism.frag</file>
+  </qresource>
+</RCC>

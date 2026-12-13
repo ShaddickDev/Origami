@@ -154,6 +154,12 @@ void CGlassSubsurfaceState::sampleAndRedirect(Render::CRenderContext& ctx, PHLMO
 
         GlassRenderer::sampleBackground(ctx, m_sampleFramebuffer, source, pixelBox, m_sampleMap, downscale);
 
+        const float edgeHeightValue = resolvePresetFloat(resolveContext, &SPresetValues::edgeHeight, &SOverridableConfig::edgeHeight);
+        if (edgeHeightValue > 0.0f)
+            GlassRenderer::captureSharpCopy(m_sampleFramebuffer, m_sharpFramebuffer);
+        else
+            m_sharpFramebuffer.reset();
+
         float blurRadius     = blurStrength * 12.0f / downscale;
         int   blurIterations = std::clamp(static_cast<int>(resolvePresetInt(resolveContext, &SPresetValues::blurIterations, &SOverridableConfig::blurIterations)), 1, 5);
 
@@ -354,7 +360,7 @@ void CGlassSubsurfaceState::compositeAndRestore(Render::CRenderContext& ctx, PHL
                                      m_sampleFramebuffer, target,
                                      pixelBox, alpha,
                                      radii, roundingPower, m_sampleMap, resolveContext,
-                                     &maskInfo);
+                                     &maskInfo, 0.0f, nullptr, m_sharpFramebuffer);
 
     // Record the box/radii/roundingPower/preset already computed above for
     // `hyprctl origami_liquid items` (Diagnostics.cpp) — a negative glassBoxSizePx

@@ -39,6 +39,28 @@ WallpaperColors::WallpaperColors(OrigamiClient *client, QWidget *parent) : Card(
     m_swatchRow->setFixedHeight(22);
     col->addWidget(m_swatchRow);
 
+    m_removeMatugen = new PaperButton(tr("Remove Matugen (installed by Origami)"), false, this);
+    m_removeMatugen->setVisible(client->matugenRemovable());
+    col->addWidget(m_removeMatugen, 0, Qt::AlignLeft);
+    connect(m_removeMatugen, &PaperButton::clicked, this, [this] {
+        ask(tr("Matugen was installed automatically by Origami for theme creation and wallpaper colours. Remove it safely now?"),
+            tr("Remove Matugen"), [this] {
+                m_removeMatugen->setEnabled(false);
+                m_client->removeMatugen();
+            });
+    });
+    connect(client, &OrigamiClient::matugenRemovableChanged, this, [this] {
+        m_removeMatugen->setVisible(m_client->matugenRemovable());
+        m_removeMatugen->setEnabled(true);
+    });
+    connect(client, &OrigamiClient::matugenRemoved, this, [this](bool ok, const QString &err) {
+        m_removeMatugen->setEnabled(true);
+        if (ok)
+            emit said(tr("Removed Matugen safely."), false);
+        else if (!err.isEmpty())
+            emit said(err, true);
+    });
+
     m_ask = new QWidget(this);
     auto *askCol = new QVBoxLayout(m_ask);
     askCol->setContentsMargins(0, 6, 0, 0);
@@ -210,6 +232,13 @@ void WallTile::setBusy(bool busy) {
     update();
 }
 
+void WallTile::setSelectedIndex(int index) {
+    if (m_selectedIndex == index)
+        return;
+    m_selectedIndex = index;
+    update();
+}
+
 void WallTile::paintEvent(QPaintEvent *) {
     const Style &st = Style::get();
     QPainter p(this);
@@ -251,7 +280,18 @@ void WallTile::paintEvent(QPaintEvent *) {
         p.drawText(b, Qt::AlignCenter, badge);
     }
     p.restore();
-    if (m_current) {
+    if (m_selectedIndex > 0) {
+        p.setPen(QPen(st.accent(), 3.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5), radius, radius);
+        const QRectF circle(r.left() + 8, r.top() + 8, 22, 22);
+        p.setPen(Qt::NoPen);
+        p.setBrush(st.accent());
+        p.drawEllipse(circle);
+        p.setFont(st.font(11, QFont::Bold));
+        p.setPen(st.onAccent());
+        p.drawText(circle, Qt::AlignCenter, QString::number(m_selectedIndex));
+    } else if (m_current) {
         p.setPen(QPen(st.accent(), 2.5));
         p.setBrush(Qt::NoBrush);
         p.drawRoundedRect(r.adjusted(1, 1, -1, -1), radius, radius);
@@ -262,8 +302,12 @@ void WallTile::paintEvent(QPaintEvent *) {
 
 void WallTile::mouseReleaseEvent(QMouseEvent *event) {
     Tactile::mouseReleaseEvent(event);
-    if (rect().contains(event->position().toPoint()) && event->button() == Qt::LeftButton)
-        emit picked();
+    if (rect().contains(event->position().toPoint()) && event->button() == Qt::LeftButton) {
+        if (event->modifiers() & Qt::ControlModifier)
+            emit toggleSelected();
+        else
+            emit picked();
+    }
 }
 
 void WallTile::keyPressEvent(QKeyEvent *event) {

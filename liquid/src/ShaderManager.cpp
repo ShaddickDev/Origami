@@ -84,6 +84,8 @@ bool CShaderManager::compileGlassProgram(SGlassProgram& glass, GlassFeatureMask 
     glassUniforms.lensHeightPx          = glGetUniformLocation(program, "lensHeightPx");
     glassUniforms.lensReflection        = glGetUniformLocation(program, "lensReflection");
     glassUniforms.lensReflectionReachPx = glGetUniformLocation(program, "lensReflectionReachPx");
+    glassUniforms.sharpTex              = glGetUniformLocation(program, "sharpTex");
+    glassUniforms.hasSharpTex           = glGetUniformLocation(program, "hasSharpTex");
     glassUniforms.focusLight            = glGetUniformLocation(program, "focusLight");
     glassUniforms.focusLightColor       = glGetUniformLocation(program, "focusLightColor");
     glassUniforms.focusLightColorAlpha  = glGetUniformLocation(program, "focusLightColorAlpha");

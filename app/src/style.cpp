@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QPainter>
 #include <QPainterPath>
+#include <QtMath>
 
 #include "settings.h"
 #include "theme.h"
@@ -23,11 +24,39 @@ void Style::install(Theme *theme, Settings *settings) {
         connect(theme, &Theme::changed, this, &Style::changed);
     if (settings)
         connect(settings, &Settings::changed, this, [this](const QString &key) {
-            if (key.startsWith("interface."))
+            if (key.startsWith("interface.") || key.startsWith("glass."))
                 emit changed();
         });
     emit changed();
 }
+
+namespace {
+qreal linearChannel(qreal c) {
+    return c <= 0.04045 ? c / 12.92 : qPow((c + 0.055) / 1.055, 2.4);
+}
+qreal relLuminance(const QColor &c) {
+    const QColor rgb = c.toRgb();
+    return 0.2126 * linearChannel(rgb.redF()) + 0.7152 * linearChannel(rgb.greenF()) + 0.0722 * linearChannel(rgb.blueF());
+}
+qreal contrastRatio(const QColor &a, const QColor &b) {
+    const qreal la = relLuminance(a);
+    const qreal lb = relLuminance(b);
+    return (qMax(la, lb) + 0.05) / (qMin(la, lb) + 0.05);
+}
+QColor ensureReadable(const QColor &fg, const QColor &bg, qreal minRatio) {
+    if (contrastRatio(fg, bg) >= minRatio)
+        return fg;
+    const QColor darkTarget(QStringLiteral("#0d1017"));
+    const QColor lightTarget(QStringLiteral("#f8fafc"));
+    const QColor target = contrastRatio(darkTarget, bg) >= contrastRatio(lightTarget, bg) ? darkTarget : lightTarget;
+    for (int step = 1; step <= 10; ++step) {
+        const QColor cand = Style::mix(fg, target, step / 10.0);
+        if (contrastRatio(cand, bg) >= minRatio)
+            return cand;
+    }
+    return target;
+}
+} // namespace
 
 QColor Style::named(const QString &key, const QColor &fallback) const {
     if (!m_theme)
@@ -48,16 +77,45 @@ QColor Style::alpha(QColor c, qreal a) {
     return c;
 }
 
-bool Style::light() const { return m_theme && m_theme->light(); }
+bool Style::light() const {
+    if (!m_theme)
+        return false;
+    return m_theme->light() || relLuminance(ground()) > 0.42;
+}
 QColor Style::ground() const { return m_theme ? m_theme->background() : QColor("#0e0e10"); }
-QColor Style::ink() const { return m_theme ? m_theme->foreground() : QColor("#e6e6e9"); }
+QColor Style::ink() const {
+    const QColor bg = ground();
+    const QColor raw = m_theme ? m_theme->foreground() : QColor("#e6e6e9");
+    const bool glass = m_settings && m_settings->boolValue("glass.enabled");
+    const bool translucent = glass && (m_settings->text("glass.style") != "frosted" || m_settings->intValue("glass.opacity") < 94);
+    // Guarantee WCAG AA/AAA readability in glass, light, and dark modes.
+    return ensureReadable(raw, bg, translucent ? 7.2 : 5.5);
+}
 QColor Style::accent() const { return m_theme ? m_theme->accent() : QColor("#FFD60A"); }
-QColor Style::onAccent() const { return m_theme ? m_theme->accentForeground() : QColor("#000000"); }
-QColor Style::paper() const { return mix(ground(), ink(), light() ? 0.045 : 0.06); }
-QColor Style::paperHi() const { return mix(ground(), ink(), light() ? 0.09 : 0.12); }
-QColor Style::inkSoft() const { return alpha(ink(), 0.68); }
-QColor Style::inkFaint() const { return alpha(ink(), 0.42); }
-QColor Style::line() const { return alpha(ink(), light() ? 0.14 : 0.11); }
+QColor Style::onAccent() const {
+    const QColor acc = accent();
+    const QColor raw = m_theme ? m_theme->accentForeground() : QColor("#000000");
+    return ensureReadable(raw, acc, 4.6);
+}
+QColor Style::paper() const {
+    const bool glass = m_settings && m_settings->boolValue("glass.enabled");
+    return mix(ground(), ink(), light() ? (glass ? 0.065 : 0.045) : (glass ? 0.085 : 0.06));
+}
+QColor Style::paperHi() const {
+    const bool glass = m_settings && m_settings->boolValue("glass.enabled");
+    return mix(ground(), ink(), light() ? (glass ? 0.12 : 0.09) : (glass ? 0.15 : 0.12));
+}
+QColor Style::inkSoft() const {
+    const bool glass = m_settings && m_settings->boolValue("glass.enabled");
+    const bool clearOrLiquid = glass && m_settings->text("glass.style") != "frosted";
+    return alpha(ink(), clearOrLiquid ? 0.88 : (glass ? 0.80 : 0.72));
+}
+QColor Style::inkFaint() const {
+    const bool glass = m_settings && m_settings->boolValue("glass.enabled");
+    const bool clearOrLiquid = glass && m_settings->text("glass.style") != "frosted";
+    return alpha(ink(), clearOrLiquid ? 0.70 : (glass ? 0.58 : 0.46));
+}
+QColor Style::line() const { return alpha(ink(), light() ? 0.16 : 0.13); }
 QColor Style::danger() const { return named("red", QColor("#e5534b")); }
 
 QColor Style::spectrum(int i) const {

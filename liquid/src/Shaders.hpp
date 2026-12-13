@@ -109,10 +109,12 @@ uniform vec2 sampleUVScale;
 uniform float lensHeightPx;          // edge_height in framebuffer px, > 0
 uniform float lensReflection;        // fresnel_reflection, 0..1
 uniform float lensReflectionReachPx; // farthest the rim mirrors outside the glass, inside the sample padding
+uniform sampler2D sharpTex;          // unblurred background sample for crisp rim refraction & reflection
+uniform int hasSharpTex;
 
 const float LENS_IOR = 1.5;
 // refractive index spread per unit of chromatic_aberration: red below LENS_IOR, blue above
-const float LENS_DISPERSION = 0.25;
+const float LENS_DISPERSION = 0.28;
 // refraction_strength that bends by exactly what Snell's law gives
 const float LENS_REFERENCE_STRENGTH = 0.6;
 #endif
@@ -174,6 +176,24 @@ vec4 sampleBlurred(vec2 wuv) {
     return texture(tex, clamp(tuv, 0.001, 0.999));
 #endif
 }
+
+#ifdef ORIGAMI_LIQUID_FEATURE_LENS_EDGE
+// Samples a crisp blend of the unblurred backdrop and blurred body inside the
+// curved meniscus rim, so the lens edge magnifies vivid high-frequency colors
+// just like Apple's Liquid Glass instead of smearing Gaussian mush.
+vec4 sampleRim(vec2 wuv, float sharpMix) {
+    vec4 blurred = sampleBlurred(wuv);
+    if (hasSharpTex == 1 && sharpMix > 0.001) {
+        vec2 tuv = clamp(toTexUV(toSampleBoxUV(wuv)), 0.001, 0.999);
+        vec4 sharp = texture(sharpTex, tuv);
+#ifdef ORIGAMI_LIQUID_FEATURE_FROST
+        sharpMix *= (1.0 - 0.55 * frostAmount);
+#endif
+        return mix(blurred, sharp, sharpMix);
+    }
+    return blurred;
+}
+#endif
 
 // hash12 from "Hash without Sine" (Dave Hoskins), tuned for integer pixel coordinates
 float pixelHash(vec2 p) {
@@ -447,24 +467,34 @@ void main() {
 
 #ifdef ORIGAMI_LIQUID_FEATURE_LENS_EDGE
     // ========================================
-    // LENS EDGE REFRACTION (see lensBendPx). Replaces the soft edge refraction
-    // below: refraction_flow and refraction_spread do not apply. Each channel has
-    // its own refractive index, so the rainbow shows only where the rim is steep.
+    // LENS EDGE REFRACTION — Smooth C2 superelliptic meniscus (Apple Liquid Glass)
+    // Replaces the vertical-tangent quarter-ellipse with a smooth quartic meniscus
+    // so curved edges and pill corners refract crisply without harsh pinching, and
+    // blends in the unblurred backdrop + 5-tap spectral dispersion across the bevel.
     // ========================================
     float rimDepthPx = max(-bevelSdf, 0.0);
     bool  inRim      = rimDepthPx < bezelWidthPx;
     vec2  offsetR    = vec2(0.0);
+    vec2  offsetY    = vec2(0.0);
     vec2  offsetG    = vec2(0.0);
+    vec2  offsetC    = vec2(0.0);
     vec2  offsetB    = vec2(0.0);
     vec2  lensInward    = inwardDir;
     vec2  lensNormal    = vec2(0.0, 1.0); // (inward, up)
     float lensSurfacePx = 0.0;            // glass height over the backdrop here
     float lensCornerWeight = 1.0;
+    float lensU         = 0.0;
+    float rimSharpMix   = 0.0;
     if (inRim) {
-        float u    = 1.0 - rimDepthPx / bezelWidthPx; // 1 at the edge, 0 at the rim's inner side
-        float rise = sqrt(max(1.0 - u * u, 0.0));
+        lensU      = clamp(1.0 - rimDepthPx / bezelWidthPx, 0.0, 1.0); // 1 at outer edge, 0 at inner rim join
+        float u2   = lensU * lensU;
+        float u4   = u2 * u2;
+        // C2 superelliptic meniscus: zero slope at inner join, smooth steep wall at edge (no infinite tangent)
+        float rise = sqrt(max(1.0 - 0.92 * u4, 0.04));
+        float dRiseDu = 1.84 * u2 * lensU / rise;
         lensSurfacePx = lensHeightPx * rise;
-        lensNormal    = normalize(vec2(-u / bezelWidthPx, rise / max(lensHeightPx, 1e-3)));
+        lensNormal    = normalize(vec2(-dRiseDu / max(bezelWidthPx, 1e-3), 1.0 / max(lensHeightPx, 1e-3)));
+        rimSharpMix   = smoothstep(0.04, 0.82, lensU) * 0.88;
 
 #ifdef ORIGAMI_LIQUID_FEATURE_CONTOUR
         lensInward = inwardDir;
@@ -478,13 +508,18 @@ void main() {
 #endif
         float gain   = refractionStrength / LENS_REFERENCE_STRENGTH * lensCornerWeight;
         vec2  inwardStep = lensInward * invFullSize;
-        offsetG = inwardStep * lensBendPx(lensNormal, lensSurfacePx, LENS_IOR, gain, bezelWidthPx);
+        float rimCap = min(bezelWidthPx * 1.35, 42.0);
+        offsetG = inwardStep * lensBendPx(lensNormal, lensSurfacePx, LENS_IOR, gain, rimCap);
         offsetR = offsetG;
+        offsetY = offsetG;
+        offsetC = offsetG;
         offsetB = offsetG;
         if (chromaticAberration > 0.001) {
             float spread = chromaticAberration * LENS_DISPERSION;
-            offsetR = inwardStep * lensBendPx(lensNormal, lensSurfacePx, max(LENS_IOR - spread, 1.0), gain, bezelWidthPx);
-            offsetB = inwardStep * lensBendPx(lensNormal, lensSurfacePx, LENS_IOR + spread, gain, bezelWidthPx);
+            offsetR = inwardStep * lensBendPx(lensNormal, lensSurfacePx, max(LENS_IOR - spread, 1.01), gain, rimCap);
+            offsetY = inwardStep * lensBendPx(lensNormal, lensSurfacePx, max(LENS_IOR - 0.5 * spread, 1.01), gain, rimCap);
+            offsetC = inwardStep * lensBendPx(lensNormal, lensSurfacePx, LENS_IOR + 0.5 * spread, gain, rimCap);
+            offsetB = inwardStep * lensBendPx(lensNormal, lensSurfacePx, LENS_IOR + spread, gain, rimCap);
         }
     }
 #else
@@ -527,26 +562,39 @@ void main() {
 #endif
 
     // ========================================
-    // CENTER DOME LENS (subtle magnification in the flat interior)
-    // Fades near edges so it doesn't interfere with edge refraction.
+    // CONVEX MAGNIFY DOME — smooth optical magnification across both windows
+    // and contoured floating overlays (OSDs, bars, popouts, notifications, Spotlight).
+    // Strictly bounded well inside SAMPLE_PADDING_PX so edges never clamp-streak.
     // ========================================
     vec2 domeUV = vec2(0.0);
-#ifndef ORIGAMI_LIQUID_FEATURE_CONTOUR   // a dome needs one centre: a traced outline has one per card
+#ifdef ORIGAMI_LIQUID_FEATURE_CONTOUR
+    if (lensDistortion > 0.001) {
+        float depthPx = max(-bevelSdf, 0.0);
+        float domeReach = max(min(contourReachPx * 0.85, bezelWidthPx * 2.8), bezelWidthPx * 1.2);
+        float t = clamp(depthPx / domeReach, 0.0, 1.0);
+        // Smooth bell profile: zero at exact center skeleton and blends seamlessly into rim warp
+        float domeProfile = sin(t * 3.14159265) * (1.0 - 0.30 * t);
+        float magPx = min(lensDistortion * bezelWidthPx * 0.58, 22.0);
+        domeUV = inwardDir * (magPx * domeProfile) * invFullSize;
+    }
+#else
     if (lensDistortion > 0.001) {
         vec2 c = (glassUV - 0.5) * 2.0;
         vec2 dGrad = vec2(
             -4.0 * c.x * (1.0 - c.y * c.y),
             -4.0 * c.y * (1.0 - c.x * c.x)
         );
-        float lensFade = 1.0 - edgeProximity;
-        domeUV = dGrad * lensMaxPx * lensFade * invFullSize;
+        float lensFade = 1.0 - smoothstep(0.35, 1.0, edgeProximity);
+        vec2 rawDomePx = dGrad * lensMaxPx * lensFade;
+        float domeLen = length(rawDomePx);
+        if (domeLen > 24.0)
+            rawDomePx *= 24.0 / domeLen;
+        domeUV = rawDomePx * invFullSize;
     }
 #endif
 
     // ========================================
-    // BACKGROUND SAMPLING (frosted blur only)
-    // Nearby color influence comes naturally from the Gaussian blur
-    // kernel crossing the window boundary — no explicit raw sampling.
+    // BACKGROUND SAMPLING (crisp rim warp + subtle magnified body clarity)
     // ========================================
     vec3 color;
     vec2 uvR = uv + offsetR + domeUV;
@@ -554,16 +602,37 @@ void main() {
     vec2 uvB = uv + offsetB + domeUV;
 
 #ifdef ORIGAMI_LIQUID_FEATURE_LENS_EDGE
-    if (chromaticAberration > 0.001 && inRim) {
+    if (inRim) {
+        if (chromaticAberration > 0.001) {
+            // 5-tap CIE-balanced spectral prism sample (weights sum to 1.0 per channel)
+            vec3 sR = sampleRim(uv + offsetR + domeUV, rimSharpMix).rgb;
+            vec3 sY = sampleRim(uv + offsetY + domeUV, rimSharpMix).rgb;
+            vec3 sG = sampleRim(uv + offsetG + domeUV, rimSharpMix).rgb;
+            vec3 sC = sampleRim(uv + offsetC + domeUV, rimSharpMix).rgb;
+            vec3 sB = sampleRim(uv + offsetB + domeUV, rimSharpMix).rgb;
+            color.r = 0.55 * sR.r + 0.45 * sY.r;
+            color.g = 0.25 * sY.g + 0.50 * sG.g + 0.25 * sC.g;
+            color.b = 0.45 * sC.b + 0.55 * sB.b;
+        } else {
+            color = sampleRim(uvG, rimSharpMix).rgb;
+        }
+    } else {
+#ifdef ORIGAMI_LIQUID_FEATURE_CONTOUR
+        // Floating overlays keep a subtle crystal sheen so magnified details read clearly
+        color = sampleRim(uvG, 0.22 * clamp(lensDistortion, 0.0, 1.0)).rgb;
+#else
+        color = sampleBlurred(uvG).rgb;
+#endif
+    }
 #else
     if (chromaticAberration > 0.001 && edgeProximity > 0.01) {
-#endif
         color.r = sampleBlurred(uvR).r;
         color.g = sampleBlurred(uvG).g;
         color.b = sampleBlurred(uvB).b;
     } else {
         color = sampleBlurred(uvG).rgb;
     }
+#endif
 
 #ifdef ORIGAMI_LIQUID_FEATURE_FROST
     // Frosted glass (frost): the backdrop was blurred further above; it also gets
@@ -618,15 +687,20 @@ void main() {
         // (one formula for both, so the reach has no seam where the slope crosses 45 degrees)
         float runPx   = lensSurfacePx * -mirrored.x / max(-mirrored.y, 1e-3);
         float reachPx = lensReflectionReachPx * tanh(min((rimDepthPx + runPx) / lensReflectionReachPx, 8.0));
-        vec4  seen    = sampleBlurred(uv - lensInward * reachPx * invFullSize);
+        vec4  seen    = sampleRim(uv - lensInward * reachPx * invFullSize, 0.82);
         // Schlick with lensReflection as the reflectance straight on (real glass: 0.04,
         // a thin line only), fading out across the rim so the flat centre gets no seam
-        float u        = 1.0 - rimDepthPx / bezelWidthPx;
-        float straight = lensReflection * u;
-        float fresnel  = straight + (1.0 - straight) * pow(1.0 - clamp(lensNormal.y, 0.0, 1.0), 5.0);
+        float u        = lensU;
+        float straight = lensReflection * 0.25 * u * u;
+        float fresnel  = straight + (1.0 - straight) * pow(1.0 - clamp(lensNormal.y, 0.0, 1.0), 4.0);
         // padding past the screen edge is cleared to transparent: mirror only what was sampled
-        float amount   = clamp(lensReflection * fresnel * seen.a * lensCornerWeight, 0.0, 1.0);
+        float amount   = clamp(lensReflection * fresnel * seen.a * lensCornerWeight, 0.0, 0.72);
         color = mix(color, seen.rgb / max(seen.a, 0.001), amount);
+    }
+    // Subtle luminous caustic concentration where curved glass focuses light along the rim
+    if (inRim && refractionStrength > 0.01) {
+        float caustic = pow(lensU, 2.0) * (1.0 - 0.30 * lensU) * lensCornerWeight * clamp(refractionStrength, 0.0, 1.5);
+        color += color * (caustic * 0.18) + vec3(caustic * 0.035);
     }
 #endif
 
@@ -687,17 +761,49 @@ void main() {
     }
 
     // ========================================
-    // SPECULAR — subtle top highlight (edge zone)
+    // SPECULAR — Apple Liquid Glass dual-lobe 3D rim catchlight & crisp hairline
+    // Combines a narrow-lobe primary top-left specular arc, an opposing secondary
+    // bottom-right counter-glint, and a 1.1px inner bright specular rim in linear light.
     // ========================================
     if (specularStrength > 0.001) {
 #ifdef ORIGAMI_LIQUID_FEATURE_CONTOUR
-        // the edge facing the light, like the top of a box at angle 0
+        vec2 specOutward = contourOutward;
+#else
+        vec2 specOutward = sdfOutwardNormal(uv);
+#endif
+        vec2 L2d = lightDir(bevelAngle);
+#ifdef ORIGAMI_LIQUID_FEATURE_LENS_EDGE
+        // True 3D meniscus surface normal along the rim
+        float sinT = inRim ? clamp(-lensNormal.x, 0.0, 0.995) : 0.0;
+        float cosT = inRim ? clamp(lensNormal.y, 0.05, 1.0) : 1.0;
+        vec3 N3d = normalize(vec3(specOutward * sinT, cosT));
+        vec3 L1  = normalize(vec3(L2d * 0.80, 0.60));
+        vec3 L2  = normalize(vec3(-L2d * 0.80, 0.60));
+        vec3 H1  = normalize(L1 + vec3(0.0, 0.0, 1.0));
+        vec3 H2  = normalize(L2 + vec3(0.0, 0.0, 1.0));
+        float rimMask = inRim ? smoothstep(0.0, 0.22, lensU) * lensCornerWeight : 0.0;
+        float lobe1 = pow(max(dot(N3d, H1), 0.0), 24.0) * rimMask;
+        float lobe2 = pow(max(dot(N3d, H2), 0.0), 18.0) * 0.45 * rimMask;
+
+        // Crisp 1.1 logical-px inner specular rim hairline modulated by dual opposing lobes
+        float depthLog = max(-cornerSdf, 0.0) / max(monitorScale, 0.001);
+        float hairline = exp(-pow((depthLog - 0.85) / 0.95, 2.0));
+        float d1 = max(dot(specOutward, L2d), 0.0);
+        float d2 = max(dot(specOutward, -L2d), 0.0);
+        float rimGlint = hairline * (0.14 + 0.72 * pow(d1, 1.8) + 0.38 * pow(d2, 2.2));
+
+        // Linear-light specular lift keeps catchlights jewel-like instead of milky
+        float specEnergy = specularStrength * (0.34 * lobe1 + 0.26 * lobe2 + 0.24 * rimGlint);
+        vec3 specCol = mix(vec3(1.0, 0.995, 0.985), max(tintSource, vec3(0.45)), 0.18);
+        vec3 lin = color * color;
+        lin += specCol * specEnergy;
+        color = sqrt(max(lin, vec3(0.0)));
+#else
+#ifdef ORIGAMI_LIQUID_FEATURE_CONTOUR
         float specT = clamp(0.5 + 0.5 * dot(contourOutward, lightDir(specularAngle)), 0.0, 1.0);
 #else
         float specT = max(1.0 - glassUV.y, 0.0);
         if (abs(specularAngle) > 0.001) {
-            // rotate the highlight gradient toward the light: at angle 0, lightDir gives
-            // (0,-1) and dot(glassUV-0.5, L) = 0.5-glassUV.y, so 0.5+dot(...) reduces to 1-glassUV.y exactly
             vec2 L = lightDir(specularAngle);
             specT = clamp(0.5 + dot(glassUV - 0.5, L), 0.0, 1.0);
         }
@@ -705,20 +811,19 @@ void main() {
         float topBias = pow(specT, 2.0);
         float spec = topBias * edgeProximity * edgeProximity * specularStrength * 0.08;
         color += vec3(1.0, 0.99, 0.97) * spec;
+#endif
     }
 
     // ========================================
-    // INNER SHADOW (bottom rim)
+    // INNER SHADOW (coupled to opposing light direction)
     // ========================================
     {
 #ifdef ORIGAMI_LIQUID_FEATURE_CONTOUR
-        // the edge facing away from the light: 1 at the bottom, a quarter at the sides, like a box
-        float bottomBias = pow(0.5 + 0.5 * contourOutward.y, 2.0);
+        float bottomBias = pow(clamp(0.5 - 0.5 * dot(contourOutward, lightDir(bevelAngle)), 0.0, 1.0), 2.0);
 #else
-        // max(): item fragments just above the glass box have glassUV.y < 0, where pow() is undefined
-        float bottomBias = pow(max(glassUV.y, 0.0), 2.0);
+        float bottomBias = pow(clamp(0.5 - dot(glassUV - 0.5, lightDir(bevelAngle)), 0.0, 1.0), 2.0);
 #endif
-        float shadow = bottomBias * edgeProximity * edgeProximity * 0.06;
+        float shadow = bottomBias * edgeProximity * edgeProximity * 0.055;
         color *= 1.0 - shadow;
     }
 

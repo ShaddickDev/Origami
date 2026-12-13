@@ -484,6 +484,28 @@ impl Base16 {
     /// terminal colours).
     pub fn colors_toml(&self, from: &Path) -> String {
         let b = |i: usize| self.base[i].as_str();
+        let mut raw = BTreeMap::new();
+        raw.insert("accent".into(), b(0xD).into());
+        raw.insert("background".into(), b(0).into());
+        raw.insert("dark_background".into(), b(0).into());
+        raw.insert("lighter_background".into(), b(1).into());
+        raw.insert("foreground".into(), b(5).into());
+        raw.insert("dark_foreground".into(), b(4).into());
+        raw.insert("light_foreground".into(), b(6).into());
+        raw.insert("bright_foreground".into(), b(7).into());
+        raw.insert("selection".into(), b(2).into());
+        raw.insert("selection_background".into(), b(2).into());
+        raw.insert("selection_foreground".into(), b(5).into());
+        raw.insert("muted".into(), b(3).into());
+        raw.insert("red".into(), b(8).into());
+        raw.insert("orange".into(), b(9).into());
+        raw.insert("yellow".into(), b(0xA).into());
+        raw.insert("green".into(), b(0xB).into());
+        raw.insert("cyan".into(), b(0xC).into());
+        raw.insert("blue".into(), b(0xD).into());
+        raw.insert("magenta".into(), b(0xE).into());
+        raw.insert("brown".into(), b(0xF).into());
+        let complete = crate::colors::complete_palette(&raw, self.light());
         let mut out = format!(
             "# {} by {}, converted from base16 by Origami ({}).\n",
             self.name,
@@ -496,20 +518,13 @@ impl Base16 {
                 .map(|n| n.to_string_lossy())
                 .unwrap_or_default()
         );
-        if self.light() {
-            out.push_str("mode = \"light\"\n");
-        }
-        let keys = [
-            ("accent", b(0xD)),
-            ("background", b(0)),
-            ("foreground", b(5)),
-            ("cursor", b(5)),
-            ("selection_background", b(2)),
-            ("selection_foreground", b(5)),
-        ];
-        for (k, v) in keys {
+        for (k, v) in &complete {
+            if k == "mode" && !self.light() {
+                continue;
+            }
             out.push_str(&format!("{k} = \"{v}\"\n"));
         }
+        out.push_str(&format!("cursor = \"{}\"\n", b(5)));
         let terminal = [
             0, 8, 0xB, 0xA, 0xD, 0xE, 0xC, 5, 3, 8, 0xB, 0xA, 0xD, 0xE, 0xC, 7,
         ];

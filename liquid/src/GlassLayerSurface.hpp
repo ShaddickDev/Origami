@@ -117,6 +117,7 @@ class CGlassLayerSurface {
     WP<Desktop::View::CPopup> m_popup;
     ETarget      m_target = ETarget::SURFACE;
     SP<Render::IFramebuffer> m_sampleFramebuffer;
+    SP<Render::IFramebuffer> m_sharpFramebuffer;
     SP<Render::IFramebuffer> m_surfaceTempFramebuffer;
     GlassRenderer::SSampleMap m_sampleMap;
     bool         m_hasCachedSample = false;

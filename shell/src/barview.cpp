@@ -34,6 +34,9 @@ BarView::BarView(OrigamiClient *client, Settings *settings, const QString &monit
         updateMask();
         update();
     });
+    connect(&Style::get(), &Style::changed, this, [this] {
+        update();
+    });
     connect(&m_reveal, &Spring::changed, this, &BarView::updateMask);
     // The clock wakes as each minute turns over, never more often.
     m_clock.setSingleShot(true);
@@ -60,7 +63,18 @@ void BarView::setMonitor(const QString &monitor) {
 QString BarView::edge() const { return m_settings->text("bar.position"); }
 QString BarView::barStyle() const { return m_settings->text("bar.style"); }
 bool BarView::vertical() const { return edge() == "left" || edge() == "right"; }
-int BarView::gap() const { return barStyle() == "strip" ? 0 : 6; }
+int BarView::thickness() const {
+    const int t = m_settings->intValue("bar.thickness");
+    return t <= 0 ? 34 : qBound(24, t, 80);
+}
+int BarView::gap() const { return barStyle() == "strip" ? 0 : qBound(0, m_settings->intValue("bar.gap"), 24); }
+
+qreal BarView::chipLength(const Chip &c) const {
+    if (vertical())
+        return kChip;
+    const QFontMetricsF fm(Style::get().font(12, QFont::Bold));
+    return qMax(kChip, std::ceil(fm.horizontalAdvance(c.name) + 12));
+}
 
 QList<BarView::Chip> BarView::chips() const {
     QList<Chip> out;
@@ -71,7 +85,7 @@ QList<BarView::Chip> BarView::chips() const {
 }
 
 QString BarView::title() const {
-    if (vertical())
+    if (vertical() || !m_settings->boolValue("bar.showTitle"))
         return {};
     for (const auto &w : m_client->state().windows)
         if (w.focused && (m_monitor.isEmpty() || w.monitor == m_monitor))
@@ -81,7 +95,10 @@ QString BarView::title() const {
 
 QString BarView::clock() const {
     const QTime t = QTime::currentTime();
-    return vertical() ? t.toString("HH\nmm") : QLocale().toString(t, QLocale::ShortFormat);
+    const bool use24 = m_settings->boolValue("bar.clock24h");
+    if (vertical())
+        return t.toString(use24 ? "HH\nmm" : "h\nmm");
+    return t.toString(use24 ? "HH:mm" : "h:mm ap");
 }
 
 void BarView::tick() {
@@ -92,8 +109,14 @@ void BarView::tick() {
 
 int BarView::contentLength() const {
     const Style &st = Style::get();
-    const int n = int(chips().size());
-    qreal len = kPad + kPrism + 12 + n * kChip + qMax(0, n - 1) * kChipGap + 12;
+    const QList<Chip> list = chips();
+    qreal len = kPad + kPrism + 12;
+    for (int i = 0; i < list.size(); ++i) {
+        len += chipLength(list[i]);
+        if (i + 1 < list.size())
+            len += kChipGap;
+    }
+    len += 12;
     const QString t = title();
     if (!t.isEmpty())
         len += qMin<qreal>(320, QFontMetricsF(st.font(13)).horizontalAdvance(t)) + 16;
@@ -141,9 +164,10 @@ QRectF BarView::chipRect(const QString &workspace) const {
     const QList<Chip> list = chips();
     qreal at = kPad + kPrism + 12;
     for (const Chip &c : list) {
+        const qreal len = chipLength(c);
         if (c.id == workspace)
-            return along(at, kChip);
-        at += kChip + kChipGap;
+            return along(at, len);
+        at += len + kChipGap;
     }
     return {};
 }
@@ -153,12 +177,13 @@ void BarView::syncActive(bool animate) {
         if (c.active) {
             const QRectF r = chipRect(c.id);
             const qreal pos = vertical() ? r.top() - panel().top() : r.left() - panel().left();
+            const qreal len = chipLength(c);
             if (animate && m_tab.value() > 0) {
                 m_tab.setTarget(pos);
             } else {
                 m_tab.snap(pos);
             }
-            m_tabLen.setTarget(kChip);
+            m_tabLen.setTarget(len);
             return;
         }
 }
@@ -198,8 +223,11 @@ void BarView::paintEvent(QPaintEvent *) {
     const QRectF r = panel();
     const QString s = barStyle();
     const bool glass = m_settings->boolValue("glass.enabled");
-    const qreal alpha = glass ? m_settings->intValue("glass.opacity") / 100.0 : 1.0;
-    const qreal rad = s == "island" ? (vertical() ? r.width() : r.height()) / 2 : s == "floating" ? qMax<qreal>(st.radius(), 8) : 0;
+    const bool liquid = glass && m_settings->text("glass.style") == "liquid";
+    const qreal shine = m_settings->intValue("glass.highlights") / 100.0;
+    const qreal rawAlpha = glass ? m_settings->intValue("glass.opacity") / 100.0 : 1.0;
+    const qreal alpha = liquid ? qMax(0.24, rawAlpha * 0.58) : rawAlpha;
+    const qreal rad = s == "island" ? (vertical() ? r.width() : r.height()) / 2 : s == "floating" ? qMax<qreal>(st.radius(), 10) : 0;
 
     // While tucked, a thin line of accent marks where to reach.
     if (m_reveal.value() < 0.05) {
@@ -211,9 +239,28 @@ void BarView::paintEvent(QPaintEvent *) {
         return;
     }
 
-    p.setPen(s == "strip" ? Qt::NoPen : QPen(Style::alpha(st.line(), 0.9), 1));
+    p.setPen(s == "strip" ? Qt::NoPen : QPen(liquid ? QColor(0, 0, 0, 56) : Style::alpha(st.line(), 0.9), 1));
     p.setBrush(Style::alpha(st.ground(), alpha));
     p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad);
+    if (liquid && s != "strip") {
+        // Apple Liquid Glass dual-lobe specular catchlight rim + glossy inner sheen
+        QLinearGradient sheen(r.topLeft(), vertical() ? r.topRight() : r.bottomLeft());
+        sheen.setColorAt(0.0, QColor(255, 255, 255, int(22 + 28 * shine)));
+        sheen.setColorAt(0.45, QColor(255, 255, 255, 0));
+        sheen.setColorAt(1.0, QColor(0, 0, 0, 14));
+        p.setPen(Qt::NoPen);
+        p.setBrush(sheen);
+        p.drawRoundedRect(r.adjusted(1, 1, -1, -1), qMax(0.0, rad - 1), qMax(0.0, rad - 1));
+
+        QLinearGradient rim(r.topLeft(), r.bottomRight());
+        rim.setColorAt(0.0, QColor(255, 255, 255, int(115 + 125 * shine)));
+        rim.setColorAt(0.35, QColor(255, 255, 255, int(26 + 30 * shine)));
+        rim.setColorAt(0.68, QColor(255, 255, 255, int(18 + 20 * shine)));
+        rim.setColorAt(1.0, QColor(255, 255, 255, int(80 + 95 * shine)));
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QBrush(rim), 1.3));
+        p.drawRoundedRect(r.adjusted(1.0, 1.0, -1.0, -1.0), qMax(0.0, rad - 1), qMax(0.0, rad - 1));
+    }
     if (s == "strip") {
         // A crease along the inner edge.
         p.setPen(QPen(st.line(), 1));
@@ -230,7 +277,7 @@ void BarView::paintEvent(QPaintEvent *) {
 
     // The Prism, the still opal (the bar never turns it).
     const QRectF pr = prismRect();
-    const qreal lift = m_hot == "prism" ? 1.12 : 1.0;
+    const qreal lift = (m_hot == "prism" ? 1.12 : 1.0) - (m_pressed == "prism" ? 0.08 * m_press.value() : 0.0);
     PrismMark::paint(p,
                      QRectF(pr.center().x() - pr.width() * lift / 2, pr.center().y() - pr.height() * lift / 2, pr.width() * lift,
                             pr.height() * lift),

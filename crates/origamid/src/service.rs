@@ -68,22 +68,42 @@ impl CompositorService {
         env!("CARGO_PKG_VERSION").to_string()
     }
 
-    fn state(&self) -> fdo::Result<String> {
-        let state = self.backend.state().map_err(failed)?;
-        serde_json::to_string(&state).map_err(|e| fdo::Error::Failed(e.to_string()))
+    async fn state(&self) -> fdo::Result<String> {
+        let backend = self.backend.clone();
+        spawn_blocking(move || {
+            let state = backend.state()?;
+            serde_json::to_string(&state).map_err(|e| Error(e.to_string()))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("compositor state failed".into())))
+        .map_err(failed)
     }
 
-    fn focus_window(&self, id: &str) -> fdo::Result<()> {
-        self.backend.focus_window(id).map_err(failed)
+    async fn focus_window(&self, id: String) -> fdo::Result<()> {
+        let backend = self.backend.clone();
+        spawn_blocking(move || backend.focus_window(&id))
+            .await
+            .unwrap_or_else(|_| Err(Error("focus_window failed".into())))
+            .map_err(failed)
     }
 
-    fn focus_workspace(&self, id: &str) -> fdo::Result<()> {
-        self.backend.focus_workspace(id).map_err(failed)
+    async fn focus_workspace(&self, id: String) -> fdo::Result<()> {
+        let backend = self.backend.clone();
+        spawn_blocking(move || backend.focus_workspace(&id))
+            .await
+            .unwrap_or_else(|_| Err(Error("focus_workspace failed".into())))
+            .map_err(failed)
     }
 
-    fn move_window_to_workspace(&self, window: &str, workspace: &str) -> fdo::Result<()> {
-        self.backend
-            .move_window_to_workspace(window, workspace)
+    async fn move_window_to_workspace(
+        &self,
+        window: String,
+        workspace: String,
+    ) -> fdo::Result<()> {
+        let backend = self.backend.clone();
+        spawn_blocking(move || backend.move_window_to_workspace(&window, &workspace))
+            .await
+            .unwrap_or_else(|_| Err(Error("move_window_to_workspace failed".into())))
             .map_err(failed)
     }
 
@@ -117,14 +137,27 @@ fn displays_in_background(
 impl DesktopService {
     /// The monospace fonts ("font") or icon sets ("icons") Omarchy has, and
     /// the one in use, as JSON.
-    fn choice(&self, kind: String) -> fdo::Result<String> {
-        let k = crate::extras::Kind::parse(&kind).map_err(failed)?;
-        to_json(&crate::extras::choice(&self.desktop, k).map_err(failed)?)
+    async fn choice(&self, kind: String) -> fdo::Result<String> {
+        let desktop = self.desktop.clone();
+        spawn_blocking(move || {
+            let k = crate::extras::Kind::parse(&kind)?;
+            serde_json::to_string(&crate::extras::choice(&desktop, k)?)
+                .map_err(|e| Error(e.to_string()))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("couldn't read desktop choice".into())))
+        .map_err(failed)
     }
 
-    fn set_choice(&self, kind: String, name: String) -> fdo::Result<()> {
-        let k = crate::extras::Kind::parse(&kind).map_err(failed)?;
-        crate::extras::set(&self.desktop, k, &name).map_err(failed)
+    async fn set_choice(&self, kind: String, name: String) -> fdo::Result<()> {
+        let desktop = self.desktop.clone();
+        spawn_blocking(move || {
+            let k = crate::extras::Kind::parse(&kind)?;
+            crate::extras::set(&desktop, k, &name)
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("couldn't change desktop choice".into())))
+        .map_err(failed)
     }
 
     /// Whether the login screen can take Origami's theme, and whether it has.
@@ -259,9 +292,15 @@ impl DesktopService {
         self.desktop.uptime().map_err(failed)
     }
 
-    fn themes(&self) -> fdo::Result<String> {
-        let themes = self.desktop.themes().map_err(failed)?;
-        serde_json::to_string(&themes).map_err(|e| fdo::Error::Failed(e.to_string()))
+    async fn themes(&self) -> fdo::Result<String> {
+        let desktop = self.desktop.clone();
+        spawn_blocking(move || {
+            let themes = desktop.themes()?;
+            serde_json::to_string(&themes).map_err(|e| Error(e.to_string()))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("couldn't list themes".into())))
+        .map_err(failed)
     }
 
     fn set_theme(
@@ -270,10 +309,12 @@ impl DesktopService {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
         // Applying a theme restarts parts of the desktop and takes seconds:
-        // done on its own thread, so other calls are answered meanwhile.
+        // serialized on a background thread so rapid clicks never race each other.
+        static THEME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let desktop = self.desktop.clone();
         let emitter = emitter.into_owned();
         thread::spawn(move || {
+            let _guard = THEME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let (ok, error) = match desktop.set_theme(&id) {
                 Ok(()) => (true, String::new()),
                 Err(e) => (false, e.0),
@@ -285,9 +326,15 @@ impl DesktopService {
         Ok(())
     }
 
-    fn displays(&self) -> fdo::Result<String> {
-        let displays = self.desktop.displays().map_err(failed)?;
-        serde_json::to_string(&displays).map_err(|e| fdo::Error::Failed(e.to_string()))
+    async fn displays(&self) -> fdo::Result<String> {
+        let desktop = self.desktop.clone();
+        spawn_blocking(move || {
+            let displays = desktop.displays()?;
+            serde_json::to_string(&displays).map_err(|e| Error(e.to_string()))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("couldn't read displays".into())))
+        .map_err(failed)
     }
 
     /// Changes a display's mode, scale or rotation; `DisplaysApplied` says how
@@ -541,6 +588,96 @@ impl WallpapersService {
             .map_err(failed)
     }
 
+    /// Reads any installed or user theme into an editable ThemeDraft JSON.
+    async fn read_theme_draft(&self, id: String) -> fdo::Result<String> {
+        spawn_blocking(move || {
+            let draft = crate::made_themes::MadeThemes::from_env()?.read_theme(&id)?;
+            serde_json::to_string(&draft).map_err(|e| Error(e.to_string()))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("couldn't read theme draft".into())))
+        .map_err(failed)
+    }
+
+    /// Saves a custom theme created or edited in Theme Studio.
+    fn save_custom_theme(
+        &self,
+        spec_json: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            let spec: crate::made_themes::CustomThemeSpec = serde_json::from_str(&spec_json)
+                .map_err(|e| crate::error::Error(format!("invalid theme data: {e}")))?;
+            crate::made_themes::MadeThemes::from_env()?.save_custom(&spec)
+        })
+    }
+
+    /// Creates a theme from an explicit list of selected wallpaper files
+    /// (automatically installing Matugen if missing and registering for safe removal).
+    fn make_theme_from_files(
+        &self,
+        name: String,
+        files: Vec<String>,
+        light: bool,
+        put_on: bool,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            let paths: Vec<std::path::PathBuf> = files.into_iter().map(std::path::PathBuf::from).collect();
+            crate::made_themes::MadeThemes::from_env()?.make_from_files(&name, &paths, light, put_on)
+        })
+    }
+
+    /// Inspects Steam sign-in, Wallpaper Engine (AppID 431960) ownership/install,
+    /// available renderers, and Workshop item counts as JSON.
+    async fn wallpaper_engine_status(&self) -> fdo::Result<String> {
+        spawn_blocking(|| {
+            let st = crate::wallpaper_engine::WallpaperEngine::from_env()?.status();
+            serde_json::to_string(&st).map_err(|e| Error(e.to_string()))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("couldn't check Wallpaper Engine status".into())))
+        .map_err(failed)
+    }
+
+    /// Duplicates any installed theme into a new user-editable theme.
+    fn fork_theme(
+        &self,
+        source_id: String,
+        new_name: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            crate::made_themes::MadeThemes::from_env()?.fork_theme(&source_id, &new_name)
+        })
+    }
+
+    /// Deletes a user theme in ~/.config/omarchy/themes/<id>.
+    fn delete_user_theme(&self, id: String) -> fdo::Result<()> {
+        crate::made_themes::MadeThemes::from_env()
+            .and_then(|m| m.delete_user_theme(&id))
+            .map_err(failed)
+    }
+
+    /// Extracts a complete Omarchy palette from an image via Matugen.
+    fn extract_palette(
+        &self,
+        image: String,
+        light: bool,
+        scheme: String,
+        source_index: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            crate::made_themes::MadeThemes::from_env()?.extract_palette(
+                std::path::Path::new(&image),
+                light,
+                &scheme,
+                source_index.min(3) as u8,
+            )
+        })
+    }
+
     /// The themes Origami made, as JSON.
     fn made_themes(&self) -> fdo::Result<String> {
         to_json(
@@ -579,6 +716,91 @@ impl WallpapersService {
         crate::wallpapers::Wallpapers::from_env()
             .and_then(|w| w.set_account(&username, &key))
             .map_err(failed)
+    }
+
+    /// Lists all built-in and custom wallpaper aggregators as JSON.
+    fn list_sources(&self) -> fdo::Result<String> {
+        to_json(
+            &crate::sources::Sources::from_env()
+                .map_err(failed)?
+                .list(),
+        )
+    }
+
+    fn set_source_enabled(&self, id: String, enabled: bool) -> fdo::Result<()> {
+        crate::sources::Sources::from_env()
+            .and_then(|s| s.set_enabled(&id, enabled))
+            .map_err(failed)
+    }
+
+    fn set_source_config(&self, id: String, payload_json: String) -> fdo::Result<()> {
+        let v: serde_json::Value = serde_json::from_str(&payload_json)
+            .map_err(|e| fdo::Error::Failed(format!("invalid source config: {e}")))?;
+        crate::sources::Sources::from_env()
+            .and_then(|s| s.set_config(&id, &v))
+            .map_err(failed)
+    }
+
+    fn clear_source_credentials(&self, id: String) -> fdo::Result<()> {
+        crate::sources::Sources::from_env()
+            .and_then(|s| s.clear_credentials(&id))
+            .map_err(failed)
+    }
+
+    fn add_custom_source(&self, name: String, kind: String, location: String) -> fdo::Result<String> {
+        to_json(
+            &crate::sources::Sources::from_env()
+                .and_then(|s| s.add_custom(&name, &kind, &location))
+                .map_err(failed)?,
+        )
+    }
+
+    fn remove_custom_source(&self, id: String) -> fdo::Result<()> {
+        crate::sources::Sources::from_env()
+            .and_then(|s| s.remove_custom(&id))
+            .map_err(failed)
+    }
+
+    fn test_source(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+        self.later(emitter, move |_| {
+            Ok(crate::sources::Sources::from_env()?.test_source(&id))
+        })
+    }
+
+    fn discover_search(
+        &self,
+        query_json: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            let q: crate::sources::DiscoverQuery = serde_json::from_str(&query_json)
+                .map_err(|e| crate::error::Error(format!("invalid search query: {e}")))?;
+            crate::sources::Sources::from_env()?.discover(&q)
+        })
+    }
+
+    fn discover_save(
+        &self,
+        source: String,
+        id: String,
+        download_url: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            crate::sources::Sources::from_env()?.save_item(&source, &id, &download_url)
+        })
+    }
+
+    fn discover_apply(
+        &self,
+        source: String,
+        id: String,
+        download_url: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> u32 {
+        self.later(emitter, move |_| {
+            crate::sources::Sources::from_env()?.apply_item(&source, &id, &download_url)
+        })
     }
 
     #[zbus(signal)]
@@ -622,10 +844,26 @@ impl ColorsService {
     }
 
     /// Matugen, when Origami installed it and nothing needs it now.
-    fn leftovers(&self) -> fdo::Result<Vec<String>> {
+    async fn leftovers(&self) -> fdo::Result<Vec<String>> {
+        spawn_blocking(|| Ok(crate::colors::Colors::from_env()?.leftovers()))
+            .await
+            .unwrap_or_else(|_| Err(Error("couldn't check leftovers".into())))
+            .map_err(failed)
+    }
+
+    /// Safely removes Matugen when Origami installed it itself.
+    async fn remove_matugen(&self) -> fdo::Result<bool> {
+        spawn_blocking(|| crate::colors::Colors::from_env()?.remove_matugen())
+            .await
+            .unwrap_or_else(|_| Err(Error("couldn't remove matugen".into())))
+            .map_err(failed)
+    }
+
+    /// Whether Origami itself installed Matugen (eligible for safe removal).
+    fn matugen_installed_by_origami(&self) -> fdo::Result<bool> {
         Ok(crate::colors::Colors::from_env()
             .map_err(failed)?
-            .leftovers())
+            .installed_by_origami())
     }
 
     #[zbus(signal)]
@@ -867,12 +1105,17 @@ impl LiquidService {
     /// state ("ready", "missing", "stale", "restart" or "unknown"), the
     /// plugin, the Hyprland it was built for, running and installed, and
     /// whether it can be rebuilt here, as JSON.
-    fn status(&self) -> fdo::Result<String> {
-        let mut v =
-            serde_json::to_value(crate::liquid::Liquid::from_env().map_err(failed)?.status())
-                .map_err(|e| fdo::Error::Failed(e.to_string()))?;
-        v["rebuilding"] = self.busy.load(std::sync::atomic::Ordering::SeqCst).into();
-        Ok(v.to_string())
+    async fn status(&self) -> fdo::Result<String> {
+        let rebuilding = self.busy.load(std::sync::atomic::Ordering::SeqCst);
+        spawn_blocking(move || {
+            let mut v = serde_json::to_value(crate::liquid::Liquid::from_env()?.status())
+                .map_err(|e| Error(e.to_string()))?;
+            v["rebuilding"] = rebuilding.into();
+            Ok(v.to_string())
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("couldn't check Liquid status".into())))
+        .map_err(failed)
     }
 
     /// Rebuilds Liquid for the installed Hyprland in the background, and

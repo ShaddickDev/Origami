@@ -30,11 +30,13 @@ public:
     void setCurrent(bool current);
     void setSaved(bool saved);
     void setBusy(bool busy);
+    void setSelectedIndex(int index);
     bool isCurrent() const { return m_current; }
     QSize sizeHint() const override { return {224, 150}; }
 
 signals:
     void picked();
+    void toggleSelected();
     void forget();
     void step(int dx, int dy);
 
@@ -47,6 +49,7 @@ private:
     QString m_id, m_caption, m_thumbPath;
     QImage m_thumb;
     bool m_current = false, m_saved = false, m_busy = false;
+    int m_selectedIndex = 0;
 };
 
 // Colours from the wallpaper: off, Origami only, or everything, with the
@@ -78,6 +81,7 @@ private:
     Ink *m_about, *m_question;
     QWidget *m_ask, *m_swatchRow;
     PaperButton *m_yes, *m_no;
+    PaperButton *m_removeMatugen = nullptr;
     std::function<void()> m_onYes;
     QStringList m_swatches;
     QString m_wanted, m_requestedMode;

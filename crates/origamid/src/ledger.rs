@@ -413,6 +413,81 @@ impl Store {
         Ok(())
     }
 
+    /// Updates a file already managed by `module` atomically in-place without
+    /// deleting it first or losing the pre-Origami original snapshot. Returns
+    /// `Ok(true)` when updated in-place, or `Ok(false)` when no safe in-place
+    /// entry exists (caller should fall back to undo + apply).
+    pub fn write_file_in_place(
+        &mut self,
+        module: &str,
+        path: &Path,
+        bytes: &[u8],
+        mode: u32,
+    ) -> Result<bool> {
+        if fsx::is_symlink(path) {
+            return Ok(false);
+        }
+        let Some(idx) = self.ledger.entries.iter().rposition(|e| {
+            e.module == module && matches!(&e.change, Change::WriteFile { path: p, .. } if p == path)
+        }) else {
+            return Ok(false);
+        };
+        let change = self.ledger.entries[idx].change.clone();
+        if self.ledger.entries[idx + 1..]
+            .iter()
+            .any(|later| change.clashes_with(&later.change))
+        {
+            return Ok(false);
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).at(parent)?;
+        }
+        fsx::write_atomic(path, bytes, mode)?;
+        if let Change::WriteFile { wrote, .. } = &mut self.ledger.entries[idx].change {
+            *wrote = fsx::fingerprint(bytes);
+        }
+        self.save()?;
+        Ok(true)
+    }
+
+    /// Updates one JSON key already managed by `module` atomically in-place
+    /// without reverting to the pre-Origami value first. Preserves `previous`,
+    /// `created`, and `originals` so uninstall still restores the exact prior
+    /// state.
+    pub fn json_update_in_place(
+        &mut self,
+        module: &str,
+        path: &Path,
+        pointer: &str,
+        value: Value,
+    ) -> Result<bool> {
+        if fsx::is_symlink(path) {
+            return Ok(false);
+        }
+        let Some(idx) = self.ledger.entries.iter().rposition(|e| {
+            e.module == module
+                && matches!(&e.change, Change::JsonSet { path: p, pointer: ptr, .. } if p == path && ptr == pointer)
+        }) else {
+            return Ok(false);
+        };
+        let change = self.ledger.entries[idx].change.clone();
+        if self.ledger.entries[idx + 1..]
+            .iter()
+            .any(|later| change.clashes_with(&later.change))
+        {
+            return Ok(false);
+        }
+        let (mut doc, mode) =
+            read_json(path)?.unwrap_or((Value::Object(Default::default()), 0o644));
+        jsonptr::set(&mut doc, pointer, value.clone())?;
+        write_json(path, &doc, mode)?;
+        if let Change::JsonSet { value: v, .. } = &mut self.ledger.entries[idx].change {
+            *v = value;
+        }
+        self.save()?;
+        Ok(true)
+    }
+
     /// Sets one key in a JSON file, creating the file if needed.
     pub fn json_set(
         &mut self,

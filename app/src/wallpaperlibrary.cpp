@@ -13,6 +13,7 @@
 #include <QFileSystemWatcher>
 #include <QFutureWatcher>
 #include <QImageReader>
+#include <QInputDialog>
 #include <QJsonDocument>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -60,6 +61,26 @@ WallpaperLibrary::WallpaperLibrary(OrigamiClient *client, QWidget *parent, const
     m_note = new Ink({}, 13, QFont::Normal, Ink::Soft);
     m_note->setWordWrap(true);
     layout->addWidget(m_note);
+
+    // Selection bar shown when user Ctrl+clicks individual wallpapers
+    m_selBar = new Card(this);
+    auto *selRow = new QHBoxLayout(m_selBar);
+    selRow->setContentsMargins(14, 10, 14, 10);
+    selRow->setSpacing(10);
+    m_selCount = new Ink({}, 13, QFont::DemiBold, Ink::Strong, m_selBar);
+    selRow->addWidget(m_selCount, 1);
+    m_selClear = new PaperButton(tr("Clear selection"), false, m_selBar);
+    m_selCreate = new PaperButton(tr("Create & apply theme"), true, m_selBar);
+    selRow->addWidget(m_selClear);
+    selRow->addWidget(m_selCreate);
+    m_selBar->hide();
+    layout->addWidget(m_selBar);
+    connect(m_selClear, &PaperButton::clicked, this, [this] {
+        m_selected.clear();
+        refresh();
+    });
+    connect(m_selCreate, &PaperButton::clicked, this, &WallpaperLibrary::createThemeFromSelected);
+
     m_grid = new TileGrid;
     layout->addWidget(m_grid);
     m_theme = new PaperButton(tr("Create and apply a theme from saved pictures"));
@@ -75,7 +96,15 @@ WallpaperLibrary::WallpaperLibrary(OrigamiClient *client, QWidget *parent, const
         m_client->makeTheme("downloaded", true);
         m_theme->setEnabled(!m_client->makingTheme());
     });
-    connect(client, &OrigamiClient::themeMade, this, &WallpaperLibrary::refresh);
+    connect(client, &OrigamiClient::themeMade, this, [this](const QString &id, bool ok, const QString &err) {
+        if (ok) {
+            m_selected.clear();
+            emit said(tr("Created and applied theme %1.").arg(id), false);
+        } else if (!err.isEmpty()) {
+            emit said(err, true);
+        }
+        refresh();
+    });
     connect(client, &OrigamiClient::savedWallpapersChanged, this, &WallpaperLibrary::refresh);
     // The theme switcher and timed slides can change the background outside this window.
     auto *watch = new QFileSystemWatcher(this);
@@ -126,18 +155,62 @@ void WallpaperLibrary::refresh() {
         tile->setCaption((favourite ? QStringLiteral("★  ") : QString()) + (moving(file) ? QStringLiteral("▶  ") : QString()) + label(wall));
         tile->setCurrent(wall.current);
         tile->setBusy(m_client->settingWallpaper() == wall.id);
+        tile->setSelectedIndex(m_selected.indexOf(wall.file) + 1);
         tile->setToolTip(label(wall));
         tile->setAccessibleName(label(wall));
         connect(tile, &WallTile::picked, this, [this, wall] { preview(wall); });
+        connect(tile, &WallTile::toggleSelected, this, [this, wall] { toggleSelected(wall.file); });
         connect(tile, &WallTile::forget, this, [this, wall] { remove(wall); });
         m_grid->add(tile);
     }
     const auto count = m_grid->tiles().size();
     m_note->setText(saved.isEmpty() ? tr("Drop pictures here, import from your computer or save a wallpaper from Discover.")
         : count == 0 ? tr("No matches. Try another filter or clear the search.")
-        : tr("Showing %1 of %2. Select a wallpaper to preview, favourite or apply it.").arg(count).arg(saved.size()));
-    m_theme->setVisible(!saved.isEmpty() && scope == "all" && query.isEmpty());
+        : tr("Showing %1 of %2. Click to preview, or Ctrl+click wallpapers to select them for a custom theme.").arg(count).arg(saved.size()));
+    m_theme->setVisible(!saved.isEmpty() && m_selected.isEmpty() && scope == "all" && query.isEmpty());
     m_theme->setEnabled(!m_client->makingTheme());
+    updateSelectionBar();
+}
+
+void WallpaperLibrary::toggleSelected(const QString &file) {
+    if (moving(QFileInfo(file).fileName())) {
+        emit said(tr("Select still wallpaper images (JPG, PNG or WebP) to extract a theme palette."), true);
+        return;
+    }
+    if (m_selected.contains(file))
+        m_selected.removeAll(file);
+    else
+        m_selected.append(file);
+    refresh();
+}
+
+void WallpaperLibrary::updateSelectionBar() {
+    if (!m_selBar)
+        return;
+    const int n = m_selected.size();
+    m_selBar->setVisible(n > 0);
+    if (n > 0) {
+        m_selCount->setText(tr("%1 wallpaper(s) selected · First image sets the Matugen palette").arg(n));
+        m_selCreate->setEnabled(!m_client->makingTheme());
+    }
+}
+
+void WallpaperLibrary::createThemeFromSelected() {
+    if (m_selected.isEmpty() || m_client->makingTheme())
+        return;
+    bool ok = false;
+    const QString name = QInputDialog::getText(
+        this,
+        tr("Create theme from selected wallpapers"),
+        tr("Theme name (Matugen downloads automatically if needed and can be removed safely):"),
+        QLineEdit::Normal,
+        tr("My Selected Theme"),
+        &ok).trimmed();
+    if (!ok || name.isEmpty())
+        return;
+    m_client->makeThemeFromFiles(name, m_selected, false, true);
+    m_selCreate->setEnabled(false);
+    emit said(tr("Creating theme %1 with Matugen…").arg(name), false);
 }
 
 void WallpaperLibrary::remove(const Saved &wall) {

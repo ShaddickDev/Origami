@@ -268,9 +268,13 @@ GlassPreview::GlassPreview(QWidget *parent) : Tactile(parent) {
     });
 }
 
-void GlassPreview::setGlass(bool enabled, const QString &style, int blur, int opacity, int bend, int shine) {
+void GlassPreview::setGlass(bool enabled, const QString &style, int blur, int opacity,
+                            int bend, int shine, int dispersion, int depth, int tint) {
     m_bend = bend / 100.0;
     m_shine = shine / 100.0;
+    m_dispersion = dispersion / 100.0;
+    m_depth = qBound(8, depth, 32);
+    m_tint = tint / 100.0;
     m_enabled = enabled;
     m_style = style;
     m_blur = blur;
@@ -404,34 +408,56 @@ void GlassPreview::paintEvent(QPaintEvent *) {
         }
         p.drawImage(QRectF(rect()), m_blurred);
         if (m_style == "liquid" && m_bend > 0) {
-            // Curve the outer band while leaving the centre undistorted.
+            // Apple Liquid Glass meniscus: outer bevel magnifies the sharp backdrop
+            // while the flat body stays smoothly frosted, with subtle prism dispersion.
             const QPointF c = g.center();
+            const int bands = qBound(8, m_depth, 24);
             QPainterPath outer = glass;
-            for (int i = 0; i < 10; ++i) {
-                const qreal inset = i + 1;
-                const qreal radius = qMax(1.0, rad + 4 - inset);
+            for (int i = 0; i < bands; ++i) {
+                const qreal inset = (i + 1.0) * (m_depth / qreal(bands));
+                const qreal r = qMax(1.0, rad + 4 - inset);
                 QPainterPath inner;
-                inner.addRoundedRect(g.adjusted(inset, inset, -inset, -inset), radius, radius);
+                inner.addRoundedRect(g.adjusted(inset, inset, -inset, -inset), r, r);
                 QPainterPath band = outer;
                 band.addPath(inner);
+                const qreal u = 1.0 - i / qreal(bands); // 1 at rim, 0 at inner join
+                const qreal curve = u * u * u;
+                const qreal zoom = 1.0 + m_bend * 0.24 * curve;
                 p.save();
                 p.setClipPath(band, Qt::IntersectClip);
-                const qreal zoom = 1 + m_bend * 0.22 * qPow(1 - i / 10.0, 2);
                 p.translate(c);
                 p.scale(zoom, zoom);
                 p.translate(-c);
                 p.drawImage(QRectF(rect()), m_blurred);
+                // Crisp sharp backdrop shines through the steep meniscus edge
+                p.setOpacity(qBound(0.0, 0.72 * u * u, 0.78));
+                p.drawImage(QRectF(rect()), back);
+                if (m_dispersion > 0.05 && i < 4) {
+                    p.setOpacity(0.16 * m_dispersion * u);
+                    p.translate(1.2 * m_dispersion, 0.0);
+                    p.fillRect(g, QColor(255, 90, 120, 48));
+                    p.translate(-2.4 * m_dispersion, 0.0);
+                    p.fillRect(g, QColor(80, 170, 255, 48));
+                }
                 p.restore();
                 outer = inner;
             }
         }
-        p.fillRect(g, Style::alpha(st.ground(), m_opacity / 100.0));
+        const qreal tintA = m_style == "liquid" ? qBound(0.06, (m_opacity / 100.0) * 0.45 + m_tint * 0.32, 0.85)
+                                                : m_opacity / 100.0;
+        p.fillRect(g, Style::alpha(st.ground(), tintA));
         if (m_style == "liquid") {
-            // A lit rim and a caustic glint.
-            QRadialGradient glint(g.topLeft() + QPointF(g.width() * 0.3, g.height() * 0.15), g.width() * 0.6);
-            glint.setColorAt(0, QColor(255, 255, 255, int(86 * m_shine)));
-            glint.setColorAt(1, QColor(255, 255, 255, 0));
-            p.fillRect(g, glint);
+            // Subtle white crystalline tint & dual-corner opposing specular catchlights
+            p.fillRect(g, QColor(255, 255, 255, int(14 + 44 * m_tint)));
+            QRadialGradient topLeft(g.topLeft() + QPointF(g.width() * 0.14, g.height() * 0.12), g.width() * 0.55);
+            topLeft.setColorAt(0, QColor(255, 255, 255, int(105 * m_shine)));
+            topLeft.setColorAt(0.45, QColor(255, 255, 255, int(24 * m_shine)));
+            topLeft.setColorAt(1, QColor(255, 255, 255, 0));
+            p.fillRect(g, topLeft);
+            QRadialGradient botRight(g.bottomRight() - QPointF(g.width() * 0.12, g.height() * 0.12), g.width() * 0.42);
+            botRight.setColorAt(0, QColor(255, 255, 255, int(52 * m_shine)));
+            botRight.setColorAt(1, QColor(255, 255, 255, 0));
+            p.fillRect(g, botRight);
         }
     }
     const QRectF content = g.adjusted(16, 12, -16, -12);
@@ -448,14 +474,31 @@ void GlassPreview::paintEvent(QPaintEvent *) {
     p.drawText(content.adjusted(0, 46, 0, 0), Qt::AlignLeft | Qt::AlignTop, tr("%1% opacity").arg(m_opacity));
     p.restore();
 
-    QLinearGradient rim(g.topLeft(), g.bottomRight());
-    const qreal edge = m_style == "liquid" ? 0.2 + 0.8 * m_shine : m_style == "clear" ? 0.35 : 0.5;
-    rim.setColorAt(0, QColor(255, 255, 255, int(255 * edge)));
-    rim.setColorAt(0.5, QColor(255, 255, 255, int(40 * edge)));
-    rim.setColorAt(1, QColor(255, 255, 255, int(160 * edge)));
-    p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(QBrush(rim), m_style == "liquid" ? 1.8 : 1));
-    p.drawPath(glass);
+    if (m_style == "liquid") {
+        // Outer subtle contrast edge + crisp dual-lobe inner specular rim hairline
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0, 0, 0, 58), 1.0));
+        p.drawPath(glass);
+        QPainterPath innerRim;
+        innerRim.addRoundedRect(g.adjusted(1.0, 1.0, -1.0, -1.0), rad + 3, rad + 3);
+        QLinearGradient rim(g.topLeft(), g.bottomRight());
+        const qreal edge = 0.25 + 0.75 * m_shine;
+        rim.setColorAt(0.0, QColor(255, 255, 255, int(250 * edge)));
+        rim.setColorAt(0.32, QColor(255, 255, 255, int(55 * edge)));
+        rim.setColorAt(0.68, QColor(255, 255, 255, int(35 * edge)));
+        rim.setColorAt(1.0, QColor(255, 255, 255, int(195 * edge)));
+        p.setPen(QPen(QBrush(rim), 1.6));
+        p.drawPath(innerRim);
+    } else {
+        QLinearGradient rim(g.topLeft(), g.bottomRight());
+        const qreal edge = m_style == "clear" ? 0.35 : 0.5;
+        rim.setColorAt(0, QColor(255, 255, 255, int(255 * edge)));
+        rim.setColorAt(0.5, QColor(255, 255, 255, int(40 * edge)));
+        rim.setColorAt(1, QColor(255, 255, 255, int(160 * edge)));
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QBrush(rim), 1.0));
+        p.drawPath(glass);
+    }
 }
 
 void GlassPreview::mousePressEvent(QMouseEvent *event) {

@@ -22,12 +22,15 @@ use serde_json::{Map, Value};
 pub struct Found {
     /// Origami Liquid, when it's built or installed: liquid glass needs it.
     pub liquid: Option<PathBuf>,
+    /// True when the active desktop theme is a light theme.
+    pub light_theme: bool,
 }
 
 impl Found {
     pub fn here() -> Found {
         Found {
             liquid: crate::desktop::liquid_plugin(),
+            light_theme: crate::desktop::Desktop::from_env().current_theme_light(),
         }
     }
 }
@@ -122,7 +125,7 @@ impl Generator {
     pub fn render(self, settings: &Map<String, Value>, found: &Found) -> String {
         match self {
             Generator::Frames => frames(settings),
-            Generator::Glass => glass(settings, found.liquid.as_deref()),
+            Generator::Glass => glass(settings, found.liquid.as_deref(), found.light_theme),
             Generator::Organiser => organiser(settings),
         }
     }
@@ -214,7 +217,10 @@ fn frames(s: &Map<String, Value>) -> String {
     )
 }
 
-fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
+fn glass(s: &Map<String, Value>, liquid: Option<&Path>, light_theme: bool) -> String {
+    if !flag(s, "glass.enabled", true) {
+        return format!("{HEAD}-- Glass is paused on the Glass page.\n");
+    }
     let style = word(s, "glass.style", "frosted", &["frosted", "liquid", "clear"]);
     let frost = int(s, "glass.blur", 12, 0, 40);
     let clarity = int(s, "glass.opacity", 85, 40, 100);
@@ -228,23 +234,103 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
     });
     let drawn_by_liquid = style == "liquid" && liquid.is_some();
     if let (true, Some(path)) = (drawn_by_liquid, liquid) {
-        // Real liquid glass, drawn by Origami Liquid: what's behind bends at
-        // the edges, splits into colour and catches the light. Hyprland loads
-        // it while this file asks for it and unloads it once it stops; the
-        // plugin reloads the config when it's up, so its settings apply then.
+        // Real Apple-style liquid glass via Origami Liquid: physical C2 meniscus
+        // refraction over sharp backdrop, 5-tap spectral dispersion, grazing rim
+        // reflections, dual-lobe 3D specular catchlights, crisp inner bevel,
+        // adaptive frost over overlapping windows, and theme-aware vibrancy.
         let blur = frost as f64 / 8.0;
-        let bend = int(s, "glass.refraction", 60, 0, 100) as f64 / 100.0;
-        let shine = int(s, "glass.highlights", 80, 0, 100) as f64 / 100.0;
+        let bend = int(s, "glass.refraction", 65, 0, 100) as f64 / 100.0;
+        let shine = int(s, "glass.highlights", 85, 0, 100) as f64 / 100.0;
+        let disp = int(s, "glass.dispersion", 45, 0, 100) as f64 / 100.0;
+        let depth = int(s, "glass.depth", 16, 8, 32) as f64;
+        let edge_height = (depth * 1.25).clamp(12.0, 42.0);
+        let lens_mag = (bend * 0.55).clamp(0.0, 0.75);
+        let tint_pct = int(s, "glass.tint", 18, 0, 100) as f64 / 100.0;
+        let dark_tint_a = ((0.03 + 0.24 * tint_pct) * 255.0).round().clamp(0.0, 255.0) as u8;
+        let light_tint_a = ((0.08 + 0.34 * tint_pct) * 255.0).round().clamp(0.0, 255.0) as u8;
+        let bevel = (shine * 0.78).clamp(0.0, 1.0);
+        let refl = (shine * 0.48).clamp(0.0, 0.85);
+        let fresnel = (shine * 0.38).clamp(0.0, 0.8);
+        let focus = (shine * 0.40).clamp(0.0, 0.75);
+        let adaptive_frost = if flag(s, "glass.adaptiveFrost", true) {
+            0.65
+        } else {
+            0.0
+        };
+        let theme_name = if light_theme { "light" } else { "dark" };
         out += &format!(
             "hl.plugin.load(\"{path}\")\n\
              if hl.plugin.origami_liquid then\n  \
              local liquid = hl.plugin.origami_liquid\n  \
-             liquid.config({{\n    blur_strength = {blur:.2},\n    refraction_strength = {bend:.2},\n    chromatic_aberration = 0.5,\n    \
-             fresnel_strength = 0.6,\n    specular_strength = {shine:.2},\n    layers = {{ enabled = true, mask_threshold = 0.15 }},\n  }})\n  \
-             -- Each shape Origami draws gets its own edge: the island, Spotlight's card.\n  \
-             liquid.layer(\"origami-bar\", {{ mask_mode = \"contour\" }})\n  \
-             liquid.layer(\"origami-spotlight\", {{ mask_mode = \"contour\" }})\n  \
-             liquid.layer(\"origami-flyout\", {{ mask_mode = \"contour\" }})\n\
+             liquid.config({{\n    \
+               default_theme = \"{theme_name}\",\n    \
+               blur_strength = {blur:.2},\n    \
+               blur_iterations = 3,\n    \
+               refraction_strength = {bend:.2},\n    \
+               refraction_flow = 1.0,\n    \
+               refraction_spread = 0.0,\n    \
+               lens_distortion = {lens_mag:.2},\n    \
+               edge_thickness_px = {depth:.1},\n    \
+               edge_height = {edge_height:.1},\n    \
+               chromatic_aberration = {disp:.2},\n    \
+               fresnel_strength = {fresnel:.2},\n    \
+               fresnel_tint = 0.42,\n    \
+               fresnel_reflection = {refl:.2},\n    \
+               specular_strength = {shine:.2},\n    \
+               specular_angle = 315.0,\n    \
+               bevel_strength = {bevel:.2},\n    \
+               bevel_size = 2.0,\n    \
+               bevel_tint = 0.48,\n    \
+               bevel_angle = 315.0,\n    \
+               bevel_shadow = 0.22,\n    \
+               frost = {adaptive_frost:.2},\n    \
+               frost_blur = 2.4,\n    \
+               focus_light = {focus:.2},\n    \
+               dark = {{\n      \
+                 brightness = 0.86,\n      \
+                 contrast = 1.06,\n      \
+                 saturation = 1.24,\n      \
+                 vibrancy = 0.36,\n      \
+                 adaptive_dim = 0.56,\n      \
+                 adaptive_boost = 0.04,\n      \
+                 tint_color = 0x10131a{dark_tint_a:02x},\n    \
+               }},\n    \
+               light = {{\n      \
+                 brightness = 1.08,\n      \
+                 contrast = 1.04,\n      \
+                 saturation = 1.20,\n      \
+                 vibrancy = 0.28,\n      \
+                 adaptive_dim = 0.04,\n      \
+                 adaptive_boost = 0.62,\n      \
+                 tint_color = 0xf8fafc{light_tint_a:02x},\n    \
+               }},\n    \
+               layers = {{\n      \
+                 enabled = true,\n      \
+                 mask_mode = \"contour\",\n      \
+                 mask_threshold = 0.12,\n      \
+                 mask_feather = 0.16,\n      \
+                 live_resample = true,\n      \
+                 live_resample_fps = 30,\n      \
+                 popups = {{ enabled = true, mask_mode = \"contour\", mask_threshold = 0.12, mask_feather = 0.16 }},\n    \
+               }},\n  \
+             }})\n  \
+             -- Never apply glass to full-screen wallpaper layers.\n  \
+             liquid.layer(\"omarchy-background\", {{ exclude = true }})\n  \
+             liquid.layer(\"owe-background\", {{ exclude = true }})\n  \
+             liquid.layer(\"origami-prism\", {{ exclude = true }})\n  \
+             liquid.layer(\"wallpaper\", {{ exclude = true }})\n  \
+             liquid.layer(\"swww-daemon\", {{ exclude = true }})\n  \
+             liquid.layer(\"hyprpaper\", {{ exclude = true }})\n  \
+             -- Each floating element (bar, dock, OSD, notifications, Spotlight, flyout) gets contoured liquid glass + live popups.\n  \
+             liquid.layer(\"omarchy-bar\", {{ mask_mode = \"contour\", live_resample = true, popups = {{ enabled = true, mask_mode = \"contour\" }} }})\n  \
+             liquid.layer(\"omarchy-dock\", {{ mask_mode = \"contour\", live_resample = true }})\n  \
+             liquid.layer(\"omarchy-notifications\", {{ mask_mode = \"contour\", live_resample = true }})\n  \
+             liquid.layer(\"omarchy-osd\", {{ mask_mode = \"contour\", live_resample = true }})\n  \
+             liquid.layer(\"swayosd\", {{ mask_mode = \"contour\", live_resample = true }})\n  \
+             liquid.layer(\"origami-bar\", {{ mask_mode = \"contour\", live_resample = true }})\n  \
+             liquid.layer(\"origami-spotlight\", {{ mask_mode = \"contour\", live_resample = true }})\n  \
+             liquid.layer(\"origami-flyout\", {{ mask_mode = \"contour\", live_resample = true }})\n  \
+             liquid.layer(\"origami-snap\", {{ mask_mode = \"contour\", live_resample = true }})\n\
              end\n"
         );
     } else if style != "clear" && frost > 0 {
@@ -304,7 +390,7 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>) -> String {
     if !drawn_by_liquid {
         let blurred = style != "clear" && frost > 0;
         out += &format!(
-            "hl.layer_rule({{\n  name = \"origami-glass-layers\",\n  match = {{ namespace = \"^(origami-bar|origami-spotlight|origami-flyout)$\" }},\n  blur = {blurred},\n  ignore_alpha = 0.3,\n}})\n"
+            "hl.layer_rule({{\n  name = \"origami-glass-layers\",\n  match = {{ namespace = \"^(omarchy-bar|origami-bar|origami-spotlight|origami-flyout)$\" }},\n  blur = {blurred},\n  ignore_alpha = 0.3,\n}})\n"
         );
     }
     out
@@ -398,6 +484,7 @@ mod tests {
     fn liquid_is_drawn_by_origami_liquid() {
         let liquid = Found {
             liquid: Some(PathBuf::from("/usr/lib/origami/origami-liquid.so")),
+            light_theme: false,
         };
         let lua = Generator::Glass.render(
             &map(json!({"glass.style": "liquid", "glass.blur": 16})),
@@ -408,18 +495,50 @@ mod tests {
             "{lua}"
         );
         assert!(lua.contains("blur_strength = 2.00"), "{lua}");
-        assert!(lua.contains("refraction_strength = 0.60"));
-        assert!(lua.contains("specular_strength = 0.80"));
-        let tuned = Generator::Glass.render(
-            &map(json!({"glass.style":"liquid", "glass.refraction":32, "glass.highlights":0})),
-            &liquid,
-        );
-        assert!(tuned.contains("refraction_strength = 0.32"));
-        assert!(tuned.contains("specular_strength = 0.00"));
+        assert!(lua.contains("refraction_strength = 0.65"), "{lua}");
+        assert!(lua.contains("specular_strength = 0.85"), "{lua}");
+        assert!(lua.contains("edge_thickness_px = 16.0"), "{lua}");
+        assert!(lua.contains("edge_height = 20.0"), "{lua}");
+        assert!(lua.contains("lens_distortion = 0.36"), "{lua}");
+        assert!(lua.contains("bevel_strength = 0.66"), "{lua}");
+        assert!(lua.contains("fresnel_reflection = 0.41"), "{lua}");
+        assert!(lua.contains("frost = 0.65"), "{lua}");
+        assert!(lua.contains("default_theme = \"dark\""), "{lua}");
         assert!(
-            lua.contains("liquid.layer(\"origami-bar\", { mask_mode = \"contour\" })"),
+            lua.contains("liquid.layer(\"omarchy-bar\", { mask_mode = \"contour\", live_resample = true, popups = { enabled = true, mask_mode = \"contour\" } })"),
             "{lua}"
         );
+        assert!(
+            lua.contains("liquid.layer(\"origami-bar\", { mask_mode = \"contour\", live_resample = true })"),
+            "{lua}"
+        );
+        let tuned = Generator::Glass.render(
+            &map(json!({
+                "glass.style": "liquid",
+                "glass.refraction": 32,
+                "glass.highlights": 0,
+                "glass.dispersion": 15,
+                "glass.depth": 24,
+                "glass.adaptiveFrost": false
+            })),
+            &Found {
+                liquid: liquid.liquid.clone(),
+                light_theme: true,
+            },
+        );
+        assert!(tuned.contains("refraction_strength = 0.32"), "{tuned}");
+        assert!(tuned.contains("specular_strength = 0.00"), "{tuned}");
+        assert!(tuned.contains("chromatic_aberration = 0.15"), "{tuned}");
+        assert!(tuned.contains("edge_thickness_px = 24.0"), "{tuned}");
+        assert!(tuned.contains("frost = 0.00"), "{tuned}");
+        assert!(tuned.contains("default_theme = \"light\""), "{tuned}");
+        // Paused glass emits no rules.
+        let paused = Generator::Glass.render(
+            &map(json!({"glass.enabled": false, "glass.style": "liquid"})),
+            &liquid,
+        );
+        assert!(!asks_for_liquid(&paused), "{paused}");
+        assert!(!paused.contains("hl.window_rule"), "{paused}");
         // Liquid replaces Hyprland's blur, so none is asked for.
         assert!(!lua.contains("hl.config"), "{lua}");
         assert!(!lua.contains("hl.layer_rule"), "{lua}");
@@ -434,6 +553,7 @@ mod tests {
         // A path that could break out of the string is never written.
         let odd = Found {
             liquid: Some(PathBuf::from("/tmp/x\");os.execute(\"y.so")),
+            light_theme: false,
         };
         let lua = Generator::Glass.render(&map(json!({"glass.style": "liquid"})), &odd);
         assert!(!asks_for_liquid(&lua), "{lua}");

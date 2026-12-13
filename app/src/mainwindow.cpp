@@ -6,6 +6,7 @@
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QShortcut>
 #include <QVBoxLayout>
 #include <utility>
@@ -45,9 +46,6 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     brand->addWidget(new Ink(QStringLiteral("Origami"), 21, QFont::Bold));
     brand->addStretch(1);
     sideCol->addLayout(brand);
-    auto *find = new PaperButton(tr("Search    Ctrl + K"));
-    connect(find, &PaperButton::clicked, this, [this] { spotlight()->setOpen(true); });
-    sideCol->addWidget(find);
     m_rail = new Rail;
     sideCol->addWidget(m_rail, 1);
     auto *hint = new Ink(tr("Press ? for shortcuts"), 12, QFont::Normal, Ink::Faint);
@@ -58,13 +56,18 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     m_pages = new PageStack;
     row->addWidget(m_pages, 1);
 
+    // Floating quick-search pill anchored cleanly at the bottom-right corner.
+    m_searchBtn = new PaperButton(tr("Search    Ctrl + K"), false, this);
+    m_searchBtn->setObjectName(QStringLiteral("searchShortcutButton"));
+    connect(m_searchBtn, &PaperButton::clicked, this, [this] { spotlight()->setOpen(true); });
+    m_searchBtn->adjustSize();
+
     new Burst(this);
     m_toast = new Toast(this);
     m_help = new HelpOverlay(this);
+    placeSearchButton();
 
     connect(m_rail, &Rail::currentChanged, m_pages, &PageStack::setCurrent);
-    // The Prism flaps as the page turns.
-    connect(m_rail, &Rail::currentChanged, mark, &PrismMark::flap);
     connect(m_settings, &Settings::changed, this, [this](const QString &key) {
         if (!m_quiet) {
             m_themeBefore.clear();
@@ -218,7 +221,10 @@ void MainWindow::build() {
 
 void MainWindow::retranslate() {
     setWindowTitle(tr("Origami"));
+    if (m_searchBtn)
+        m_searchBtn->setText(tr("Search    Ctrl + K"));
     build();
+    placeSearchButton();
 }
 
 int MainWindow::page() const { return m_rail->current(); }
@@ -322,14 +328,34 @@ SpotlightOverlay *MainWindow::spotlight() {
     return m_spotlight;
 }
 
+void MainWindow::resizeEvent(QResizeEvent *event) {
+    QWidget::resizeEvent(event);
+    placeSearchButton();
+}
+
+void MainWindow::placeSearchButton() {
+    if (!m_searchBtn)
+        return;
+    const QSize sz = m_searchBtn->sizeHint();
+    m_searchBtn->resize(sz);
+    m_searchBtn->move(width() - sz.width() - 22, height() - sz.height() - 18);
+    m_searchBtn->raise();
+    if (m_toast)
+        m_toast->raise();
+    if (m_help)
+        m_help->raise();
+    if (m_spotlight)
+        m_spotlight->raise();
+}
+
 void MainWindow::ShowPage(const QString &id) {
     // Route both top-level category ids and specific feature/tab ids cleanly.
     QString target = id;
     QString tab;
-    if (id == "browse" || id == "schedule" || id == "themes" || id == "colours" || id == "glass") {
+    if (id == "browse" || id == "studio" || id == "schedule" || id == "themes" || id == "colours" || id == "glass") {
         target = QStringLiteral("appearance");
         tab = id;
-    } else if (id == "library" || id == "palette" || id == "pictures" || id == "motion") {
+    } else if (id == "library" || id == "palette" || id == "pictures" || id == "sources" || id == "motion") {
         target = QStringLiteral("wallpapers");
         tab = id;
     } else if (id == "frames" || id == "displays") {

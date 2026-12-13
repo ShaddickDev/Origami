@@ -181,6 +181,10 @@ void blurBackground(Render::CRenderContext& ctx, SP<Render::IFramebuffer> sample
                      int iterations, SP<Render::IFramebuffer> callerFramebuffer,
                      SP<Render::IFramebuffer>* temporaryFramebuffer = nullptr);
 
+// Copies the unblurred sampled background before Gaussian blur passes so the
+// curved meniscus rim can refract and reflect crisp high-frequency backdrop detail.
+bool captureSharpCopy(const SP<Render::IFramebuffer>& sample, SP<Render::IFramebuffer>& sharp);
+
 // The frosted copy of a window's sample (see Frost.hpp): the sample at half its size, blurred
 // further by radius (in that smaller framebuffer's pixels). `copy` and `temporary` are the caller's,
 // allocated here and reused while the size holds. callerFramebuffer is left bound, as blurBackground() does.
@@ -215,6 +219,7 @@ void applyGlassEffect(Render::CRenderContext& ctx,
                        const CBox& box,
                        float alpha, const std::array<float, 4>& radii, float roundingPower,
                        const SSampleMap& sampleMap, const SResolveContext& resolveContext,
-                       const SMaskInfo* mask = nullptr, float focusLight = 0.0f, const SFrostInput* frost = nullptr);
+                       const SMaskInfo* mask = nullptr, float focusLight = 0.0f, const SFrostInput* frost = nullptr,
+                       const SP<Render::IFramebuffer>& sharpFramebuffer = nullptr);
 
 } // namespace GlassRenderer

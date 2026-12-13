@@ -75,6 +75,7 @@ class CGlassDecoration : public IHyprWindowDecoration {
   private:
     PHLWINDOWREF m_window;
     SP<Render::IFramebuffer> m_sampleFramebuffer;
+    SP<Render::IFramebuffer> m_sharpFramebuffer;
     GlassRenderer::SSampleMap m_sampleMap;
 
     // Last geometry seen in updateWindow(), to detect real moves/resizes

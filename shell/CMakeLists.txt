@@ -16,11 +16,15 @@ target_link_libraries(origami-flyout PRIVATE origami_shell_core LayerShellQt::In
 add_executable(origami-snap src/snap_main.cpp ../app/src/resources.qrc)
 target_link_libraries(origami-snap PRIVATE origami_shell_core LayerShellQt::Interface)
 
+add_executable(origami-prism src/prism_main.cpp src/prismwallpaper.cpp src/prismwallpaper.h src/prism.qrc)
+target_link_libraries(origami-prism PRIVATE Qt6::Gui Qt6::Network Qt6::OpenGL LayerShellQt::Interface)
+
 add_executable(origami_bar_tests tests/bar_tests.cpp ../app/src/resources.qrc)
 target_link_libraries(origami_bar_tests PRIVATE origami_shell_core Qt6::Test)
 add_test(NAME origami_bar_tests COMMAND origami_bar_tests)
 set_tests_properties(origami_bar_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
 
-install(TARGETS origami-bar origami-spotlight origami-flyout origami-snap RUNTIME DESTINATION bin)
+install(TARGETS origami-bar origami-spotlight origami-flyout origami-snap origami-prism RUNTIME DESTINATION bin)
+install(DIRECTORY ../data/themes/ DESTINATION share/origami/themes)
 install(DIRECTORY ../modules/ DESTINATION share/origami/modules FILES_MATCHING PATTERN "*" PATTERN "README.md" EXCLUDE)
 install(DIRECTORY ../shells/ DESTINATION share/origami/shells FILES_MATCHING PATTERN "*" PATTERN "README.md" EXCLUDE)

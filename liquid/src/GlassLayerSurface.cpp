@@ -499,6 +499,12 @@ void CGlassLayerSurface::sampleAndRedirect(Render::CRenderContext& ctx, PHLMONIT
         m_cachedRegionSampleBox = regionSampleBox;
         m_sampledPixelBox       = *layerBox;
 
+        const float edgeHeightValue = resolvePresetFloat(resolveContext, &SPresetValues::edgeHeight, &SOverridableConfig::edgeHeight);
+        if (edgeHeightValue > 0.0f)
+            GlassRenderer::captureSharpCopy(m_sampleFramebuffer, m_sharpFramebuffer);
+        else
+            m_sharpFramebuffer.reset();
+
         float blurRadius     = blurStrength * 12.0f / downscale;
         int blurIterations   = std::clamp(static_cast<int>(resolvePresetInt(resolveContext, &SPresetValues::blurIterations, &SOverridableConfig::blurIterations)), 1, 5);
 
@@ -826,5 +832,5 @@ void CGlassLayerSurface::compositeAndRestore(Render::CRenderContext& ctx, PHLMON
                                      box, alpha,
                                      std::array<float, 4>{cornerRadius, cornerRadius, cornerRadius, cornerRadius},
                                      roundingPower, m_sampleMap, resolveContext,
-                                     &maskInfo);
+                                     &maskInfo, 0.0f, nullptr, m_sharpFramebuffer);
 }

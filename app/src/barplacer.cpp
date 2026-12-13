@@ -30,13 +30,21 @@ QRectF BarPlacer::screenRect() const {
 
 QRectF BarPlacer::barRect(const QString &edge) const {
     const QRectF s = screenRect();
-    const qreal thick = qMax<qreal>(8, s.height() * 0.075);
+    const qreal scale = qBound<qreal>(0.7, m_thicknessPx / 36.0, 1.9);
+    const qreal thick = qBound<qreal>(8, s.height() * 0.075 * scale, s.height() * 0.16);
     const bool island = m_style == "island", floating = m_style == "floating";
-    const qreal inset = (island || floating) ? thick * 0.45 : 0;
+    // Omagami Notch Island sits flush against the screen edge; Floating has an inset gap.
+    const qreal inset = floating ? thick * 0.42 : 0;
     const bool vertical = edge == "left" || edge == "right";
     const qreal along = vertical ? s.height() : s.width();
-    const qreal len = island ? along * 0.42 : along - 2 * inset;
-    const qreal start = (along - len) / 2;
+    const qreal len = island
+        ? along * 0.36
+        : floating ? qMax<qreal>(along * 0.18, (along - 2 * inset) * (qBound(15, m_widthPct, 100) / 100.0))
+                   : along;
+    const qreal pad = island ? qMin<qreal>(10, thick * 0.45) : inset;
+    const qreal start = island
+        ? qBound<qreal>(pad, along * (qBound(0, m_islandOffset, 100) / 100.0) - len / 2.0, qMax(pad, along - len - pad))
+        : (along - len) / 2.0;
     if (edge == "bottom")
         return QRectF(s.left() + start, s.bottom() - inset - thick, len, thick);
     if (edge == "left")
@@ -69,6 +77,33 @@ void BarPlacer::setBarStyle(const QString &style) {
     aim(m_aim, isVisible());
 }
 
+void BarPlacer::setBarWidth(int percent) {
+    m_widthPct = qBound(15, percent, 100);
+    aim(m_aim, isVisible());
+}
+
+void BarPlacer::setBarThickness(int px) {
+    m_thicknessPx = qBound(24, px, 80);
+    aim(m_aim, isVisible());
+}
+
+void BarPlacer::setIslandOffset(int percent) {
+    m_islandOffset = qBound(0, percent, 100);
+    aim(m_aim, isVisible());
+}
+
+int BarPlacer::offsetFor(const QString &edge, QPointF pos) const {
+    const QRectF s = screenRect();
+    const bool vertical = edge == "left" || edge == "right";
+    const qreal ratio = vertical
+        ? (pos.y() - s.top()) / qMax<qreal>(1, s.height())
+        : (pos.x() - s.left()) / qMax<qreal>(1, s.width());
+    int pct = qBound(5, int(qRound(ratio * 100.0)), 95);
+    if (qAbs(pct - 50) <= 4)
+        pct = 50;
+    return pct;
+}
+
 void BarPlacer::resizeEvent(QResizeEvent *event) {
     Tactile::resizeEvent(event);
     aim(m_aim, false);
@@ -93,10 +128,19 @@ void BarPlacer::paintEvent(QPaintEvent *) {
     const QRectF s = screenRect();
     const qreal rad = qMax<qreal>(3, st.radius() * 0.6);
 
-    // No desktop: just the four edges the bar can sit on.
+    // No desktop: just the four edges the bar can sit on, with subtle labels.
     p.setPen(QPen(Style::alpha(st.ink(), 0.3), 1, Qt::DashLine));
-    p.setBrush(Qt::NoBrush);
+    p.setBrush(Style::alpha(st.paper(), 0.35));
     p.drawRoundedRect(s, rad, rad);
+    p.setFont(st.font(10, QFont::DemiBold));
+    const auto drawEdgeLabel = [&](const QString &id, const QString &label, const QRectF &box) {
+        p.setPen(id == m_aim ? st.accent() : st.inkFaint());
+        p.drawText(box, Qt::AlignCenter, label);
+    };
+    drawEdgeLabel("top", tr("Top"), QRectF(s.left(), s.top() + 2, s.width(), 14));
+    drawEdgeLabel("bottom", tr("Bottom"), QRectF(s.left(), s.bottom() - 16, s.width(), 14));
+    drawEdgeLabel("left", tr("Left"), QRectF(s.left() + 4, s.center().y() - 8, 36, 16));
+    drawEdgeLabel("right", tr("Right"), QRectF(s.right() - 40, s.center().y() - 8, 36, 16));
 
     // The other edges glow faintly while dragging, the aimed one brightly.
     if (m_dragging) {
@@ -111,12 +155,12 @@ void BarPlacer::paintEvent(QPaintEvent *) {
 
     const QRectF bar(m_x.value(), m_y.value(), m_w.value(), m_h.value());
 
-    // The bar itself, lifting while held.
+    // The bar itself, lifting while held with a glass-like specular highlight rim.
     const qreal lift = qMax(m_press.value(), m_hover.value() * 0.4);
     st.shadow(p, bar, 3, 0.2 + lift * 0.8);
-    p.setPen(Qt::NoPen);
-    p.setBrush(Style::mix(st.paperHi(), st.accent(), 0.18 + 0.25 * lift));
-    const qreal br = m_style == "island" ? qMin(bar.width(), bar.height()) / 2 : 3;
+    const qreal br = m_style == "island" ? qMin(bar.width(), bar.height()) / 2 : m_style == "floating" ? 5 : 2;
+    p.setPen(QPen(QColor(255, 255, 255, int(110 + 90 * lift)), 1));
+    p.setBrush(Style::mix(st.paperHi(), st.accent(), 0.22 + 0.25 * lift));
     p.drawRoundedRect(bar, br, br);
     // Three dots: something to grab.
     p.setBrush(st.accent());
@@ -147,8 +191,15 @@ void BarPlacer::mouseMoveEvent(QMouseEvent *event) {
     }
     m_pointer = event->position();
     const QString edge = nearest(m_pointer);
-    if (edge != m_aim)
+    if (m_style == "island") {
+        const int off = offsetFor(edge, m_pointer);
+        if (edge != m_aim || off != m_islandOffset) {
+            m_islandOffset = off;
+            aim(edge);
+        }
+    } else if (edge != m_aim) {
         aim(edge);
+    }
 }
 
 void BarPlacer::mouseReleaseEvent(QMouseEvent *event) {
@@ -158,6 +209,11 @@ void BarPlacer::mouseReleaseEvent(QMouseEvent *event) {
     m_press.setTarget(0);
     setCursor(Qt::OpenHandCursor);
     const QString edge = nearest(event->position());
+    if (m_style == "island") {
+        const int off = offsetFor(edge, event->position());
+        m_islandOffset = off;
+        emit islandOffsetChanged(off);
+    }
     aim(edge);
     if (edge != m_edge) {
         m_edge = edge;

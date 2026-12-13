@@ -204,6 +204,87 @@ public:
     // Folds pictures into an Omarchy theme: "collection:<id>:<name>" or
     // "downloaded". themeMade says how it went.
     virtual void makeTheme(const QString &source, bool putOn) = 0;
+
+    // Theme Studio: create, edit, fork, delete user themes, extract Matugen palettes, or import Base16.
+    struct ThemeDraft {
+        QString id, name;
+        bool light = false;
+        bool editable = true;
+        QMap<QString, QString> colors;
+        QStringList backgrounds;
+    };
+    virtual void readThemeDraft(const QString &id, std::function<void(const ThemeDraft &, const QString &error)> done);
+    virtual void saveCustomTheme(const ThemeDraft &draft, bool apply);
+    virtual void makeThemeFromFiles(const QString &name, const QStringList &files, bool light, bool putOn);
+    virtual void forkTheme(const QString &sourceId, const QString &newName);
+    virtual void deleteUserTheme(const QString &id, std::function<void(bool ok, const QString &error)> done);
+    virtual void extractPalette(const QString &image, bool light, const QString &scheme, int sourceIndex);
+    virtual void convertBase16(const QString &file, std::function<void(const QString &id, const QString &error)> done);
+
+    // Steam Wallpaper Engine native status
+    struct WallpaperEngineStatus {
+        bool steamInstalled = false;
+        bool steamSignedIn = false;
+        bool steamRunning = false;
+        QString personaName;
+        bool owned = false;
+        bool installed = false;
+        bool hasSceneRunner = false;
+        QString runner;
+        int workshopCount = 0;
+        int videoCount = 0;
+        int sceneCount = 0;
+        QString activeId;
+        QString summary;
+    };
+    const WallpaperEngineStatus &wallpaperEngineStatus() const { return m_weStatus; }
+    virtual void refreshWallpaperEngineStatus() {}
+
+    // Tracked Matugen safe removal
+    bool matugenRemovable() const { return m_matugenRemovable; }
+    virtual void refreshMatugenRemovable() {}
+    virtual void removeMatugen();
+
+    // Unified Wallpaper Aggregators & Discover
+    struct WallpaperSourceInfo {
+        QString id, name, description, media, kind, authKind, username, keyUrl, optionLabel, optionValue, location;
+        bool enabled = false;
+        bool hasKey = false;
+        bool custom = false;
+    };
+    struct SourceHealth {
+        QString id, state, message;
+        bool ok = false;
+        qint64 latencyMs = 0;
+    };
+    struct DiscoverItem {
+        QString source, sourceName, id, media, title, page, downloadUrl, thumb, saved;
+        int width = 0, height = 0;
+        qint64 size = 0;
+        QStringList colors;
+    };
+    struct DiscoverPage {
+        int page = 1, lastPage = 1;
+        bool hasMore = false;
+        QString seed;
+        QList<DiscoverItem> items;
+        QStringList warnings;
+    };
+    struct DiscoverQuery {
+        QString source, media, query, sort, categories, atleast, ratios, color, seed;
+        int page = 1;
+    };
+    const QList<WallpaperSourceInfo> &wallpaperSources() const { return m_sources; }
+    virtual void refreshSources() {}
+    virtual void setSourceEnabled(const QString &id, bool enabled);
+    virtual void setSourceConfig(const QString &id, const QVariantMap &payload);
+    virtual void clearSourceCredentials(const QString &id);
+    virtual void addCustomSource(const QString &name, const QString &kind, const QString &location);
+    virtual void removeCustomSource(const QString &id);
+    virtual void testSource(const QString &id);
+    virtual void discoverSearch(const DiscoverQuery &q, bool more = false);
+    virtual void discoverSave(const QString &source, const QString &id, const QString &downloadUrl);
+    virtual void discoverApply(const QString &source, const QString &id, const QString &downloadUrl);
     bool makingTheme() const { return m_makingTheme; }
     const QList<SavedWallpaper> &savedWallpapers() const { return m_saved; }
     const QList<WallhavenCollection> &collections() const { return m_collections; }
@@ -304,6 +385,14 @@ signals:
     void wallpaperSaved();
     void wallpaperSet(const QString &id, bool ok, const QString &error);
     void themeMade(const QString &id, bool ok, const QString &error);
+    void customThemeSaved(const QString &id, bool ok, const QString &error);
+    void themeForked(const QString &id, bool ok, const QString &error);
+    void paletteExtracted(const QMap<QString, QString> &colors, bool ok, const QString &error);
+    void sourcesChanged();
+    void sourceActionDone(bool ok, const QString &error);
+    void sourceTested(const OrigamiClient::SourceHealth &health);
+    void discoverFound(const OrigamiClient::DiscoverPage &page, bool more);
+    void discoverProblem(const QString &error);
     void liquidChanged();
     void omagamiPendingChanged();
     void omagamiMigrated(bool ok, const QStringList &report, const QString &error);
@@ -323,6 +412,9 @@ signals:
     void moduleDone(const QString &id, bool on, bool ok, const QString &error);
     // A theme went on (ok) or didn't; previous is what was on before.
     void themeApplied(const QString &id, const QString &previous, bool ok, const QString &error);
+    void wallpaperEngineStatusChanged();
+    void matugenRemovableChanged();
+    void matugenRemoved(bool ok, const QString &error);
 
 protected:
     void setState(const State &state);
@@ -358,6 +450,23 @@ protected:
     QStringList m_profiles;
     LoginStatus m_login;
     QList<ShortcutEntry> m_shortcuts;
+    QList<WallpaperSourceInfo> m_sources;
+    WallpaperEngineStatus m_weStatus;
+    bool m_matugenRemovable = false;
+    void setWallpaperEngineStatus(const WallpaperEngineStatus &s) {
+        m_weStatus = s;
+        emit wallpaperEngineStatusChanged();
+    }
+    void setMatugenRemovable(bool removable) {
+        if (m_matugenRemovable == removable)
+            return;
+        m_matugenRemovable = removable;
+        emit matugenRemovableChanged();
+    }
+    void setWallpaperSources(const QList<WallpaperSourceInfo> &list) {
+        m_sources = list;
+        emit sourcesChanged();
+    }
     void setLoginStatus(const LoginStatus &l) {
         m_login = l;
         emit loginChanged();
@@ -447,6 +556,26 @@ public:
     void installCatalogTheme(const QString &slug, bool accepted) override;
     void removeCatalogTheme(const QString &slug) override;
     void makeTheme(const QString &source, bool putOn) override;
+    void readThemeDraft(const QString &id, std::function<void(const ThemeDraft &, const QString &error)> done) override;
+    void saveCustomTheme(const ThemeDraft &draft, bool apply) override;
+    void makeThemeFromFiles(const QString &name, const QStringList &files, bool light, bool putOn) override;
+    void forkTheme(const QString &sourceId, const QString &newName) override;
+    void deleteUserTheme(const QString &id, std::function<void(bool ok, const QString &error)> done) override;
+    void extractPalette(const QString &image, bool light, const QString &scheme, int sourceIndex) override;
+    void convertBase16(const QString &file, std::function<void(const QString &id, const QString &error)> done) override;
+    void refreshWallpaperEngineStatus() override;
+    void refreshMatugenRemovable() override;
+    void removeMatugen() override;
+    void refreshSources() override;
+    void setSourceEnabled(const QString &id, bool enabled) override;
+    void setSourceConfig(const QString &id, const QVariantMap &payload) override;
+    void clearSourceCredentials(const QString &id) override;
+    void addCustomSource(const QString &name, const QString &kind, const QString &location) override;
+    void removeCustomSource(const QString &id) override;
+    void testSource(const QString &id) override;
+    void discoverSearch(const DiscoverQuery &q, bool more = false) override;
+    void discoverSave(const QString &source, const QString &id, const QString &downloadUrl) override;
+    void discoverApply(const QString &source, const QString &id, const QString &downloadUrl) override;
     void setWallhavenAccount(const QString &username, const QString &key) override;
     void installShell(const QString &id, const QStringList &got) override;
     void removeShell(const QString &id) override;
@@ -477,6 +606,9 @@ private:
     void refreshWallhavenAccount();
 
     QDBusServiceWatcher m_watcher;
+    bool m_syncInFlight = false;
+    bool m_syncPending = false;
+    quint64 m_stateGen = 0;
     // What each token is for: "page", "more", "collections" or "set:<id>".
     QMap<uint, QString> m_wallpaperTokens;
     // Answers that came before their token did.

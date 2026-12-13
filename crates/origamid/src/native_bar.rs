@@ -8,7 +8,14 @@ use crate::{
 use serde_json::json;
 use std::{fs, path::Path};
 
-const SETTINGS: &str = r#"
+pub const REVISION: &str = "0.4.1";
+
+pub fn revision_fingerprint() -> String {
+    let upstream = fs::read_to_string("/usr/share/omarchy/shell/plugins/bar/Bar.qml").unwrap_or_default();
+    crate::hypr::fingerprint(&format!("{REVISION}:{upstream}"))
+}
+
+const SETTINGS: &str = r##"
   readonly property var foldMedia: shell && typeof shell.firstPartyServiceFor === "function"
       ? shell.firstPartyServiceFor("omarchy.media") : null
   readonly property var foldSink: foldShape === "island" ? Pipewire.defaultAudioSink : null
@@ -17,7 +24,41 @@ const SETTINGS: &str = r#"
   readonly property bool foldMuted: !!foldSink?.audio?.muted
   property string foldShape: "strip"
   property bool foldHide: false
+  property int foldGap: 6
+  property int foldThickness: 0
+  property int foldWidthPct: 100
+  property int foldRoundness: 100
+  property real foldIslandOffset: 0.5
+  property bool foldClock24h: true
+  property bool foldActivities: true
+  property bool foldGlass: true
+  property string foldGlassStyle: "frosted"
+  property real foldGlassOpacity: 0.78
+  property real foldHighlights: 0.85
+  // Live drag/resize state (Omagami-style zero-jitter direct mouse control)
+  property bool foldResizing: false
+  property int foldLiveThickness: 0
+  property int foldLiveWidthPct: 0
+  property real foldLiveIslandOffset: -1
+  property bool foldDraggingBar: false
+  property string foldDragEdge: ""
+  function foldSaveSetting(key, val) {
+    Quickshell.execDetached(["origamid", "setting", "set", String(key), String(val)])
+  }
+  function foldLum(c) {
+    const lin = (x) => x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)
+    return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+  }
+  function foldReadableInk(bg, fg) {
+    const lb = foldLum(bg)
+    const lf = foldLum(fg)
+    const ratio = (Math.max(lb, lf) + 0.05) / (Math.min(lb, lf) + 0.05)
+    const minRatio = root.foldGlass ? 6.0 : 4.5
+    if (ratio >= minRatio) return fg
+    return lb > 0.40 ? "#0d1017" : "#f8fafc"
+  }
   FileView {
+    id: foldSettingsFile
     path: (Quickshell.env("XDG_CONFIG_HOME") || root.home + "/.config") + "/origami/settings.json"
     watchChanges: true
     printErrors: false
@@ -27,23 +68,216 @@ const SETTINGS: &str = r#"
         const settings = JSON.parse(text())
         root.foldShape = settings["bar.style"] || "strip"
         root.foldHide = settings["bar.autohide"] === true
+        root.foldGap = typeof settings["bar.gap"] === "number" ? Math.max(0, Math.min(24, Math.round(settings["bar.gap"]))) : 6
+        root.foldThickness = typeof settings["bar.thickness"] === "number" ? (settings["bar.thickness"] > 0 ? Math.max(24, Math.min(80, Math.round(settings["bar.thickness"]))) : 0) : 0
+        root.foldWidthPct = typeof settings["bar.width"] === "number" ? Math.max(15, Math.min(100, Math.round(settings["bar.width"]))) : 100
+        root.foldRoundness = typeof settings["bar.roundness"] === "number" ? Math.max(0, Math.min(100, Math.round(settings["bar.roundness"]))) : 100
+        root.foldIslandOffset = typeof settings["bar.islandOffset"] === "number" ? Math.max(0.0, Math.min(1.0, settings["bar.islandOffset"] / 100.0)) : 0.5
+        root.foldClock24h = settings["bar.clock24h"] !== false
+        root.foldActivities = settings["bar.islandActivities"] !== false
+        root.foldGlass = settings["glass.enabled"] !== false
+        root.foldGlassStyle = settings["glass.style"] || "frosted"
+        root.foldGlassOpacity = typeof settings["glass.opacity"] === "number" ? Math.max(0.2, Math.min(1.0, settings["glass.opacity"] / 100)) : 0.78
+        root.foldHighlights = typeof settings["glass.highlights"] === "number" ? Math.max(0.0, Math.min(1.0, settings["glass.highlights"] / 100)) : 0.85
+        if (!root.foldResizing) {
+          root.foldLiveThickness = 0
+          root.foldLiveWidthPct = 0
+        }
+        if (!root.foldDraggingBar) root.foldLiveIslandOffset = -1
       } catch (error) { console.warn("Origami bar settings", error) }
     }
   }
-"#;
+  // QSaveFile atomic renames replace the inode; periodic backup reload guarantees live sync never stalls.
+  Timer {
+    interval: 1400
+    repeat: true
+    running: true
+    onTriggered: if (!root.foldResizing && !root.foldDraggingBar) foldSettingsFile.reload()
+  }
+"##;
 
 const REVEAL: &str = r#"
     Region { id: foldInput; item: foldPill }
     property bool foldRevealed: false
-    readonly property bool foldHeld: foldHover.hovered || dragActive || !!root.activePopout
+    property int foldFrozenReserve: 0
+    readonly property bool foldHeld: foldHover.hovered || dragActive || root.foldResizing || root.foldDraggingBar || !!root.activePopout
     onFoldHeldChanged: {
       if (foldHeld) { foldDelay.stop(); foldRevealed = true }
       else foldDelay.restart()
     }
-    Timer { id: foldDelay; interval: 500; onTriggered: barWindow.foldRevealed = barWindow.foldHeld }
+    Timer { id: foldDelay; interval: 420; onTriggered: barWindow.foldRevealed = barWindow.foldHeld }
     HoverHandler { id: foldHover; parent: barStrip; blocking: false }
-    readonly property int foldOffset: root.barHidden ? -surfaceThickness :
-        root.foldHide && !foldRevealed && !(foldPill.island && foldPill.showingActivity) ? 3 - surfaceThickness : 0
+    // Omagami Notch Island is flush to the screen edge (edgeGap = 0); Floating uses foldGap.
+    readonly property int foldEdgeGap: root.foldShape === "floating" ? root.foldGap : 0
+    readonly property real foldSlideTarget: root.barHidden ? -(surfaceThickness + foldEdgeGap) :
+        root.foldHide && !foldRevealed && !(foldPill.island && foldPill.showingActivity) ? 4 - surfaceThickness : 0
+    property real foldSlide: foldSlideTarget
+    Behavior on foldSlide { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+    readonly property real foldWidthRatio: root.foldShape === "floating"
+        ? Math.max(0.15, Math.min(1.0, (root.foldLiveWidthPct > 0 ? root.foldLiveWidthPct : root.foldWidthPct) / 100.0))
+        : 1.0
+    function foldNearestEdge(px, py) {
+      const w = Math.max(1, screen ? screen.width : 1920)
+      const h = Math.max(1, screen ? screen.height : 1080)
+      const dTop = py / h
+      const dBottom = (h - py) / h
+      const dLeft = px / w
+      const dRight = (w - px) / w
+      const m = Math.min(dTop, dBottom, dLeft, dRight)
+      if (m === dTop) return "top"
+      if (m === dBottom) return "bottom"
+      if (m === dLeft) return "left"
+      return "right"
+    }
+"#;
+
+const INTERACTIVE_HANDLES: &str = r#"
+      transform: Translate {
+        x: barWindow.surfaceEdge === "left" ? barWindow.foldSlide : (barWindow.surfaceEdge === "right" ? -barWindow.foldSlide : 0)
+        y: barWindow.surfaceEdge === "top" ? barWindow.foldSlide : (barWindow.surfaceEdge === "bottom" ? -barWindow.foldSlide : 0)
+      }
+      // Whole-bar drag behind widgets: drag past 10px to move to any screen edge
+      // (or slide Island along its edge, snapping to 50% centre).
+      MouseArea {
+        id: foldBarDragArea
+        anchors.fill: parent
+        z: -1
+        enabled: !root.barHidden
+        acceptedButtons: Qt.LeftButton
+        cursorShape: root.foldDraggingBar ? Qt.ClosedHandCursor : Qt.ArrowCursor
+        property real pressX: 0
+        property real pressY: 0
+        property bool moved: false
+        onPressed: (mouse) => {
+          pressX = mouse.x; pressY = mouse.y; moved = false
+        }
+        onPositionChanged: (mouse) => {
+          if (!pressed) return
+          const dx = mouse.x - pressX
+          const dy = mouse.y - pressY
+          if (!moved && Math.hypot(dx, dy) < 10) return
+          moved = true
+          root.foldDraggingBar = true
+          const p = mapToItem(null, mouse.x, mouse.y)
+          const sw = Math.max(1, barWindow.screen ? barWindow.screen.width : barStrip.width)
+          const sh = Math.max(1, barWindow.screen ? barWindow.screen.height : barStrip.height)
+          const gx = barWindow.surfaceEdge === "right" ? sw - barWindow.thickness + p.x : p.x
+          const gy = barWindow.surfaceEdge === "bottom" ? sh - barWindow.thickness + p.y : p.y
+          root.foldDragEdge = barWindow.foldNearestEdge(gx, gy)
+          if (root.foldShape === "island" && root.foldDragEdge === barWindow.surfaceEdge) {
+            let off = root.vertical ? (gy / sh) : (gx / sw)
+            off = Math.max(0.05, Math.min(0.95, off))
+            if (Math.abs(off - 0.5) < 0.04) off = 0.5
+            root.foldLiveIslandOffset = off
+          }
+        }
+        onReleased: {
+          if (moved) {
+            const targetEdge = root.foldDragEdge
+            const off = root.foldLiveIslandOffset
+            root.foldDraggingBar = false
+            root.foldDragEdge = ""
+            if (targetEdge && targetEdge !== barWindow.surfaceEdge) {
+              root.foldLiveIslandOffset = -1
+              root.foldSaveSetting("bar.position", targetEdge)
+            } else if (root.foldShape === "island" && off >= 0) {
+              root.foldIslandOffset = off
+              root.foldLiveIslandOffset = -1
+              root.foldSaveSetting("bar.islandOffset", Math.round(off * 100))
+            }
+          }
+        }
+        onCanceled: {
+          root.foldDraggingBar = false
+          root.foldDragEdge = ""
+          root.foldLiveIslandOffset = -1
+        }
+      }
+      // Omagami-style direct mouse EdgeGrips: inner edge resizes thickness (24..80px),
+      // start/end edges resize Floating bar length (15..100%) symmetrically. Double-click resets.
+      MouseArea {
+        id: foldThicknessGrip
+        z: 50
+        enabled: !root.barHidden && (!foldPill.island || !foldPill.expanded)
+        cursorShape: root.vertical ? Qt.SizeHorCursor : Qt.SizeVerCursor
+        x: root.vertical ? (barWindow.surfaceEdge === "left" ? parent.width - 5 : 0) : (foldPill.island ? foldPill.x : foldBgRect.x)
+        y: root.vertical ? (foldPill.island ? foldPill.y : foldBgRect.y) : (barWindow.surfaceEdge === "top" ? parent.height - 5 : 0)
+        width: root.vertical ? 5 : (foldPill.island ? foldPill.width : foldBgRect.width)
+        height: root.vertical ? (foldPill.island ? foldPill.height : foldBgRect.height) : 5
+        property real startCoord: 0
+        property int startThick: 32
+        onPressed: (mouse) => {
+          const p = mapToItem(null, mouse.x, mouse.y)
+          startCoord = root.vertical ? p.x : p.y
+          startThick = root.barSize
+          barWindow.foldFrozenReserve = barWindow.exclusiveZone
+          root.foldResizing = true
+          root.foldLiveThickness = startThick
+        }
+        onPositionChanged: (mouse) => {
+          if (!pressed || !root.foldResizing) return
+          const p = mapToItem(null, mouse.x, mouse.y)
+          const sign = (barWindow.surfaceEdge === "top" || barWindow.surfaceEdge === "left") ? 1 : -1
+          const delta = ((root.vertical ? p.x : p.y) - startCoord) * sign
+          root.foldLiveThickness = Math.max(24, Math.min(80, Math.round(startThick + delta)))
+        }
+        onReleased: {
+          if (!root.foldResizing) return
+          const next = root.foldLiveThickness
+          root.foldThickness = next
+          root.foldResizing = false
+          root.foldSaveSetting("bar.thickness", next)
+        }
+        onDoubleClicked: {
+          root.foldResizing = false
+          root.foldLiveThickness = 0
+          root.foldThickness = 0
+          root.foldSaveSetting("bar.thickness", 0)
+        }
+      }
+      Repeater {
+        model: root.foldShape === "floating" ? [-1, 1] : []
+        delegate: MouseArea {
+          required property int modelData
+          z: 50
+          cursorShape: root.vertical ? Qt.SizeVerCursor : Qt.SizeHorCursor
+          x: root.vertical ? 0 : (modelData < 0 ? foldBgRect.x - 4 : foldBgRect.x + foldBgRect.width - 4)
+          y: root.vertical ? (modelData < 0 ? foldBgRect.y - 4 : foldBgRect.y + foldBgRect.height - 4) : 0
+          width: root.vertical ? parent.width : 8
+          height: root.vertical ? 8 : parent.height
+          property real startCoord: 0
+          property real startSpan: 0
+          onPressed: (mouse) => {
+            const p = mapToItem(null, mouse.x, mouse.y)
+            startCoord = root.vertical ? p.y : p.x
+            startSpan = root.vertical ? foldBgRect.height : foldBgRect.width
+            barWindow.foldFrozenReserve = barWindow.exclusiveZone
+            root.foldResizing = true
+            root.foldLiveWidthPct = root.foldWidthPct
+          }
+          onPositionChanged: (mouse) => {
+            if (!pressed || !root.foldResizing) return
+            const p = mapToItem(null, mouse.x, mouse.y)
+            const full = Math.max(1, root.vertical ? barStrip.height : barStrip.width)
+            const delta = ((root.vertical ? p.y : p.x) - startCoord) * modelData
+            const nextLen = Math.max(full * 0.15, Math.min(full, startSpan + delta * 2))
+            root.foldLiveWidthPct = Math.max(15, Math.min(100, Math.round(nextLen * 100 / full)))
+          }
+          onReleased: {
+            if (!root.foldResizing) return
+            const next = root.foldLiveWidthPct
+            root.foldWidthPct = next
+            root.foldResizing = false
+            root.foldSaveSetting("bar.width", next)
+          }
+          onDoubleClicked: {
+            root.foldResizing = false
+            root.foldLiveWidthPct = 0
+            root.foldWidthPct = 100
+            root.foldSaveSetting("bar.width", 100)
+          }
+        }
+      }
 "#;
 
 fn style(source: &str) -> String {
@@ -56,17 +290,23 @@ fn style(source: &str) -> String {
         return source.to_owned();
     }
     let mut qml = format!("import Quickshell.Services.Pipewire\n{source}")
-        .replacen(mask, "mask: underFullscreen && !dragActive ? noInputRegion : foldPill.island ? foldInput : null", 1)
+        .replacen(
+            "readonly property int barSize: vertical ? Style.bar.sizeVertical : Style.bar.sizeHorizontal",
+            "readonly property int barSize: root.foldLiveThickness > 0 ? root.foldLiveThickness : (root.foldThickness > 0 ? root.foldThickness : (vertical ? Style.bar.sizeVertical : Style.bar.sizeHorizontal))",
+            1,
+        )
+        .replacen(mask, "mask: underFullscreen && !dragActive ? noInputRegion : (foldPill.island && (!root.foldHide || foldRevealed)) ? foldInput : null", 1)
         .replacen("anchors.fill: parent\n        sourceComponent: root.vertical ? verticalBar : horizontalBar",
             r#"id: foldDeck
         readonly property bool folded: foldPill.island
+        readonly property bool floating: root.foldShape === "floating"
         readonly property real room: Math.max(0, foldPill.extent - foldPill.nav - 16 - (foldPill.overflow ? foldPill.nav : 0))
         readonly property real travel: Math.max(0, foldPill.contentLength + 16 - room)
-        width: folded && !root.vertical ? room : parent.width
-        height: folded && root.vertical ? room : parent.height
-        x: folded && !root.vertical ? foldPill.x + foldPill.nav + 6 : 0
-        y: folded && root.vertical ? foldPill.y + foldPill.nav + 6 : 0
-        clip: folded
+        width: folded && !root.vertical ? room : (floating && !root.vertical ? Math.max(0, foldBgRect.width - 12) : parent.width)
+        height: folded && root.vertical ? room : (floating && root.vertical ? Math.max(0, foldBgRect.height - 12) : parent.height)
+        x: folded && !root.vertical ? foldPill.x + foldPill.nav + 6 : (floating && !root.vertical ? foldBgRect.x + 6 : 0)
+        y: folded && root.vertical ? foldPill.y + foldPill.nav + 6 : (floating && root.vertical ? foldBgRect.y + 6 : 0)
+        clip: folded || floating
         sourceComponent: root.vertical ? verticalBar : horizontalBar"#, 1)
         .replacen(loader, &format!(r#"{loader}
         opacity: !foldPill.island || foldPill.browsing ? 1 : 0
@@ -78,12 +318,12 @@ fn style(source: &str) -> String {
             NumberAnimation {{ duration: 110 }}
           }}
         }}"#), 1)
-        .replacen("id: barStrip\n", &format!("id: barStrip\n{}", include_str!("Island.qml")), 1)
+        .replacen("id: barStrip\n", &format!("id: barStrip\n{}{}", INTERACTIVE_HANDLES, include_str!("Island.qml")), 1)
         .replacen("id: root\n", &format!("id: root\n{SETTINGS}{}", include_str!("FoldChoice.qml")), 1)
         .replacen("id: barWindow\n", &format!("id: barWindow\n{REVEAL}"), 1)
         .replace(
             "exclusiveZone: surfaceThickness",
-            "exclusiveZone: root.foldHide ? 0 : surfaceThickness",
+            "exclusiveZone: root.foldResizing ? foldFrozenReserve : (root.foldHide ? 0 : surfaceThickness + (root.foldShape === \"floating\" ? root.foldGap : 0))",
         )
         .replace(
             "root.barHidden && barWindow.surfaceEdge",
@@ -91,7 +331,7 @@ fn style(source: &str) -> String {
         )
         .replace(
             "? -barWindow.surfaceThickness : 0",
-            "? barWindow.foldOffset : 0",
+            "? barWindow.foldEdgeGap : 0",
         );
     // Measure each group at its natural size, including expanded tray items.
     // Move only the content inside the clipped loader on narrow screens.
@@ -135,20 +375,32 @@ fn style(source: &str) -> String {
             "active: barWindow.centerBesideRight",
             "active: !foldPill.island && barWindow.centerBesideRight",
         );
-    let fill = "color: root.transparent ? \"transparent\" : (root.glassy ? root.glassBackground : root.background)";
+    let fill = "anchors.fill: parent\n        color: root.transparent ? \"transparent\" : (root.glassy ? root.glassBackground : root.background)";
     qml = qml.replacen(
         fill,
-        &format!(
-            r#"{fill}
+        r##"id: foldBgRect
+        readonly property real floatMargin: !root.vertical && root.foldShape === "floating" ? root.foldGap : 0
+        readonly property real floatSpan: root.foldShape === "floating"
+            ? Math.max(Math.min((root.vertical ? parent.height : parent.width) - root.foldGap * 2, 220),
+                       Math.round(((root.vertical ? parent.height : parent.width) - root.foldGap * 2) * barWindow.foldWidthRatio))
+            : (root.vertical ? parent.height : parent.width)
+        x: root.vertical ? 0 : (root.foldShape === "floating" ? Math.round((parent.width - floatSpan) / 2) : 0)
+        y: root.vertical ? (root.foldShape === "floating" ? Math.round((parent.height - floatSpan) / 2) : 0) : 0
+        width: root.vertical ? parent.width : floatSpan
+        height: root.vertical ? floatSpan : parent.height
+        color: root.transparent ? "transparent" : (root.foldGlass ? Qt.alpha(root.background, root.foldGlassStyle === "liquid" ? Math.max(0.24, root.foldGlassOpacity * 0.58) : root.foldGlassStyle === "clear" ? Math.max(0.18, root.foldGlassOpacity * 0.44) : root.foldGlassOpacity) : (root.glassy ? root.glassBackground : root.background))
         visible: root.foldShape !== "island"
-        radius: root.foldShape === "floating" ? 7 : 0
-        anchors.leftMargin: !root.vertical && radius ? 6 : 0
-        anchors.rightMargin: anchors.leftMargin
-        anchors.topMargin: root.vertical && radius ? 6 : 0
-        anchors.bottomMargin: anchors.topMargin
-        border.width: radius && !root.transparent ? 1 : 0
-        border.color: Qt.alpha(root.foreground, 0.25)"#
-        ),
+        radius: root.foldShape === "floating" ? Math.round((barWindow.thickness / 2) * (root.foldRoundness / 100.0)) : 0
+        border.width: root.foldShape === "floating" && !root.transparent ? 1 : 0
+        border.color: root.foldGlass && root.foldGlassStyle === "liquid" ? Qt.alpha("#ffffff", 0.24 + 0.34 * root.foldHighlights) : Qt.alpha(root.barForeground, 0.25)"##,
+        1,
+    );
+    // Keep the Quake console fill aligned with floating/island geometry so it never bleeds a square strip.
+    qml = qml.replacen(
+        "visible: opacity > 0 && (root.transparent || root.glassy)",
+        r#"visible: root.foldShape !== "island" && opacity > 0 && (root.transparent || root.glassy)
+        x: foldBgRect.x; y: foldBgRect.y; width: foldBgRect.width; height: foldBgRect.height
+        radius: foldBgRect.radius"#,
         1,
     );
     qml

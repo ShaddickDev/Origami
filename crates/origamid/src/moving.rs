@@ -647,8 +647,8 @@ impl Moving {
         }
     }
 
-    /// Downloads a video or picture (once) and makes it the background.
-    pub fn set(&self, provider: Provider, id: &str) -> Result<PathBuf> {
+    /// Downloads a video or picture (once) into the library without changing the desktop.
+    pub fn download(&self, provider: Provider, id: &str) -> Result<PathBuf> {
         if !provider.valid_id(id) {
             return fail(format!("{id:?} isn't on {}", provider.site()));
         }
@@ -658,7 +658,6 @@ impl Moving {
                 .file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
         }) {
-            self.walls.use_saved(&s.file)?;
             return Ok(s.file);
         }
         let url = match provider {
@@ -734,6 +733,12 @@ impl Moving {
         let part = dir.join(format!(".{}-{id}.part", provider.name()));
         fs::write(&part, &bytes).at(&part)?;
         fs::rename(&part, &file).at(&file)?;
+        Ok(file)
+    }
+
+    /// Downloads a video or picture (once) and makes it the background.
+    pub fn set(&self, provider: Provider, id: &str) -> Result<PathBuf> {
+        let file = self.download(provider, id)?;
         self.walls.use_saved(&file)?;
         Ok(file)
     }

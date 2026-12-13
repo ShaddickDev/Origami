@@ -343,10 +343,22 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     bus.connect(kService, kPath, kModules, "ModulesChanged", this, SLOT(refreshModulesSlot()));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
-                if (owner.isEmpty())
+                if (owner.isEmpty()) {
+                    m_applying.clear();
+                    m_busyModule.clear();
+                    m_busyShell.clear();
+                    m_colorsBusy = false;
+                    m_settingWallpaper.clear();
+                    m_makingTheme = false;
+                    m_syncInFlight = false;
+                    m_syncPending = false;
                     setStatus(Status::Missing, tr("origamid stopped."));
-                else
+                    emit modulesChanged();
+                    emit themesChanged();
+                    emit colorsChanged();
+                } else {
                     connected();
+                }
             });
     if (bus.interface()->isServiceRegistered(kService))
         connected();
@@ -355,10 +367,13 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
 }
 
 void DBusOrigamiClient::refresh() {
+    const quint64 gen = ++m_stateGen;
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kInterface, "State");
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, gen](QDBusPendingCallWatcher *w) {
         w->deleteLater();
+        if (gen < m_stateGen)
+            return; // Drop stale reply overtaken by a newer State() call.
         QDBusPendingReply<QString> reply = *w;
         if (reply.isError()) {
             setStatus(Status::Missing, reply.error().message());
@@ -387,6 +402,9 @@ void DBusOrigamiClient::connected() {
     refreshLiquid();
     refreshLogin();
     refreshShortcuts();
+    refreshSources();
+    refreshWallpaperEngineStatus();
+    refreshMatugenRemovable();
     {
         QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "HasPexelsKey");
         auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
@@ -1032,6 +1050,93 @@ void DBusOrigamiClient::onWallpapersDone(uint token, bool ok, const QString &err
         } else emit wallpaperProblem(error);
         return;
     }
+    if (kind == "custom-theme") {
+        const QJsonArray arr = ok ? QJsonDocument::fromJson("[" + json.toUtf8() + "]").array() : QJsonArray();
+        const QString id = arr.isEmpty() ? QString() : arr.at(0).toString();
+        emit customThemeSaved(id, ok, error);
+        refreshThemes();
+        refreshMatugenRemovable();
+        return;
+    }
+    if (kind == "theme-from-files") {
+        m_makingTheme = false;
+        const QJsonArray arr = ok ? QJsonDocument::fromJson("[" + json.toUtf8() + "]").array() : QJsonArray();
+        const QString id = arr.isEmpty() ? QString() : arr.at(0).toString();
+        emit themeMade(id, ok, error);
+        refreshThemes();
+        refreshColors();
+        refreshMatugenRemovable();
+        return;
+    }
+    if (kind == "fork-theme") {
+        const QJsonArray arr = ok ? QJsonDocument::fromJson("[" + json.toUtf8() + "]").array() : QJsonArray();
+        const QString id = arr.isEmpty() ? QString() : arr.at(0).toString();
+        emit themeForked(id, ok, error);
+        refreshThemes();
+        return;
+    }
+    if (kind == "extract-palette") {
+        QMap<QString, QString> colors;
+        if (ok) {
+            const QJsonObject obj = QJsonDocument::fromJson(json.toUtf8()).object();
+            for (auto it = obj.constBegin(); it != obj.constEnd(); ++it)
+                colors.insert(it.key(), it.value().toString());
+        }
+        emit paletteExtracted(colors, ok, error);
+        return;
+    }
+    if (kind == "test-source") {
+        SourceHealth h;
+        if (ok) {
+            const QJsonObject o = QJsonDocument::fromJson(json.toUtf8()).object();
+            h.id = o["id"].toString();
+            h.ok = o["ok"].toBool();
+            h.state = o["state"].toString();
+            h.message = o["message"].toString();
+            h.latencyMs = o["latency_ms"].toVariant().toLongLong();
+        } else {
+            h.ok = false;
+            h.state = QStringLiteral("error");
+            h.message = error;
+        }
+        emit sourceTested(h);
+        return;
+    }
+    if (kind == "discover" || kind == "discover-more") {
+        if (!ok) {
+            emit discoverProblem(error);
+            return;
+        }
+        const QJsonObject o = QJsonDocument::fromJson(json.toUtf8()).object();
+        DiscoverPage p;
+        p.page = o["page"].toInt(1);
+        p.lastPage = o["last_page"].toInt(1);
+        p.hasMore = o["has_more"].toBool();
+        p.seed = o["seed"].toString();
+        for (const QJsonValue &w : o["warnings"].toArray())
+            p.warnings.append(w.toString());
+        for (const QJsonValue &v : o["items"].toArray()) {
+            const QJsonObject it = v.toObject();
+            DiscoverItem d;
+            d.source = it["source"].toString();
+            d.sourceName = it["source_name"].toString();
+            d.id = it["id"].toString();
+            d.media = it["media"].toString();
+            d.title = it["title"].toString();
+            d.page = it["page"].toString();
+            d.downloadUrl = it["download_url"].toString();
+            d.thumb = it["thumb"].toString();
+            d.saved = it["saved"].toString();
+            d.width = it["width"].toInt();
+            d.height = it["height"].toInt();
+            d.size = it["size"].toVariant().toLongLong();
+            for (const QJsonValue &c : it["colors"].toArray())
+                d.colors.append(c.toString());
+            p.items.append(d);
+        }
+        emit discoverFound(p, kind == "discover-more");
+        return;
+    }
     if (kind.startsWith("moving:") || kind.startsWith("moving-more:")) {
         const QString provider = kind.section(':', 1);
         if (!ok) {
@@ -1152,12 +1257,25 @@ void DBusOrigamiClient::setModule(const QString &id, bool on) {
 void DBusOrigamiClient::syncModules() {
     if (m_status != Status::Ready)
         return;
+    if (m_syncInFlight) {
+        m_syncPending = true;
+        return;
+    }
+    m_syncInFlight = true;
+    m_syncPending = false;
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kModules, "Sync");
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 20000), this);
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
         w->deleteLater();
+        m_syncInFlight = false;
         if (w->isError())
             setStatus(m_status, w->error().message());
+        else if (!m_problem.isEmpty() && m_status == Status::Ready)
+            setStatus(Status::Ready, {});
+        if (m_syncPending) {
+            m_syncPending = false;
+            syncModules();
+        }
     });
 }
 
@@ -1892,4 +2010,344 @@ void DemoOrigamiClient::resetShortcuts() {
 
 void DemoOrigamiClient::setShortcutCapture(bool on) {
     calls << QStringLiteral("captureShortcuts %1").arg(on ? "on" : "off");
+}
+
+// Default fallbacks on OrigamiClient (used by DemoOrigamiClient & tests).
+void OrigamiClient::readThemeDraft(const QString &id, std::function<void(const ThemeDraft &, const QString &)> done) {
+    ThemeDraft d;
+    d.id = id;
+    d.name = id;
+    d.editable = true;
+    for (const Theme &t : m_themes.list) {
+        if (t.id == id) {
+            d.name = t.name;
+            d.light = t.light;
+            for (auto it = t.colors.constBegin(); it != t.colors.constEnd(); ++it)
+                d.colors.insert(it.key(), it.value().name(QColor::HexRgb).toLower());
+            break;
+        }
+    }
+    if (done)
+        done(d, {});
+}
+
+void OrigamiClient::saveCustomTheme(const ThemeDraft &draft, bool) {
+    emit customThemeSaved(draft.id.isEmpty() ? draft.name.toLower().replace(' ', '-') : draft.id, true, {});
+}
+
+void OrigamiClient::makeThemeFromFiles(const QString &name, const QStringList &, bool, bool) {
+    emit themeMade(name.toLower().replace(' ', '-'), true, {});
+}
+
+void OrigamiClient::removeMatugen() {
+    setMatugenRemovable(false);
+    emit matugenRemoved(true, {});
+}
+
+void OrigamiClient::forkTheme(const QString &sourceId, const QString &) {
+    emit themeForked(sourceId + "-custom", true, {});
+}
+
+void OrigamiClient::deleteUserTheme(const QString &, std::function<void(bool, const QString &)> done) {
+    if (done)
+        done(true, {});
+}
+
+void OrigamiClient::extractPalette(const QString &, bool light, const QString &, int) {
+    QMap<QString, QString> p;
+    p["mode"] = light ? "light" : "dark";
+    p["background"] = light ? "#f5f5f7" : "#141720";
+    p["foreground"] = light ? "#1a1d26" : "#e6e9f2";
+    p["accent"] = light ? "#2563eb" : "#7aa2f7";
+    emit paletteExtracted(p, true, {});
+}
+
+void OrigamiClient::convertBase16(const QString &, std::function<void(const QString &, const QString &)> done) {
+    if (done)
+        done(QStringLiteral("imported-base16"), {});
+}
+
+void OrigamiClient::setSourceEnabled(const QString &id, bool enabled) {
+    for (WallpaperSourceInfo &s : m_sources)
+        if (s.id == id)
+            s.enabled = enabled;
+    emit sourcesChanged();
+}
+
+void OrigamiClient::setSourceConfig(const QString &, const QVariantMap &) { emit sourceActionDone(true, {}); }
+void OrigamiClient::clearSourceCredentials(const QString &) { emit sourceActionDone(true, {}); }
+void OrigamiClient::addCustomSource(const QString &, const QString &, const QString &) { emit sourceActionDone(true, {}); }
+void OrigamiClient::removeCustomSource(const QString &) { emit sourceActionDone(true, {}); }
+void OrigamiClient::testSource(const QString &id) {
+    emit sourceTested({id, QStringLiteral("ready"), QStringLiteral("Ready"), true, 42});
+}
+void OrigamiClient::discoverSearch(const DiscoverQuery &, bool more) {
+    emit discoverFound({}, more);
+}
+void OrigamiClient::discoverSave(const QString &, const QString &, const QString &) { emit wallpaperSaved(); }
+void OrigamiClient::discoverApply(const QString &, const QString &id, const QString &) { emit wallpaperSet(id, true, {}); }
+
+// Real D-Bus implementations for Theme Studio & Unified Aggregators.
+void DBusOrigamiClient::readThemeDraft(const QString &id, std::function<void(const ThemeDraft &, const QString &)> done) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "ReadThemeDraft");
+    msg.setArguments({id});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [done](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError()) {
+            if (done) done({}, reply.error().message());
+            return;
+        }
+        const QJsonObject o = QJsonDocument::fromJson(reply.value().toUtf8()).object();
+        ThemeDraft d;
+        d.id = o["id"].toString();
+        d.name = o["name"].toString();
+        d.light = o["light"].toBool();
+        d.editable = o["editable"].toBool();
+        const QJsonObject cols = o["colors"].toObject();
+        for (auto it = cols.constBegin(); it != cols.constEnd(); ++it)
+            d.colors.insert(it.key(), it.value().toString());
+        for (const QJsonValue &b : o["backgrounds"].toArray())
+            d.backgrounds.append(b.toString());
+        if (done) done(d, {});
+    });
+}
+
+void DBusOrigamiClient::saveCustomTheme(const ThemeDraft &draft, bool apply) {
+    QJsonObject o;
+    o["name"] = draft.name;
+    if (!draft.id.isEmpty())
+        o["id"] = draft.id;
+    o["light"] = draft.light;
+    o["apply"] = apply;
+    QJsonObject cols;
+    for (auto it = draft.colors.constBegin(); it != draft.colors.constEnd(); ++it)
+        cols.insert(it.key(), it.value());
+    o["colors"] = cols;
+    QJsonArray bgs;
+    for (const QString &b : draft.backgrounds)
+        bgs.append(b);
+    o["backgrounds"] = bgs;
+    wallpaperCall("SaveCustomTheme", {QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact))}, "custom-theme");
+}
+
+void DBusOrigamiClient::makeThemeFromFiles(const QString &name, const QStringList &files, bool light, bool putOn) {
+    if (m_makingTheme)
+        return;
+    m_makingTheme = true;
+    wallpaperCall("MakeThemeFromFiles", {name, files, light, putOn}, "theme-from-files");
+}
+
+void DBusOrigamiClient::refreshWallpaperEngineStatus() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "WallpaperEngineStatus");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 6000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError())
+            return;
+        const QJsonObject o = QJsonDocument::fromJson(reply.value().toUtf8()).object();
+        WallpaperEngineStatus st;
+        st.steamInstalled = o["steamInstalled"].toBool();
+        st.steamSignedIn = o["steamSignedIn"].toBool();
+        st.steamRunning = o["steamRunning"].toBool();
+        st.personaName = o["personaName"].toString();
+        st.owned = o["owned"].toBool();
+        st.installed = o["installed"].toBool();
+        st.hasSceneRunner = o["hasSceneRunner"].toBool();
+        st.runner = o["runner"].toString();
+        st.workshopCount = o["workshopCount"].toInt();
+        st.videoCount = o["videoCount"].toInt();
+        st.sceneCount = o["sceneCount"].toInt();
+        st.activeId = o["activeId"].toString();
+        st.summary = o["summary"].toString();
+        setWallpaperEngineStatus(st);
+    });
+}
+
+void DBusOrigamiClient::refreshMatugenRemovable() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kColors, "MatugenInstalledByOrigami");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<bool> reply = *w;
+        if (!reply.isError())
+            setMatugenRemovable(reply.value());
+    });
+}
+
+void DBusOrigamiClient::removeMatugen() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kColors, "RemoveMatugen");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 120000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<bool> reply = *w;
+        const bool ok = !reply.isError();
+        if (ok) {
+            setMatugenRemovable(false);
+            refreshColors();
+        }
+        emit matugenRemoved(ok, ok ? QString() : reply.error().message());
+    });
+}
+
+void DBusOrigamiClient::forkTheme(const QString &sourceId, const QString &newName) {
+    wallpaperCall("ForkTheme", {sourceId, newName}, "fork-theme");
+}
+
+void DBusOrigamiClient::deleteUserTheme(const QString &id, std::function<void(bool, const QString &)> done) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "DeleteUserTheme");
+    msg.setArguments({id});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, done](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        const bool ok = !w->isError();
+        if (ok) refreshThemes();
+        if (done) done(ok, ok ? QString() : w->error().message());
+    });
+}
+
+void DBusOrigamiClient::extractPalette(const QString &image, bool light, const QString &scheme, int sourceIndex) {
+    wallpaperCall("ExtractPalette", {image, light, scheme, uint(qBound(0, sourceIndex, 3))}, "extract-palette");
+}
+
+void DBusOrigamiClient::convertBase16(const QString &file, std::function<void(const QString &, const QString &)> done) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "ConvertBase16");
+    msg.setArguments({file});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 10000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, done](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError()) {
+            if (done) done({}, reply.error().message());
+        } else {
+            refreshThemes();
+            if (done) done(reply.value(), {});
+        }
+    });
+}
+
+void DBusOrigamiClient::refreshSources() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "ListSources");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError())
+            return;
+        QList<WallpaperSourceInfo> out;
+        for (const QJsonValue &v : QJsonDocument::fromJson(reply.value().toUtf8()).array()) {
+            const QJsonObject o = v.toObject();
+            WallpaperSourceInfo s;
+            s.id = o["id"].toString();
+            s.name = o["name"].toString();
+            s.description = o["description"].toString();
+            s.media = o["media"].toString();
+            s.kind = o["kind"].toString();
+            s.enabled = o["enabled"].toBool();
+            s.authKind = o["auth_kind"].toString();
+            s.hasKey = o["has_key"].toBool();
+            s.username = o["username"].toString();
+            s.keyUrl = o["key_url"].toString();
+            s.optionLabel = o["option_label"].toString();
+            s.optionValue = o["option_value"].toString();
+            s.custom = o["custom"].toBool();
+            s.location = o["location"].toString();
+            out.append(s);
+        }
+        setWallpaperSources(out);
+    });
+}
+
+void DBusOrigamiClient::setSourceEnabled(const QString &id, bool enabled) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "SetSourceEnabled");
+    msg.setArguments({id, enabled});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        emit sourceActionDone(!w->isError(), w->isError() ? w->error().message() : QString());
+        refreshSources();
+    });
+}
+
+void DBusOrigamiClient::setSourceConfig(const QString &id, const QVariantMap &payload) {
+    const QString json = QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(payload)).toJson(QJsonDocument::Compact));
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "SetSourceConfig");
+    msg.setArguments({id, json});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        emit sourceActionDone(!w->isError(), w->isError() ? w->error().message() : QString());
+        refreshSources();
+        refreshWallhavenAccount();
+    });
+}
+
+void DBusOrigamiClient::clearSourceCredentials(const QString &id) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "ClearSourceCredentials");
+    msg.setArguments({id});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        emit sourceActionDone(!w->isError(), w->isError() ? w->error().message() : QString());
+        refreshSources();
+        refreshWallhavenAccount();
+    });
+}
+
+void DBusOrigamiClient::addCustomSource(const QString &name, const QString &kind, const QString &location) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "AddCustomSource");
+    msg.setArguments({name, kind, location});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        emit sourceActionDone(!w->isError(), w->isError() ? w->error().message() : QString());
+        refreshSources();
+    });
+}
+
+void DBusOrigamiClient::removeCustomSource(const QString &id) {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "RemoveCustomSource");
+    msg.setArguments({id});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        emit sourceActionDone(!w->isError(), w->isError() ? w->error().message() : QString());
+        refreshSources();
+    });
+}
+
+void DBusOrigamiClient::testSource(const QString &id) {
+    wallpaperCall("TestSource", {id}, "test-source");
+}
+
+void DBusOrigamiClient::discoverSearch(const DiscoverQuery &q, bool more) {
+    QJsonObject o;
+    o["source"] = q.source;
+    o["media"] = q.media;
+    o["query"] = q.query;
+    o["sort"] = q.sort;
+    o["categories"] = q.categories;
+    o["atleast"] = q.atleast;
+    o["ratios"] = q.ratios;
+    o["color"] = q.color;
+    o["page"] = qMax(1, q.page);
+    o["seed"] = q.seed;
+    wallpaperCall("DiscoverSearch", {QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact))},
+                  more ? "discover-more" : "discover");
+}
+
+void DBusOrigamiClient::discoverSave(const QString &source, const QString &id, const QString &downloadUrl) {
+    if (!settingWallpaper().isEmpty())
+        return;
+    setSettingWallpaper(source + "-" + id);
+    wallpaperCall("DiscoverSave", {source, id, downloadUrl}, "save");
+}
+
+void DBusOrigamiClient::discoverApply(const QString &source, const QString &id, const QString &downloadUrl) {
+    if (!settingWallpaper().isEmpty())
+        return;
+    setSettingWallpaper(source + "-" + id);
+    wallpaperCall("DiscoverApply", {source, id, downloadUrl}, "set:" + source + "-" + id);
 }

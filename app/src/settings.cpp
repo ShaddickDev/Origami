@@ -41,6 +41,14 @@ const QList<Settings::Spec> &Settings::specs() {
         {"bar.position", "top", 0, 0, {"top", "bottom", "left", "right"}},
         {"bar.hideOmarchyBar", true, 0, 0, {}},
         {"bar.autohide", false, 0, 0, {}},
+        {"bar.gap", 6, 0, 24, {}},
+        {"bar.thickness", 36, 24, 80, {}},
+        {"bar.width", 100, 15, 100, {}},
+        {"bar.roundness", 100, 0, 100, {}},
+        {"bar.islandOffset", 50, 0, 100, {}},
+        {"bar.clock24h", true, 0, 0, {}},
+        {"bar.islandActivities", true, 0, 0, {}},
+        {"bar.showTitle", true, 0, 0, {}},
         {"frames.gapsIn", 5, 0, 40, {}},
         {"frames.gapsOut", 10, 0, 60, {}},
         {"frames.rounding", 0, 0, 30, {}},
@@ -48,8 +56,12 @@ const QList<Settings::Spec> &Settings::specs() {
         {"glass.enabled", true, 0, 0, {}},
         {"glass.style", "frosted", 0, 0, {"frosted", "liquid", "clear"}},
         {"glass.blur", 12, 0, 40, {}},
-        {"glass.refraction", 60, 0, 100, {}},
-        {"glass.highlights", 80, 0, 100, {}},
+        {"glass.refraction", 65, 0, 100, {}},
+        {"glass.highlights", 85, 0, 100, {}},
+        {"glass.dispersion", 45, 0, 100, {}},
+        {"glass.depth", 16, 8, 32, {}},
+        {"glass.tint", 18, 0, 100, {}},
+        {"glass.adaptiveFrost", true, 0, 0, {}},
         {"glass.opacity", 85, 40, 100, {}},
         // Apps that stay solid: games and video by kind, others by class.
         {"glass.solidGames", true, 0, 0, {}},
@@ -272,6 +284,16 @@ QString Settings::describe(const QString &key) const {
         return onOff(tr("Omarchy's bar hides behind Origami's"), tr("Omarchy's bar stays visible"));
     if (key == "bar.autohide")
         return onOff(tr("The bar hides until you reach for it"), tr("The bar stays put"));
+    if (key == "bar.width")
+        return tr("Bar length: %1%").arg(v.toInt());
+    if (key == "bar.thickness")
+        return tr("Bar size: %1 px").arg(v.toInt());
+    if (key == "bar.gap")
+        return tr("Edge gap: %1 px").arg(v.toInt());
+    if (key == "bar.roundness")
+        return tr("Bar roundness: %1%").arg(v.toInt());
+    if (key == "bar.islandOffset")
+        return tr("Island position: %1%").arg(v.toInt());
     if (key == "frames.gapsIn")
         return tr("Gaps between frames: %1 px").arg(v.toInt());
     if (key == "frames.gapsOut")
@@ -429,11 +451,35 @@ void Settings::reload() {
 }
 
 void Settings::reread() {
+    QFile file(m_path);
+    if (!file.exists()) {
+        const QHash<QString, QVariant> before = m_values;
+        for (const Spec &s : specs())
+            m_values.insert(s.key, s.fallback);
+        setProblem({});
+        for (const Spec &s : specs())
+            if (before.value(s.key) != m_values.value(s.key))
+                emit changed(s.key);
+        return;
+    }
+    if (!file.open(QIODevice::ReadOnly))
+        return; // Transient rename race: keep current values instead of wiping to defaults.
+    QJsonParseError error;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &error);
+    if (!doc.isObject())
+        return; // Partial write/rename race: keep current values intact.
+    const QJsonObject obj = doc.object();
     const QHash<QString, QVariant> before = m_values;
-    for (const Spec &s : specs())
-        m_values.insert(s.key, s.fallback);
+    for (const Spec &s : specs()) {
+        if (!obj.contains(s.key)) {
+            m_values.insert(s.key, s.fallback);
+            continue;
+        }
+        bool ok = false;
+        const QVariant v = normalise(s, obj.value(s.key).toVariant(), &ok);
+        m_values.insert(s.key, ok ? v : s.fallback);
+    }
     setProblem({});
-    load();
     for (const Spec &s : specs())
         if (before.value(s.key) != m_values.value(s.key))
             emit changed(s.key);

@@ -79,15 +79,22 @@ fn theme_colours(home: &Path) -> Map<String, Value> {
         .unwrap_or_default();
     let mut out = Map::new();
     for line in text.lines() {
-        let Some((k, v)) = line.split_once('=') else {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((k, raw_v)) = trimmed.split_once('=') else {
             continue;
         };
-        let v = v
-            .split('#')
-            .nth(1)
-            .map(|h| format!("#{}", h.chars().take(6).collect::<String>()));
-        if let Some(v) = v.filter(|v| hex(v).is_some()) {
-            out.insert(k.trim().to_string(), Value::String(v));
+        let raw_v = raw_v.trim();
+        let val = if let Some(q) = raw_v.chars().next().filter(|&c| c == '"' || c == '\'') {
+            raw_v[1..].split(q).next().unwrap_or("").trim()
+        } else {
+            // Bare value: #RRGGBB possibly followed by whitespace and a `# comment`.
+            raw_v.split_whitespace().next().unwrap_or("").trim()
+        };
+        if val.starts_with('#') && val.len() == 7 && hex(val).is_some() {
+            out.insert(k.trim().to_string(), Value::String(val.to_string()));
         }
     }
     out

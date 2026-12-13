@@ -152,8 +152,8 @@ fn bar_parts_follow_the_settings_and_leave_no_trace() {
     {
         let qml =
             fs::read_to_string(home.path(".config/omarchy/plugins/origami.bar/Bar.qml")).unwrap();
-        assert!(qml.contains("Math.min(460, span * 0.82)"));
-        assert!(qml.contains("foldPill.island ? foldInput : null"));
+        assert!(qml.contains("Math.min(520, span * 0.84)"));
+        assert!(qml.contains("(foldPill.island && (!root.foldHide || foldRevealed)) ? foldInput : null"));
         assert!(qml.contains("id: foldDeck"));
         assert!(qml.contains(r#"model: ["Workspaces", "Clock", "System"]"#));
         assert!(qml.contains("property int page: -1"));

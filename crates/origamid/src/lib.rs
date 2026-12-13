@@ -34,7 +34,9 @@ pub mod service;
 pub mod session;
 pub mod shells;
 pub mod shortcuts;
+pub mod sources;
 pub mod theme_sources;
+pub mod wallpaper_engine;
 pub mod wallpapers;
 
 pub use ctx::Ctx;

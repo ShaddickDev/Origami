@@ -1,0 +1,44 @@
+# Origami Prism: clear glass crystal on obsidian, lit by Origami Liquid.
+# Switch backgrounds to cycle lights: liquid, dark-side, studio, aurora, ember, neon.
+
+mode                     = "dark"
+
+# Signal, selection and the de-emphasised ramp
+accent                   = "#a993f7"
+selection                = "#1e1b2c"
+selection_background     = "#1e1b2c"
+selection_foreground     = "#f0f0f4"
+muted                    = "#6a6a78"
+
+# Ground: obsidian space, from deepest to elevated
+background               = "#07070a"
+dark_background          = "#050507"
+darker_background        = "#020203"
+lighter_background       = "#121219"
+
+# Text: crisp white beam
+foreground               = "#e6e6ec"
+dark_foreground          = "#6e6e7c"
+light_foreground         = "#f0f0f4"
+bright_foreground        = "#ffffff"
+
+# Borders: Prism violet
+hyprland_active_border   = "rgba(a993f7ee)"
+hyprland_inactive_border = "rgba(1e1b2caa)"
+
+# The dispersed spectrum
+red                      = "#ec5266"
+orange                   = "#f08a3c"
+yellow                   = "#f2d14b"
+green                    = "#5fd68a"
+cyan                     = "#62d6ee"
+blue                     = "#6b93f2"
+magenta                  = "#b77cf2"
+brown                    = "#8c5d3e"
+
+bright_red               = "#f47a8a"
+bright_yellow            = "#f7e07a"
+bright_green             = "#8be6a8"
+bright_cyan              = "#8ce2f5"
+bright_blue              = "#93b0f7"
+bright_magenta           = "#cd9df6"

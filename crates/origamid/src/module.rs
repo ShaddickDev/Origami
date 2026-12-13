@@ -370,7 +370,13 @@ fn holds(
 
 /// Runs a module's follow-ups after its changes land (`on`) or are undone.
 /// Best effort: a desktop that isn't running is no error.
-fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
+fn reload_with(
+    ctx: &Ctx,
+    what: &[Reload],
+    on: bool,
+    check_liquid_unload: bool,
+    report: &mut Vec<String>,
+) {
     for r in what {
         match r {
             Reload::OmarchyBar => {
@@ -404,14 +410,16 @@ fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
                 }
                 // Hyprland unloads a plugin its config stops asking for;
                 // whenever Origami's glass no longer asks for Origami Liquid,
-                // make sure it's gone too.
-                let glass = crate::hypr::Generator::Glass.written(ctx);
-                let wanted = glass.as_deref().is_some_and(crate::hypr::asks_for_liquid);
-                if running && !wanted {
-                    if let Some(liquid) = crate::desktop::liquid_plugin() {
-                        let path = liquid.to_string_lossy();
-                        if crate::desktop::run_quiet("hyprctl", &["plugin", "unload", &path]) {
-                            report.push("unloaded Origami Liquid".into());
+                // make sure it's gone too. Skip on unrelated module syncs.
+                if running && check_liquid_unload {
+                    let glass = crate::hypr::Generator::Glass.written(ctx);
+                    let wanted = glass.as_deref().is_some_and(crate::hypr::asks_for_liquid);
+                    if !wanted {
+                        if let Some(liquid) = crate::desktop::liquid_plugin() {
+                            let path = liquid.to_string_lossy();
+                            if crate::desktop::run_quiet("hyprctl", &["plugin", "unload", &path]) {
+                                report.push("unloaded Origami Liquid".into());
+                            }
                         }
                     }
                 }
@@ -432,13 +440,30 @@ fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
                         } else {
                             ("prefer-dark", "Adwaita-dark")
                         };
-                        let set = |k: &str, v: &str| {
+                        let set_if_needed = |k: &str, v: &str| {
+                            if std::env::var_os("ORIGAMI_RELOAD_LOG").is_none() {
+                                let current = std::process::Command::new("gsettings")
+                                    .args(["get", "org.gnome.desktop.interface", k])
+                                    .stdin(std::process::Stdio::null())
+                                    .output()
+                                    .ok()
+                                    .filter(|o| o.status.success())
+                                    .map(|o| {
+                                        String::from_utf8_lossy(&o.stdout)
+                                            .trim()
+                                            .trim_matches('\'')
+                                            .to_string()
+                                    });
+                                if current.as_deref() == Some(v) {
+                                    return true;
+                                }
+                            }
                             crate::desktop::run_quiet(
                                 "gsettings",
                                 &["set", "org.gnome.desktop.interface", k, v],
                             )
                         };
-                        set("color-scheme", scheme) & set("gtk-theme", theme)
+                        set_if_needed("color-scheme", scheme) & set_if_needed("gtk-theme", theme)
                     }
                     // The theme's own, as Omarchy sets it.
                     None => crate::desktop::run_quiet("omarchy-theme-set-gnome", &[]),
@@ -469,6 +494,10 @@ fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
             }
         }
     }
+}
+
+fn reload(ctx: &Ctx, what: &[Reload], on: bool, report: &mut Vec<String>) {
+    reload_with(ctx, what, on, true, report);
 }
 
 /// The session a module would run in.
@@ -682,6 +711,15 @@ impl Origami {
     /// each Hyprland file it would write (`hyprland:NAME:HASH`), so a change
     /// to a gap or a blur applies the module again.
     fn settings_on(&self, m: &Manifest) -> BTreeSet<String> {
+        let mut found = None;
+        self.settings_on_with(m, &mut found)
+    }
+
+    fn settings_on_with(
+        &self,
+        m: &Manifest,
+        cached_found: &mut Option<crate::hypr::Found>,
+    ) -> BTreeSet<String> {
         let saved = self.settings();
         let keys = m
             .files
@@ -700,31 +738,54 @@ impl Origami {
                 .filter(|e| matches!(*e, "top" | "bottom" | "left" | "right"))
                 .unwrap_or("top");
             on.insert(format!("native-bar:{edge}"));
-        }
-        for g in &m.generated {
-            let text = g.generator.render(&saved, &self.ctx.home);
             on.insert(format!(
-                "generated:{}:{}",
-                g.generator.name(),
-                crate::hypr::fingerprint(&text)
+                "native-bar-rev:{}",
+                crate::native_bar::revision_fingerprint()
             ));
         }
-        for b in &m.blocks {
-            let text = b.generator.render(&saved, &self.ctx.home);
-            on.insert(format!(
-                "block:{}:{}",
-                b.generator.name(),
-                crate::hypr::fingerprint(&text)
-            ));
-        }
-        let found = crate::hypr::Found::here();
-        for h in &m.hyprland {
-            let text = h.generator.render(&saved, &found);
-            on.insert(format!(
-                "hyprland:{}:{}",
-                h.generator.name(),
-                crate::hypr::fingerprint(&text)
-            ));
+        let gen_keys: Vec<String> = m
+            .generated
+            .iter()
+            .filter(|g| Self::applies(self.session, &g.only, &on))
+            .map(|g| {
+                let text = g.generator.render(&saved, &self.ctx.home);
+                format!(
+                    "generated:{}:{}",
+                    g.generator.name(),
+                    crate::hypr::fingerprint(&text)
+                )
+            })
+            .collect();
+        on.extend(gen_keys);
+        let block_keys: Vec<String> = m
+            .blocks
+            .iter()
+            .filter(|b| Self::applies(self.session, &b.only, &on))
+            .map(|b| {
+                let text = b.generator.render(&saved, &self.ctx.home);
+                format!(
+                    "block:{}:{}",
+                    b.generator.name(),
+                    crate::hypr::fingerprint(&text)
+                )
+            })
+            .collect();
+        on.extend(block_keys);
+        let applicable_hypr: Vec<_> = m
+            .hyprland
+            .iter()
+            .filter(|h| Self::applies(self.session, &h.only, &on))
+            .collect();
+        if !applicable_hypr.is_empty() {
+            let found = cached_found.get_or_insert_with(crate::hypr::Found::here);
+            for h in applicable_hypr {
+                let text = h.generator.render(&saved, found);
+                on.insert(format!(
+                    "hyprland:{}:{}",
+                    h.generator.name(),
+                    crate::hypr::fingerprint(&text)
+                ));
+            }
         }
         on
     }
@@ -760,14 +821,98 @@ impl Origami {
             self.find(o)?;
         }
         let mut report = Vec::new();
+        let mut cached_found: Option<crate::hypr::Found> = None;
+        let mut pending_reloads: Vec<Reload> = Vec::new();
+        let mut check_liquid_unload = false;
         for id in ids {
             let dir = self.module_dir(&id);
             let m = Manifest::load(&dir)?;
-            let on = self.settings_on(&m);
+            let on = self.settings_on_with(&m, &mut cached_found);
             let i = self.find(&id)?;
             let was: BTreeSet<String> = self.reg.modules[i].on.iter().cloned().collect();
             if on == was && !force {
                 continue;
+            }
+            if id == "origami.glass" {
+                check_liquid_unload = true;
+            }
+            // Fast-path A: moving the native Omarchy bar edge updates `/bar/position`
+            // atomically in-place without deleting `~/.config/omarchy/plugins/origami.bar/`
+            // or flipping `/bar/id` (which races omarchy-shell's plugin loader).
+            if !force && id == "origami.bar" && self.session.omarchy {
+                let only_edge_changed = was
+                    .symmetric_difference(&on)
+                    .all(|k| k.starts_with("native-bar:") && !k.starts_with("native-bar-rev:"));
+                if only_edge_changed {
+                    let edge = on
+                        .iter()
+                        .find_map(|k| k.strip_prefix("native-bar:"))
+                        .unwrap_or("top");
+                    let shell = self.ctx.expand("~/.config/omarchy/shell.json")?;
+                    if self.store.json_update_in_place(
+                        "origami.bar",
+                        &shell,
+                        "/bar/position",
+                        serde_json::json!(edge),
+                    )? {
+                        report.push(format!(
+                            "moved bar to {edge} in {}",
+                            self.ctx.show(&shell)
+                        ));
+                        self.reg.modules[i].on = on.into_iter().collect();
+                        self.save_reg()?;
+                        for r in &m.reload {
+                            if !pending_reloads.contains(r) {
+                                pending_reloads.push(*r);
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            // Fast-path B: Hyprland-only value updates (e.g. glass/frames sliders)
+            // overwrite generated Lua files atomically in-place instead of deleting
+            // and recreating them, eliminating double-reloads from Hyprland's watcher.
+            if !force
+                && !m.hyprland.is_empty()
+                && was
+                    .symmetric_difference(&on)
+                    .all(|k| k.starts_with("hyprland:"))
+            {
+                let settings = self.settings();
+                let found = cached_found.get_or_insert_with(crate::hypr::Found::here);
+                let mut all_in_place = true;
+                let mut written = Vec::new();
+                for h in m
+                    .hyprland
+                    .iter()
+                    .filter(|h| Self::applies(self.session, &h.only, &on))
+                {
+                    let target = self
+                        .ctx
+                        .expand(&h.generator.target_for(self.session.omarchy))?;
+                    let text = h.generator.render(&settings, found);
+                    if self
+                        .store
+                        .write_file_in_place(&m.id, &target, text.as_bytes(), 0o644)?
+                    {
+                        written.push(format!("updated {}", self.ctx.show(&target)));
+                    } else {
+                        all_in_place = false;
+                        break;
+                    }
+                }
+                if all_in_place {
+                    report.extend(written);
+                    self.reg.modules[i].on = on.into_iter().collect();
+                    self.save_reg()?;
+                    for r in &m.reload {
+                        if !pending_reloads.contains(r) {
+                            pending_reloads.push(*r);
+                        }
+                    }
+                    continue;
+                }
             }
             report.extend(self.store.undo_module(&id, false)?);
             if let Err(e) = self.apply(&m, &dir, &on, &mut report) {
@@ -782,7 +927,20 @@ impl Origami {
             }
             self.reg.modules[i].on = on.into_iter().collect();
             self.save_reg()?;
-            reload(&self.ctx, &m.reload, true, &mut report);
+            for r in &m.reload {
+                if !pending_reloads.contains(r) {
+                    pending_reloads.push(*r);
+                }
+            }
+        }
+        if !pending_reloads.is_empty() {
+            reload_with(
+                &self.ctx,
+                &pending_reloads,
+                true,
+                check_liquid_unload,
+                &mut report,
+            );
         }
         Ok(report)
     }
@@ -825,17 +983,20 @@ impl Origami {
             report.push(format!("set {} in {}", j.pointer, self.ctx.show(&file)));
         }
         let settings = self.settings();
-        let found = crate::hypr::Found::here();
-        for h in m
+        let applicable_hypr: Vec<_> = m
             .hyprland
             .iter()
             .filter(|h| Self::applies(session, &h.only, on))
-        {
-            let target = self.ctx.expand(&h.generator.target_for(session.omarchy))?;
-            let text = h.generator.render(&settings, &found);
-            self.store
-                .write_file(&m.id, &target, text.as_bytes(), 0o644)?;
-            report.push(format!("wrote {}", self.ctx.show(&target)));
+            .collect();
+        if !applicable_hypr.is_empty() {
+            let found = crate::hypr::Found::here();
+            for h in applicable_hypr {
+                let target = self.ctx.expand(&h.generator.target_for(session.omarchy))?;
+                let text = h.generator.render(&settings, &found);
+                self.store
+                    .write_file(&m.id, &target, text.as_bytes(), 0o644)?;
+                report.push(format!("wrote {}", self.ctx.show(&target)));
+            }
         }
         for g in m
             .generated

@@ -171,18 +171,22 @@ impl Liquid {
         Ok(Liquid::new(Ctx::from_env()?))
     }
 
-    pub fn plugin(&self) -> Option<PathBuf> {
+    pub fn plugin_for(&self, running: Option<&str>) -> Option<PathBuf> {
         let own = if std::env::var_os("ORIGAMI_LIQUID").is_some() {
             Vec::new()
         } else {
             own_copies(&self.ctx)
         };
-        choose(shipped(), own, running_hyprland().as_deref())
+        choose(shipped(), own, running)
+    }
+
+    pub fn plugin(&self) -> Option<PathBuf> {
+        self.plugin_for(running_hyprland().as_deref())
     }
 
     pub fn status(&self) -> Status {
-        let plugin = self.plugin();
         let running = running_hyprland();
+        let plugin = self.plugin_for(running.as_deref());
         let installed = installed_hyprland();
         let built = plugin.as_deref().and_then(built_for);
         let mut missing = Vec::new();
@@ -254,11 +258,9 @@ impl Liquid {
         let built_bytes = fs::read(work.join(NAME)).at(&work)?;
         let tag = &crate::fsx::fingerprint(&built_bytes)[..8];
         let to = dir.join(format!("origami-liquid-{version}-{tag}.so"));
-        let part = dir.join(".origami-liquid.part");
-        fs::write(&part, &built_bytes).at(&part)?;
         // A new name each time the binary changes: Hyprland won't reload a path it already has.
-        fs::rename(&part, &to).at(&to)?;
-        fs::write(stamp(&to), format!("{version}\n")).at(&to)?;
+        crate::fsx::write_atomic(&to, &built_bytes, 0o755)?;
+        crate::fsx::write_atomic(&stamp(&to), format!("{version}\n").as_bytes(), 0o644)?;
         for old in own_copies(&self.ctx).into_iter().filter(|p| p != &to) {
             let _ = fs::remove_file(stamp(&old));
             let _ = fs::remove_file(&old);
