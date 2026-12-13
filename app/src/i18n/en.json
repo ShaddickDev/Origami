@@ -8,15 +8,15 @@
   "%1 also does %2": "%1 also does %2",
   "%1 at %2": "%1 at %2",
   "%1 is already used by %2 (%3). Swap their keys or replace it?": "%1 is already used by %2 (%3). Swap their keys or replace it?",
-  "%1 is gone. These packages were installed for it, and nothing else needs them: %2. Remove them too? pacman asks for your password in a terminal.": "%1 is gone. These packages were installed for it, and nothing else needs them: %2. Remove them too? pacman asks for your password in a terminal.",
+  "%1 is gone. These packages were installed for it, and nothing else needs them: %2. Remove them too? Your package manager asks for your password in a terminal.": "%1 is gone. These packages were installed for it, and nothing else needs them: %2. Remove them too? Your package manager asks for your password in a terminal.",
   "%1 is off, and everything it changed is back": "%1 is off, and everything it changed is back",
   "%1 is on": "%1 is on",
   "%1 is on.": "%1 is on.",
   "%1 isn't valid, so the defaults are in use: %2": "%1 isn't valid, so the defaults are in use: %2",
   "%1 library pictures from %2 files. Repeated or unreadable files are skipped.": "%1 library pictures from %2 files. Repeated or unreadable files are skipped.",
-  "%1 needs %n packages that aren't installed: %2. Install them first? pacman asks for your password in a terminal, then %1 is fetched and built.": {
-    "one": "%1 needs a package that isn't installed: %2. Install it first? pacman asks for your password in a terminal, then %1 is fetched and built.",
-    "other": "%1 needs %n packages that aren't installed: %2. Install them first? pacman asks for your password in a terminal, then %1 is fetched and built."
+  "%1 needs %n packages that aren't installed: %2. Install them first? Your package manager asks for your password in a terminal, then %1 is fetched and built.": {
+    "one": "%1 needs a package that isn't installed: %2. Install it first? Your package manager asks for your password in a terminal, then %1 is fetched and built.",
+    "other": "%1 needs %n packages that aren't installed: %2. Install them first? Your package manager asks for your password in a terminal, then %1 is fetched and built."
   },
   "%1 shortcuts": "%1 shortcuts",
   "%1 wallpaper(s) attached · Cover: %2": "%1 wallpaper(s) attached · Cover: %2",
@@ -476,7 +476,7 @@
   "Manage desktop backgrounds": "Manage desktop backgrounds",
   "Manage saved backgrounds, search across aggregators, or configure wallpaper sources.": "Manage saved backgrounds, search across aggregators, or configure wallpaper sources.",
   "Matugen was installed automatically by Origami for theme creation and wallpaper colours. Remove it safely now?": "Matugen was installed automatically by Origami for theme creation and wallpaper colours. Remove it safely now?",
-  "Matugen was installed for wallpaper colours and nothing else needs it. Remove it too? pacman asks for your password in a terminal.": "Matugen was installed for wallpaper colours and nothing else needs it. Remove it too? pacman asks for your password in a terminal.",
+  "Matugen was installed for wallpaper colours and nothing else needs it. Remove it too? Your package manager asks for your password in a terminal.": "Matugen was installed for wallpaper colours and nothing else needs it. Remove it too? Your package manager asks for your password in a terminal.",
   "Matugen wasn't installed, so wallpaper colours stay as they were.": "Matugen wasn't installed, so wallpaper colours stay as they were.",
   "Media & hardware": "Media & hardware",
   "Media type": "Media type",
@@ -878,7 +878,7 @@
   "Wallpaper Engine owned (not yet downloaded)": "Wallpaper Engine owned (not yet downloaded)",
   "Wallpaper aggregator": "Wallpaper aggregator",
   "Wallpaper colours": "Wallpaper colours",
-  "Wallpaper colours need Matugen, which makes a palette from a picture. Install it? pacman asks for your password in a terminal.": "Wallpaper colours need Matugen, which makes a palette from a picture. Install it? pacman asks for your password in a terminal.",
+  "Wallpaper colours need Matugen, which makes a palette from a picture. Install it? Your package manager asks for your password in a terminal.": "Wallpaper colours need Matugen, which makes a palette from a picture. Install it? Your package manager asks for your password in a terminal.",
   "Wallpaper library": "Wallpaper library",
   "Wallpaper name": "Wallpaper name",
   "Wallpapers": "Wallpapers",

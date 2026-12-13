@@ -10,15 +10,27 @@ and Mango.
 
 ## Install
 
-**On Omarchy:** one command, then open Origami from the app launcher
-(Super + Space). It installs as the **omagami** plugin.
+**Any supported distro** (detects Omarchy, Arch, Fedora, Debian/Ubuntu,
+openSUSE or NixOS and only installs what that distro is missing):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ShaddickDev/Origami/main/install.sh | bash
+```
+
+Pass `--dry-run` (from a checkout: `./install.sh --dry-run`) to preview the
+detected distro, missing packages and install method without changing anything,
+`--package` to build a native Arch/Fedora package, or `--from-source` to force
+a source build.
+
+**On Omarchy** directly:
 
 ```sh
 omarchy plugin add https://github.com/ShaddickDev/Origami --enable
 ```
 
 **On Arch without Omarchy:** build the package in `packaging/arch`
-(`makepkg -si` there). Other distros: build from source, below.
+(`makepkg -si` there), or run `./install.sh`. Other distros: run `./install.sh`
+or build from source, below.
 
 **Remove it**, along with everything it ever changed:
 

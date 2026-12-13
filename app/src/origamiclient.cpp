@@ -521,7 +521,7 @@ void DBusOrigamiClient::onDisplaysApplied(bool ok, const QString &error) {
 
 void DBusOrigamiClient::refreshShells() {
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kShells, "List");
-    // Listing checks packages with pacman: give it a moment.
+    // Listing checks installed packages: give it a moment.
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 15000), this);
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
         w->deleteLater();
@@ -1191,17 +1191,124 @@ void DBusOrigamiClient::onWallpapersDone(uint token, bool ok, const QString &err
         emit wallpapersFound(parseWallpaperPage(json.toUtf8()), kind == "more");
 }
 
-void DBusOrigamiClient::changePackages(const QStringList &packages, bool install) {
-    // Only package names reach pacman, each its own argument after "--".
+QStringList OrigamiClient::packageManagerArgs(const QStringList &packages, bool install,
+                                              const QString &osRelease,
+                                              const QStringList &availableTools) {
+    if (packages.isEmpty())
+        return {};
+    // Only package names reach the package manager, each its own argument after "--".
     static const QRegularExpression name(QStringLiteral("^[A-Za-z0-9@._+][A-Za-z0-9@._+-]*$"));
     for (const QString &p : packages)
-        if (!name.match(p).hasMatch()) {
-            emit packagesDone(false);
-            return;
+        if (!name.match(p).hasMatch())
+            return {};
+
+    auto hasTool = [&](const QString &tool) {
+        if (!availableTools.isEmpty())
+            return availableTools.contains(tool);
+        return !QStandardPaths::findExecutable(tool).isEmpty();
+    };
+
+    QString osText = osRelease;
+    if (osText.isEmpty()) {
+        QFile f(QStringLiteral("/etc/os-release"));
+        if (f.open(QIODevice::ReadOnly))
+            osText = QString::fromUtf8(f.readAll());
+    }
+
+    auto unquote = [](QString s) {
+        s = s.trimmed();
+        if (s.size() >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith('\'') && s.endsWith('\''))))
+            return s.mid(1, s.size() - 2);
+        return s;
+    };
+
+    QString id;
+    QString idLike;
+    for (const QString &raw : osText.split('\n')) {
+        const QString line = raw.trimmed();
+        if (line.startsWith(QStringLiteral("ID=")))
+            id = unquote(line.mid(3)).toLower();
+        else if (line.startsWith(QStringLiteral("ID_LIKE=")))
+            idLike = unquote(line.mid(8)).toLower();
+    }
+
+    QStringList tokens;
+    if (!id.isEmpty())
+        tokens << id;
+    tokens << idLike.split(' ', Qt::SkipEmptyParts);
+
+    QString pm;
+    for (const QString &tok : tokens) {
+        if (tok == QStringLiteral("nixos"))
+            return {};
+        if (tok == QStringLiteral("omarchy") || tok == QStringLiteral("arch") || tok == QStringLiteral("archlinux") ||
+            tok == QStringLiteral("cachyos") || tok == QStringLiteral("endeavouros") ||
+            tok == QStringLiteral("manjaro") || tok == QStringLiteral("garuda") || tok == QStringLiteral("artix") ||
+            tok == QStringLiteral("steamos")) {
+            if (hasTool(QStringLiteral("pacman")))
+                pm = QStringLiteral("pacman");
+            break;
         }
-    QStringList args = {QStringLiteral("--"), QStringLiteral("sudo"), QStringLiteral("pacman")};
-    args << (install ? QStringList{"-S", "--needed", "--asdeps"} : QStringList{"-Rns"});
+        if (tok == QStringLiteral("fedora") || tok == QStringLiteral("nobara") || tok == QStringLiteral("ultramarine") ||
+            tok == QStringLiteral("rhel") || tok == QStringLiteral("centos") || tok == QStringLiteral("rocky") ||
+            tok == QStringLiteral("almalinux")) {
+            if (hasTool(QStringLiteral("dnf")))
+                pm = QStringLiteral("dnf");
+            else if (hasTool(QStringLiteral("dnf5")))
+                pm = QStringLiteral("dnf5");
+            break;
+        }
+        if (tok == QStringLiteral("debian") || tok == QStringLiteral("ubuntu") || tok == QStringLiteral("pop") ||
+            tok == QStringLiteral("linuxmint") || tok == QStringLiteral("elementary") ||
+            tok == QStringLiteral("zorin") || tok == QStringLiteral("kali") || tok == QStringLiteral("raspbian")) {
+            if (hasTool(QStringLiteral("apt-get")))
+                pm = QStringLiteral("apt-get");
+            break;
+        }
+        if (tok == QStringLiteral("opensuse") || tok == QStringLiteral("opensuse-tumbleweed") ||
+            tok == QStringLiteral("opensuse-leap") || tok == QStringLiteral("suse") || tok == QStringLiteral("sles")) {
+            if (hasTool(QStringLiteral("zypper")))
+                pm = QStringLiteral("zypper");
+            break;
+        }
+    }
+
+    if (pm.isEmpty()) {
+        for (const QString &candidate :
+             {QStringLiteral("pacman"), QStringLiteral("dnf"), QStringLiteral("dnf5"),
+              QStringLiteral("apt-get"), QStringLiteral("zypper")}) {
+            if (hasTool(candidate)) {
+                pm = candidate;
+                break;
+            }
+        }
+    }
+
+    if (pm.isEmpty())
+        return {};
+
+    QStringList args = {QStringLiteral("--"), QStringLiteral("sudo"), pm};
+    if (pm == QStringLiteral("pacman")) {
+        args << (install ? QStringList{QStringLiteral("-S"), QStringLiteral("--needed"), QStringLiteral("--asdeps")}
+                         : QStringList{QStringLiteral("-Rns")});
+    } else if (pm == QStringLiteral("dnf") || pm == QStringLiteral("dnf5")) {
+        args << (install ? QStringList{QStringLiteral("install")} : QStringList{QStringLiteral("remove")});
+    } else if (pm == QStringLiteral("apt-get")) {
+        args << (install ? QStringList{QStringLiteral("install"), QStringLiteral("--mark-auto")}
+                         : QStringList{QStringLiteral("remove")});
+    } else if (pm == QStringLiteral("zypper")) {
+        args << (install ? QStringList{QStringLiteral("install")} : QStringList{QStringLiteral("remove")});
+    }
     args << QStringLiteral("--") << packages;
+    return args;
+}
+
+void DBusOrigamiClient::changePackages(const QStringList &packages, bool install) {
+    const QStringList args = packageManagerArgs(packages, install);
+    if (args.isEmpty()) {
+        emit packagesDone(false);
+        return;
+    }
     auto *p = new QProcess(this);
     connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus st) {
         p->deleteLater();

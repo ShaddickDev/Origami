@@ -386,9 +386,9 @@ impl Colors {
         crate::fsx::write_atomic(&f, &bytes, 0o600)
     }
 
-    /// Installs `matugen` automatically via `pkexec pacman -S --needed --noconfirm matugen`
-    /// when missing, and records `installed_matugen = true` so Origami can safely
-    /// remove it later without touching user-installed packages.
+    /// Installs `matugen` automatically via `pkexec` using the detected distro
+    /// package manager when missing, and records `installed_matugen = true` so
+    /// Origami can safely remove it later without touching user-installed packages.
     pub fn ensure_matugen(&self) -> Result<bool> {
         if matugen().is_some() {
             return Ok(false);
@@ -397,23 +397,9 @@ impl Colors {
         {
             return fail("wallpaper colours need Matugen, which isn't installed");
         }
-        let pkexec = find_in_path("pkexec")
-            .ok_or_else(|| Error("installing Matugen needs pkexec".into()))?;
-        let pacman = find_in_path("pacman")
-            .ok_or_else(|| Error("installing Matugen needs pacman".into()))?;
-        let out = Command::new(pkexec)
-            .arg(pacman)
-            .args(["-S", "--needed", "--noconfirm", "matugen"])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| Error(format!("could not run pkexec pacman for matugen: {e}")))?;
-        if !out.status.success() || matugen().is_none() {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return fail(if err.is_empty() {
-                "could not install matugen automatically".into()
-            } else {
-                format!("could not install matugen: {err}")
-            });
+        crate::packages::install_with_pkexec(&["matugen"], "Matugen")?;
+        if matugen().is_none() {
+            return fail("could not install matugen automatically");
         }
         let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut r = self.load();
@@ -435,24 +421,7 @@ impl Colors {
             self.save(&r)?;
             return Ok(true);
         }
-        let pkexec = find_in_path("pkexec")
-            .ok_or_else(|| Error("removing Matugen needs pkexec".into()))?;
-        let pacman = find_in_path("pacman")
-            .ok_or_else(|| Error("removing Matugen needs pacman".into()))?;
-        let out = Command::new(pkexec)
-            .arg(pacman)
-            .args(["-Rs", "--noconfirm", "matugen"])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| Error(format!("could not run pkexec pacman to remove matugen: {e}")))?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return fail(if err.is_empty() {
-                "could not remove matugen".into()
-            } else {
-                format!("could not remove matugen: {err}")
-            });
-        }
+        crate::packages::remove_with_pkexec(&["matugen"], "Matugen")?;
         r.installed_matugen = false;
         self.save(&r)?;
         Ok(true)
@@ -721,7 +690,7 @@ impl Colors {
         if !r.installed_matugen || r.mode != Mode::Off {
             return Vec::new();
         }
-        match crate::shells::unneeded_packages() {
+        match crate::packages::unneeded_packages() {
             Some(u) if u.contains("matugen") => vec!["matugen".into()],
             _ => Vec::new(),
         }
@@ -732,7 +701,10 @@ impl Colors {
         let mut r = self.load();
         let mut report = self.leave_theme(&mut r)?;
         if r.installed_matugen && matugen().is_some() {
-            report.push("Matugen was installed for wallpaper colours: `sudo pacman -Rns matugen` removes it".into());
+            report.push(format!(
+                "Matugen was installed for wallpaper colours: {}",
+                crate::packages::remove_hint("matugen")
+            ));
         }
         Ok(report)
     }

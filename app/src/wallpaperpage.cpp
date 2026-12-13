@@ -114,7 +114,7 @@ WallpaperColors::WallpaperColors(OrigamiClient *client, QWidget *parent) : Card(
         QPointer<WallpaperColors> self(this);
         m_client->colorsLeftovers([self](const QStringList &left) {
             if (self && !left.isEmpty())
-                self->ask(tr("Matugen was installed for wallpaper colours and nothing else needs it. Remove it too? pacman "
+                self->ask(tr("Matugen was installed for wallpaper colours and nothing else needs it. Remove it too? Your package manager "
                              "asks for your password in a terminal."),
                           tr("Remove Matugen"), [self, left] {
                               if (self)
@@ -140,7 +140,7 @@ void WallpaperColors::pick(const QString &mode) {
         return;
     if (mode != "off" && !m_client->hasMatugen()) {
         m_wanted = mode;
-        ask(tr("Wallpaper colours need Matugen, which makes a palette from a picture. Install it? pacman asks for "
+        ask(tr("Wallpaper colours need Matugen, which makes a palette from a picture. Install it? Your package manager asks for "
                "your password in a terminal."),
             tr("Install Matugen"), [this] {
                 m_waiting = true;

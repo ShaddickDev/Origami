@@ -1895,6 +1895,35 @@ private slots:
         g_warnings = nullptr;
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
+
+    void packageManagerArgsMatchDistro() {
+        const QStringList pkgs = {QStringLiteral("matugen")};
+        const QStringList allTools = {QStringLiteral("pacman"), QStringLiteral("dnf"),
+                                      QStringLiteral("apt-get"), QStringLiteral("zypper")};
+
+        QCOMPARE(OrigamiClient::packageManagerArgs(pkgs, true, QStringLiteral("ID=omarchy\nID_LIKE=arch\n"), allTools),
+                 QStringList({"--", "sudo", "pacman", "-S", "--needed", "--asdeps", "--", "matugen"}));
+        QCOMPARE(OrigamiClient::packageManagerArgs(pkgs, false, QStringLiteral("ID=arch\n"), allTools),
+                 QStringList({"--", "sudo", "pacman", "-Rns", "--", "matugen"}));
+
+        QCOMPARE(OrigamiClient::packageManagerArgs(pkgs, true, QStringLiteral("ID=fedora\n"), allTools),
+                 QStringList({"--", "sudo", "dnf", "install", "--", "matugen"}));
+        QCOMPARE(OrigamiClient::packageManagerArgs(pkgs, false, QStringLiteral("ID=fedora\n"), allTools),
+                 QStringList({"--", "sudo", "dnf", "remove", "--", "matugen"}));
+
+        QCOMPARE(OrigamiClient::packageManagerArgs(pkgs, true, QStringLiteral("ID=ubuntu\nID_LIKE=debian\n"), allTools),
+                 QStringList({"--", "sudo", "apt-get", "install", "--mark-auto", "--", "matugen"}));
+        QCOMPARE(OrigamiClient::packageManagerArgs(pkgs, false, QStringLiteral("ID=debian\n"), allTools),
+                 QStringList({"--", "sudo", "apt-get", "remove", "--", "matugen"}));
+
+        QCOMPARE(OrigamiClient::packageManagerArgs(pkgs, true, QStringLiteral("ID=opensuse-tumbleweed\n"), allTools),
+                 QStringList({"--", "sudo", "zypper", "install", "--", "matugen"}));
+
+        // NixOS is declarative; unsafe package names are rejected.
+        QVERIFY(OrigamiClient::packageManagerArgs(pkgs, true, QStringLiteral("ID=nixos\n"), allTools).isEmpty());
+        QVERIFY(OrigamiClient::packageManagerArgs({QStringLiteral("-evil")}, true, QStringLiteral("ID=arch\n"), allTools)
+                    .isEmpty());
+    }
 };
 
 QTEST_MAIN(OrigamiTests)

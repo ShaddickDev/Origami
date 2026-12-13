@@ -29,6 +29,7 @@ mod native_bar;
 pub mod motion;
 pub mod moving;
 pub mod organiser;
+pub mod packages;
 pub mod palettes;
 pub mod service;
 pub mod session;

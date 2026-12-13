@@ -315,9 +315,14 @@ public:
     virtual void setShellAtLogin(const QString &id, bool on) = 0;
     // Packages installed for a shell that nothing else needs, then `done`.
     virtual void shellLeftovers(const QString &id, std::function<void(QStringList)> done) = 0;
-    // Installs (as dependencies) or removes packages with pacman in a
-    // terminal, where the user sees it and gives their password.
+    // Installs (as dependencies) or removes packages with the distro's package
+    // manager in a terminal, where the user sees it and gives their password.
     virtual void changePackages(const QStringList &packages, bool install) = 0;
+    // Builds the terminal command arguments for the host's package manager
+    // (`--`, `sudo`, `<pm>`, ...). Empty when unsupported (e.g. NixOS) or invalid.
+    static QStringList packageManagerArgs(const QStringList &packages, bool install,
+                                          const QString &osRelease = QString(),
+                                          const QStringList &availableTools = {});
     // origamid's Displays() JSON.
     static QList<Display> parseDisplays(const QByteArray &json, bool *ok = nullptr);
     const QList<Display> &displays() const { return m_displays; }

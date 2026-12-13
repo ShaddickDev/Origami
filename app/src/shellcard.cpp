@@ -128,7 +128,7 @@ ShellCard::ShellCard(OrigamiClient *client, const QString &id, QWidget *parent)
                 if (wasRemoving && !m_leftovers.isEmpty()) {
                     const QStringList left = std::exchange(m_leftovers, {});
                     ask(tr("%1 is gone. These packages were installed for it, and nothing else needs them: %2. "
-                           "Remove them too? pacman asks for your password in a terminal.")
+                           "Remove them too? Your package manager asks for your password in a terminal.")
                             .arg(s.name, left.join(QStringLiteral(", "))),
                         tr("Remove packages"), tr("Keep them"), [this, left] { m_client->changePackages(left, false); });
                 }
@@ -163,7 +163,7 @@ void ShellCard::install() {
         return;
     }
     const QStringList missing = s.missing;
-    ask(tr("%1 needs %n packages that aren't installed: %2. Install them first? pacman asks for your password in a "
+    ask(tr("%1 needs %n packages that aren't installed: %2. Install them first? Your package manager asks for your password in a "
            "terminal, then %1 is fetched and built.",
            "", int(missing.size()))
             .arg(s.name, missing.join(QStringLiteral(", "))),

@@ -9,7 +9,7 @@
 //! own folder; anything outside goes through the change log, or is a folder
 //! or line the recipe names as the shell's own.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -17,10 +17,11 @@ use std::process::{Command, Stdio};
 use serde::{Deserialize, Serialize};
 
 use crate::ctx::Ctx;
-use crate::desktop::{find_in_path, logged, run_quiet};
+use crate::desktop::{logged, run_quiet};
 use crate::error::{fail, At, Error, Result};
 use crate::fsx;
 use crate::module::Origami;
+use crate::packages::{self, PackageManager};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -67,9 +68,13 @@ pub struct Recipe {
     /// Cmake: the program to run, inside the prefix (bin/tide-island).
     /// Qml: the folder holding shell.qml, inside the source ("." for the top).
     pub run: String,
-    /// Packages it needs (Arch names).
+    /// Packages it needs (canonical/Arch names, mapped automatically on other distros).
     #[serde(default)]
     pub needs: Vec<String>,
+    /// Optional explicit per-distro package overrides keyed by distro family
+    /// (`arch`, `fedora`, `debian`, `opensuse`, `nix`).
+    #[serde(default)]
+    pub needs_by_distro: BTreeMap<String, Vec<String>>,
     /// Folders it keeps its own settings and caches in (~/.config/x).
     #[serde(default)]
     pub own: Vec<String>,
@@ -134,7 +139,28 @@ impl Recipe {
         if let Some(p) = r.needs.iter().find(|p| !valid_package(p)) {
             return fail(format!("{}: {p:?} isn't a package name", r.id));
         }
+        for pkgs in r.needs_by_distro.values() {
+            if let Some(p) = pkgs.iter().find(|p| !valid_package(p)) {
+                return fail(format!("{}: {p:?} isn't a package name", r.id));
+            }
+        }
         Ok(r)
+    }
+
+    /// Resolves the package list for the host distro.
+    pub fn resolved_needs(&self) -> Vec<String> {
+        if std::env::var_os("ORIGAMI_FAKE_PACKAGES").is_some()
+            && std::env::var_os("ORIGAMI_PKG_MANAGER").is_none()
+        {
+            return self.needs.clone();
+        }
+        let Some(pm) = PackageManager::detect() else {
+            return self.needs.clone();
+        };
+        if let Some(list) = self.needs_by_distro.get(pm.distro_key()) {
+            return list.clone();
+        }
+        packages::map_packages(pm, &self.needs)
     }
 
     /// Checks the folders and files it names are plain paths in the home.
@@ -201,50 +227,9 @@ fn recipe(id: &str) -> Result<Recipe> {
         .ok_or_else(|| Error(format!("there is no shell called {id:?}")))
 }
 
-/// Installed packages: pacman's, or a made-up list for tests.
+/// Installed packages for the host distro, or a made-up list for tests.
 fn installed_packages(names: &[String]) -> BTreeSet<String> {
-    if let Some(fake) = std::env::var_os("ORIGAMI_FAKE_PACKAGES") {
-        let fake = fake.to_string_lossy().into_owned();
-        return fake.split_whitespace().map(String::from).collect();
-    }
-    let Some(pacman) = find_in_path("pacman") else {
-        return BTreeSet::new();
-    };
-    names
-        .iter()
-        .filter(|n| {
-            Command::new(&pacman)
-                .args(["-Q", "--", n])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-        })
-        .cloned()
-        .collect()
-}
-
-/// Packages installed only as dependencies that nothing needs any more
-/// (`pacman -Qdtq`): the app installs a shell's missing packages that way, so
-/// once the shell is gone pacman itself says they're free to go. None when
-/// pacman can't say (or in tests).
-pub(crate) fn unneeded_packages() -> Option<BTreeSet<String>> {
-    if std::env::var_os("ORIGAMI_FAKE_PACKAGES").is_some() {
-        return None;
-    }
-    let pacman = find_in_path("pacman")?;
-    let out = Command::new(pacman)
-        .args(["-Qdtq"])
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    // pacman -Qdtq exits 1 when there are none.
-    Some(
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .map(String::from)
-            .collect(),
-    )
+    packages::installed_packages(names)
 }
 
 /// A shell Origami has installed.
@@ -364,11 +349,11 @@ impl Origami {
         recipes()
             .into_iter()
             .map(|r| {
-                let have = installed_packages(&r.needs);
+                let needs = r.resolved_needs();
+                let have = installed_packages(&needs);
                 let inst = reg.shells.iter().find(|s| s.id == r.id);
                 Offered {
-                    missing: r
-                        .needs
+                    missing: needs
                         .iter()
                         .filter(|n| !have.contains(*n))
                         .cloned()
@@ -384,7 +369,7 @@ impl Origami {
                     repo: r.repo,
                     commit: r.commit,
                     licence: r.licence,
-                    needs: r.needs,
+                    needs,
                 }
             })
             .collect()
@@ -403,8 +388,9 @@ impl Origami {
                 r.compositors.join(" or ")
             ));
         }
-        let have = installed_packages(&r.needs);
-        let missing: Vec<&String> = r.needs.iter().filter(|n| !have.contains(*n)).collect();
+        let needs = r.resolved_needs();
+        let have = installed_packages(&needs);
+        let missing: Vec<&String> = needs.iter().filter(|n| !have.contains(*n)).collect();
         if !missing.is_empty() {
             let list: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
             return fail(format!(
@@ -675,9 +661,9 @@ impl Origami {
             .iter()
             .filter(|s| s.id != id)
             .filter_map(|s| recipe(&s.id).ok())
-            .flat_map(|r| r.needs)
+            .flat_map(|r| r.resolved_needs())
             .collect();
-        let unneeded = unneeded_packages();
+        let unneeded = packages::unneeded_packages();
         entry
             .packages
             .iter()
