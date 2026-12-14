@@ -83,7 +83,7 @@ private:
 
 } // namespace
 
-// Live desktop preview: miniature wallpaper, Apple-style Liquid Glass island bar,
+// Live desktop preview: miniature wallpaper, Liquid glass island bar,
 // terminal window showing all ANSI colors, and a sample UI card.
 class ThemePreviewCanvas final : public QWidget {
 public:
@@ -620,7 +620,7 @@ void ThemeStudio::applyPreset(const QString &preset) {
         m_draft.colors["foreground"] = "#f5e9e2";
         m_draft.colors["accent"] = "#f59e0b";
     } else if (preset == "paper") {
-        m_draft.name = tr("Apple Paper");
+        m_draft.name = tr("Crisp Paper");
         m_draft.light = true;
         m_draft.colors["background"] = "#f5f6f8";
         m_draft.colors["foreground"] = "#181b22";

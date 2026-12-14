@@ -20,6 +20,7 @@ void Style::install(Theme *theme, Settings *settings) {
         disconnect(m_settings, nullptr, this, nullptr);
     m_theme = theme;
     m_settings = settings;
+    m_glassModuleEnabled = true;
     if (theme)
         connect(theme, &Theme::changed, this, &Style::changed);
     if (settings)
@@ -28,6 +29,33 @@ void Style::install(Theme *theme, Settings *settings) {
                 emit changed();
         });
     emit changed();
+}
+
+void Style::setGlassModuleEnabled(bool enabled) {
+    if (m_glassModuleEnabled == enabled)
+        return;
+    m_glassModuleEnabled = enabled;
+    emit changed();
+}
+
+bool Style::glassActive() const {
+    return m_glassModuleEnabled && m_settings && m_settings->boolValue("glass.enabled");
+}
+
+QString Style::glassStyle() const {
+    return m_settings ? m_settings->text("glass.style") : QStringLiteral("frosted");
+}
+
+int Style::glassOpacity() const {
+    return m_settings ? m_settings->intValue("glass.opacity") : 86;
+}
+
+int Style::glassTint() const {
+    return m_settings ? m_settings->intValue("glass.tint") : 28;
+}
+
+int Style::glassHighlights() const {
+    return m_settings ? m_settings->intValue("glass.highlights") : 60;
 }
 
 namespace {
@@ -83,6 +111,59 @@ bool Style::light() const {
     return m_theme->light() || relLuminance(ground()) > 0.42;
 }
 QColor Style::ground() const { return m_theme ? m_theme->background() : QColor("#0e0e10"); }
+
+QColor Style::windowGround() const {
+    const QColor base = ground();
+    if (!glassActive())
+        return base;
+    const QString st = glassStyle();
+    const qreal op = qBound<qreal>(0.40, glassOpacity() / 100.0, 1.0);
+    const qreal tint = qBound<qreal>(0.0, glassTint() / 100.0, 1.0);
+    if (st == "liquid") {
+        const QColor tinted = mix(base, light() ? QColor(248, 250, 252) : QColor(12, 16, 24), 0.10 + 0.24 * tint);
+        const qreal a = qBound<qreal>(0.46, op * 0.86 + tint * 0.14, 0.96);
+        return alpha(tinted, a);
+    }
+    if (st == "clear") {
+        return alpha(base, qBound<qreal>(0.40, op * 0.92, 0.98));
+    }
+    return alpha(base, op);
+}
+
+QColor Style::sidebarGround() const {
+    const QColor base = mix(ground(), Qt::black, light() ? 0.03 : 0.18);
+    if (!glassActive())
+        return base;
+    const qreal winA = windowGround().alphaF();
+    return alpha(base, qBound<qreal>(0.48, winA + 0.06, 0.98));
+}
+
+QColor Style::cardSurface() const {
+    const QColor p = paper();
+    if (!glassActive())
+        return p;
+    const QString st = glassStyle();
+    const qreal op = qBound<qreal>(0.40, glassOpacity() / 100.0, 1.0);
+    const qreal tint = qBound<qreal>(0.0, glassTint() / 100.0, 1.0);
+    if (st == "liquid") {
+        const QColor lift = mix(p, light() ? Qt::white : ink(), light() ? 0.20 : 0.04);
+        return alpha(lift, qBound<qreal>(0.42, op * 0.68 + tint * 0.18, 0.92));
+    }
+    if (st == "clear")
+        return alpha(p, qBound<qreal>(0.46, op * 0.78, 0.94));
+    return alpha(p, qBound<qreal>(0.50, op * 0.82, 0.95));
+}
+
+QColor Style::cardBorder() const {
+    if (!glassActive())
+        return line();
+    const QString st = glassStyle();
+    if (st == "liquid") {
+        const qreal shine = qBound<qreal>(0.0, glassHighlights() / 100.0, 1.0);
+        return alpha(light() ? QColor(255, 255, 255) : mix(ink(), Qt::white, 0.55), 0.12 + 0.18 * shine);
+    }
+    return alpha(ink(), light() ? 0.18 : 0.16);
+}
 QColor Style::ink() const {
     const QColor bg = ground();
     const QColor raw = m_theme ? m_theme->foreground() : QColor("#e6e6e9");

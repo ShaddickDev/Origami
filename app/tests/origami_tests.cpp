@@ -347,20 +347,46 @@ private slots:
 
     void dialDragLocksDirectionAndStopsOnRelease() {
         Dial dial;
-        dial.resize(150, 150);
+        dial.resize(220, 28);
+        dial.setRange(0, 100);
         dial.setValue(50);
-        QTest::mousePress(&dial, Qt::LeftButton, {}, {75, 105});
-        QTest::mouseMove(&dial, {75, 45});
+        // Track spans x=10..210 (200px). Clicking x=150 jumps straight to 70.
+        QTest::mousePress(&dial, Qt::LeftButton, {}, {150, 14});
+        QCOMPARE(dial.value(), 70);
+        QTest::mouseMove(&dial, {170, 14});
         QCOMPARE(dial.value(), 80);
-        QTest::mouseMove(&dial, {120, 45});
-        QTest::mouseRelease(&dial, Qt::LeftButton, {}, {120, 45});
+        QTest::mouseRelease(&dial, Qt::LeftButton, {}, {170, 14});
         QCOMPARE(dial.value(), 80);
-        QTest::mousePress(&dial, Qt::LeftButton, {}, {100, 75});
-        QMouseEvent fine(QEvent::MouseMove, QPointF(50, 75), QPointF(50, 75),
+        // Shift drag applies 5x fine precision relative to the press point.
+        QTest::mousePress(&dial, Qt::LeftButton, Qt::ShiftModifier, {170, 14});
+        QMouseEvent fine(QEvent::MouseMove, QPointF(120, 14), QPointF(120, 14),
                          Qt::NoButton, Qt::LeftButton, Qt::ShiftModifier);
         QCoreApplication::sendEvent(&dial, &fine);
-        QTest::mouseRelease(&dial, Qt::LeftButton, {}, {50, 75});
+        QTest::mouseRelease(&dial, Qt::LeftButton, Qt::ShiftModifier, {120, 14});
         QCOMPARE(dial.value(), 75);
+    }
+
+    void styleReflectsGlassThemeLive() {
+        Style &st = Style::get();
+        QSignalSpy changed(&st, &Style::changed);
+        st.setGlassModuleEnabled(true);
+        m_settings->set("glass.enabled", true);
+        m_settings->set("glass.style", "liquid");
+        m_settings->set("glass.opacity", 82);
+        QVERIFY(st.glassActive());
+        QVERIFY(st.windowGround().alpha() < 255);
+        QVERIFY(st.cardSurface().alpha() < 255);
+        const int before = changed.count();
+        m_settings->set("glass.enabled", false);
+        QVERIFY(changed.count() > before);
+        QVERIFY(!st.glassActive());
+        QCOMPARE(st.windowGround().alpha(), 255);
+        QCOMPARE(st.cardSurface().alpha(), 255);
+        m_settings->set("glass.enabled", true);
+        st.setGlassModuleEnabled(false);
+        QVERIFY(!st.glassActive());
+        QCOMPARE(st.windowGround().alpha(), 255);
+        st.setGlassModuleEnabled(true);
     }
 
     void dialTurnsWithKeysAndWheel() {

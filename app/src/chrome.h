@@ -54,7 +54,7 @@ private:
     FoldSwitch *m_fold;
 };
 
-// A dial with its name underneath.
+// A horizontal slider with its label and live value readout.
 class DialCard : public QWidget {
     Q_OBJECT
 
@@ -64,6 +64,7 @@ public:
 
 private:
     Dial *m_dial;
+    Ink *m_reading;
 };
 
 // Switches pages by folding the old one away from its top edge.

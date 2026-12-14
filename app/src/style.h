@@ -25,8 +25,13 @@ public:
     static Style &get();
     // Called once by the app (and by tests); until then a fallback palette.
     void install(Theme *theme, Settings *settings);
+    void setGlassModuleEnabled(bool enabled);
 
     QColor ground() const;
+    QColor windowGround() const;
+    QColor sidebarGround() const;
+    QColor cardSurface() const;
+    QColor cardBorder() const;
     QColor paper() const;
     QColor paperHi() const;
     QColor ink() const;
@@ -38,6 +43,12 @@ public:
     QColor danger() const;
     QColor spectrum(int i) const;
     bool light() const;
+
+    bool glassActive() const;
+    QString glassStyle() const;
+    int glassOpacity() const;
+    int glassTint() const;
+    int glassHighlights() const;
 
     // Hyprland's rounding, so corners match the windows; small things cap at 4.
     qreal radius() const;
@@ -65,4 +76,5 @@ private:
 
     Theme *m_theme = nullptr;
     Settings *m_settings = nullptr;
+    bool m_glassModuleEnabled = true;
 };

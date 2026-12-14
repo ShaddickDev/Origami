@@ -2,8 +2,10 @@
 
 #include <QEvent>
 #include <QHBoxLayout>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QResizeEvent>
 #include <QVBoxLayout>
 
@@ -41,19 +43,46 @@ void Card::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QRectF r = QRectF(rect()).adjusted(4, 3, -4, -6);
-    st.shadow(p, r, st.radius(), 0.12);
-    p.setPen(QPen(st.line(), 1));
-    p.setBrush(st.paper());
-    p.drawRoundedRect(r, st.radius(), st.radius());
+    const qreal rad = st.radius();
+    st.shadow(p, r, rad, st.glassActive() ? 0.16 : 0.12);
+    p.setPen(Qt::NoPen);
+    p.setBrush(st.cardSurface());
+    p.drawRoundedRect(r, rad, rad);
+    if (st.glassActive() && st.glassStyle() == "liquid") {
+        const qreal shine = qBound<qreal>(0.0, st.glassHighlights() / 100.0, 1.0);
+        // Subtle live liquid top sheen and crisp opposing rim catchlight.
+        QPainterPath clip;
+        clip.addRoundedRect(r, rad, rad);
+        p.save();
+        p.setClipPath(clip);
+        QLinearGradient sheen(r.topLeft(), QPointF(r.left(), r.top() + qMin<qreal>(r.height() * 0.55, 64.0)));
+        sheen.setColorAt(0.0, QColor(255, 255, 255, int((st.light() ? 38 : 18) * (0.35 + 0.65 * shine))));
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+        p.fillRect(r, sheen);
+        p.restore();
+        QLinearGradient rim(r.topLeft(), r.bottomRight());
+        rim.setColorAt(0.0, QColor(255, 255, 255, int((st.light() ? 150 : 95) * (0.30 + 0.70 * shine))));
+        rim.setColorAt(0.45, st.cardBorder());
+        rim.setColorAt(1.0, QColor(255, 255, 255, int((st.light() ? 90 : 52) * (0.30 + 0.70 * shine))));
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QBrush(rim), 1.0));
+        p.drawRoundedRect(r, rad, rad);
+    } else {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(st.cardBorder(), 1.0));
+        p.drawRoundedRect(r, rad, rad);
+    }
 }
 
 FoldRow::FoldRow(const QString &title, const QString &detail, QWidget *parent) : Card(parent) {
     auto *row = new QHBoxLayout(this);
-    row->setContentsMargins(22, 14, 14, 16);
+    row->setContentsMargins(20, 12, 16, 14);
+    row->setSpacing(14);
     auto *words = new QVBoxLayout;
-    words->setSpacing(3);
-    words->addWidget(new Ink(title, 15, QFont::DemiBold));
-    words->addWidget(new Ink(detail, 13, QFont::Normal, Ink::Soft));
+    words->setSpacing(2);
+    words->addWidget(new Ink(title, 14, QFont::DemiBold));
+    if (!detail.isEmpty())
+        words->addWidget(new Ink(detail, 12, QFont::Normal, Ink::Soft));
     row->addLayout(words, 1);
     m_fold = new FoldSwitch(this);
     m_fold->setAccessibleName(title);
@@ -68,15 +97,25 @@ void FoldRow::mouseReleaseEvent(QMouseEvent *event) {
 
 DialCard::DialCard(const QString &title, QWidget *parent) : QWidget(parent) {
     auto *col = new QVBoxLayout(this);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(2);
+    col->setContentsMargins(2, 4, 2, 4);
+    col->setSpacing(4);
+    auto *top = new QHBoxLayout;
+    top->setContentsMargins(0, 0, 0, 0);
+    top->setSpacing(8);
+    top->addWidget(new Ink(title, 13, QFont::DemiBold));
+    top->addStretch();
+    m_reading = new Ink({}, 13, QFont::DemiBold, Ink::Soft);
+    top->addWidget(m_reading);
+    col->addLayout(top);
     m_dial = new Dial(this);
     m_dial->setAccessibleName(title);
-    m_dial->setMinimumSize(132, 132);
-    col->addWidget(m_dial, 1);
-    auto *label = new Ink(title, 13, QFont::DemiBold, Ink::Soft);
-    label->setAlignment(Qt::AlignHCenter);
-    col->addWidget(label);
+    col->addWidget(m_dial);
+    const auto syncText = [this] {
+        m_reading->setText(QLocale().toString(m_dial->value()) + m_dial->unit());
+    };
+    syncText();
+    connect(m_dial, &Dial::displayChanged, this, syncText);
+    connect(m_dial, &Dial::valueChanged, this, syncText);
 }
 
 // The old page, fading cleanly out over the new one.
@@ -298,9 +337,9 @@ void HelpOverlay::paintEvent(QPaintEvent *) {
         {tr("1 – 9"), tr("Go to a page")},
         {tr("Ctrl + Page Up / Down"), tr("Previous or next page")},
         {tr("Tab"), tr("Move between controls")},
-        {tr("Space or Enter"), tr("Fold a switch, press a button")},
-        {tr("Arrow keys"), tr("Turn a dial, pick a card, move the bar")},
-        {tr("Page Up / Down"), tr("Turn a dial a long way")},
+        {tr("Space or Enter"), tr("Toggle a switch, press a button")},
+        {tr("Arrow keys"), tr("Adjust a slider, pick a card, move the bar")},
+        {tr("Page Up / Down"), tr("Move a slider a long way")},
         {tr("Ctrl + Z"), tr("Undo")},
         {tr("Ctrl + Shift + Z"), tr("Redo")},
         {tr("Ctrl + K or /"), tr("Spotlight: search apps, frames, themes and pages")},

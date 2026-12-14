@@ -405,13 +405,14 @@ void GlassPreview::paintEvent(QPaintEvent *) {
         }
         p.drawImage(QRectF(rect()), m_blurred);
         if (m_style == "liquid" && m_bend > 0) {
-            // Apple Liquid Glass meniscus: outer bevel magnifies the sharp backdrop
-            // while the flat body stays smoothly frosted, with subtle prism dispersion.
+            // Refined liquid meniscus: subtle outer bevel refraction while the
+            // interior stays flat, evenly frosted, and sharp.
             const QPointF c = g.center();
-            const int bands = qBound(8, m_depth, 24);
+            const qreal rimDepth = qBound<qreal>(6.0, m_depth * 0.65, 20.0);
+            const int bands = qBound(6, int(rimDepth), 16);
             QPainterPath outer = glass;
             for (int i = 0; i < bands; ++i) {
-                const qreal inset = (i + 1.0) * (m_depth / qreal(bands));
+                const qreal inset = (i + 1.0) * (rimDepth / qreal(bands));
                 const qreal r = qMax(1.0, rad + 4 - inset);
                 QPainterPath inner;
                 inner.addRoundedRect(g.adjusted(inset, inset, -inset, -inset), r, r);
@@ -419,40 +420,40 @@ void GlassPreview::paintEvent(QPaintEvent *) {
                 band.addPath(inner);
                 const qreal u = 1.0 - i / qreal(bands); // 1 at rim, 0 at inner join
                 const qreal curve = u * u * u;
-                const qreal zoom = 1.0 + m_bend * 0.24 * curve;
+                const qreal zoom = 1.0 + m_bend * 0.14 * curve;
                 p.save();
                 p.setClipPath(band, Qt::IntersectClip);
                 p.translate(c);
                 p.scale(zoom, zoom);
                 p.translate(-c);
                 p.drawImage(QRectF(rect()), m_blurred);
-                // Crisp sharp backdrop shines through the steep meniscus edge
-                p.setOpacity(qBound(0.0, 0.72 * u * u, 0.78));
+                // Crisp backdrop glint along the curved outer bevel
+                p.setOpacity(qBound(0.0, 0.48 * u * u, 0.55));
                 p.drawImage(QRectF(rect()), back);
-                if (m_dispersion > 0.05 && i < 4) {
-                    p.setOpacity(0.16 * m_dispersion * u);
-                    p.translate(1.2 * m_dispersion, 0.0);
-                    p.fillRect(g, QColor(255, 90, 120, 48));
-                    p.translate(-2.4 * m_dispersion, 0.0);
-                    p.fillRect(g, QColor(80, 170, 255, 48));
+                if (m_dispersion > 0.05 && i < 3) {
+                    p.setOpacity(0.10 * m_dispersion * u);
+                    p.translate(0.9 * m_dispersion, 0.0);
+                    p.fillRect(g, QColor(255, 90, 120, 40));
+                    p.translate(-1.8 * m_dispersion, 0.0);
+                    p.fillRect(g, QColor(80, 170, 255, 40));
                 }
                 p.restore();
                 outer = inner;
             }
         }
-        const qreal tintA = m_style == "liquid" ? qBound(0.06, (m_opacity / 100.0) * 0.45 + m_tint * 0.32, 0.85)
+        const qreal tintA = m_style == "liquid" ? qBound(0.18, (m_opacity / 100.0) * 0.62 + m_tint * 0.28, 0.90)
                                                 : m_opacity / 100.0;
         p.fillRect(g, Style::alpha(st.ground(), tintA));
         if (m_style == "liquid") {
-            // Subtle white crystalline tint & dual-corner opposing specular catchlights
-            p.fillRect(g, QColor(255, 255, 255, int(14 + 44 * m_tint)));
-            QRadialGradient topLeft(g.topLeft() + QPointF(g.width() * 0.14, g.height() * 0.12), g.width() * 0.55);
-            topLeft.setColorAt(0, QColor(255, 255, 255, int(105 * m_shine)));
-            topLeft.setColorAt(0.45, QColor(255, 255, 255, int(24 * m_shine)));
+            // Subtle crystalline sheen & restrained opposing specular catchlights
+            p.fillRect(g, QColor(255, 255, 255, int(6 + 22 * m_tint)));
+            QRadialGradient topLeft(g.topLeft() + QPointF(g.width() * 0.14, g.height() * 0.12), g.width() * 0.48);
+            topLeft.setColorAt(0, QColor(255, 255, 255, int(64 * m_shine)));
+            topLeft.setColorAt(0.45, QColor(255, 255, 255, int(14 * m_shine)));
             topLeft.setColorAt(1, QColor(255, 255, 255, 0));
             p.fillRect(g, topLeft);
-            QRadialGradient botRight(g.bottomRight() - QPointF(g.width() * 0.12, g.height() * 0.12), g.width() * 0.42);
-            botRight.setColorAt(0, QColor(255, 255, 255, int(52 * m_shine)));
+            QRadialGradient botRight(g.bottomRight() - QPointF(g.width() * 0.12, g.height() * 0.12), g.width() * 0.36);
+            botRight.setColorAt(0, QColor(255, 255, 255, int(30 * m_shine)));
             botRight.setColorAt(1, QColor(255, 255, 255, 0));
             p.fillRect(g, botRight);
         }
