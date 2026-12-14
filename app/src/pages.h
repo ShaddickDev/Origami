@@ -21,6 +21,10 @@ public:
     static QWidget *desktop(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *shortcuts(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *apps(OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
+#ifdef ORIGAMI_DEV_BUILD
+    static QWidget *aiPrompter(OrigamiClient *client, const std::function<void(const QString &, bool)> &say,
+                               const std::function<void()> &reloadSettings);
+#endif
     static QWidget *lock(Settings *settings, OrigamiClient *client);
     static QWidget *general(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say, const std::function<void()> &disable);
     // Sub-tab navigation on tabbed category pages.

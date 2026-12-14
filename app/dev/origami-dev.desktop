@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Origami Dev
+Comment=Personal Origami development build with context-aware AI Prompter
+Exec=origami-dev
+Icon=origami
+Categories=Settings;DesktopSettings;Development;
+StartupWMClass=origami-dev

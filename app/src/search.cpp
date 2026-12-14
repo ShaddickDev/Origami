@@ -360,6 +360,9 @@ QList<Hit> Search::pages() {
         {"spotlight", tr("Spotlight"), tr("Search & keys · Search key, prefixes and placement")},
         {"shortcuts", tr("Shortcuts"), tr("Search & keys · Remap Origami and desktop shortcuts")},
         {"apps", tr("Apps"), tr("System · Bulk remove installed apps, Flatpaks and webapps")},
+#ifdef ORIGAMI_DEV_BUILD
+        {"ai", QStringLiteral("AI Prompter"), QStringLiteral("Dev · Context-aware multi-model AI assistant")},
+#endif
         {"lock", tr("Lock & Login"), tr("System · Lock screen styles and login screen")},
         {"advanced", tr("Advanced"), tr("Preferences · Disable or uninstall Origami")},
         {"general", tr("Preferences"), tr("System · Profiles, custom shells and interface")},
