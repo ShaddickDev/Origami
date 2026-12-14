@@ -5,10 +5,10 @@ use crate::{
     error::{fail, At, Result},
     ledger::Store,
 };
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use std::{fs, path::Path};
 
-pub const REVISION: &str = "0.5.0";
+pub const REVISION: &str = "0.8.0";
 
 pub fn revision_fingerprint() -> String {
     let upstream = fs::read_to_string("/usr/share/omarchy/shell/plugins/bar/Bar.qml").unwrap_or_default();
@@ -18,23 +18,58 @@ pub fn revision_fingerprint() -> String {
 const SETTINGS: &str = r##"
   readonly property var foldMedia: shell && typeof shell.firstPartyServiceFor === "function"
       ? shell.firstPartyServiceFor("omarchy.media") : null
+  readonly property var foldNotifications: shell && typeof shell.firstPartyServiceFor === "function"
+      ? shell.firstPartyServiceFor("omarchy.notifications") : null
+  readonly property var foldNightlight: shell && typeof shell.firstPartyServiceFor === "function"
+      ? shell.firstPartyServiceFor("omarchy.nightlight") : null
+  readonly property var foldIdle: shell && typeof shell.firstPartyServiceFor === "function"
+      ? shell.firstPartyServiceFor("omarchy.idle") : null
+  readonly property bool foldDnd: !!foldNotifications?.doNotDisturb
+  readonly property bool foldNightlightOn: !!foldNightlight?.enabled
+  readonly property bool foldStayAwake: !!foldIdle?.stayAwake
+  function foldToggleDnd() {
+    if (foldNotifications && typeof foldNotifications.setDoNotDisturb === "function")
+      foldNotifications.setDoNotDisturb(!foldNotifications.doNotDisturb)
+    else
+      Quickshell.execDetached(["omarchy-toggle-notification-silencing"])
+  }
+  function foldToggleNightlight() {
+    if (foldNightlight && typeof foldNightlight.setNightlight === "function")
+      foldNightlight.setNightlight(!foldNightlight.enabled)
+    else
+      Quickshell.execDetached(["omarchy-toggle-nightlight"])
+  }
+  function foldToggleIdle() {
+    if (foldIdle && typeof foldIdle.setIdleEnabled === "function")
+      foldIdle.setIdleEnabled(foldIdle.stayAwake)
+    else
+      Quickshell.execDetached(["omarchy-toggle-idle"])
+  }
+  readonly property bool foldBarReady: root.shell !== null && root.barWidgetRegistry !== fallbackBarWidgetRegistry && !!root.barConfig && typeof root.barConfig.layout === "object"
+  onFoldBarReadyChanged: if (foldBarReady) applyBarConfig()
   readonly property var foldSink: foldShape === "island" ? Pipewire.defaultAudioSink : null
   PwObjectTracker { objects: root.foldSink ? [root.foldSink] : [] }
   readonly property int foldVolume: foldSink?.audio ? Math.round(foldSink.audio.volume * 100) : -1
   readonly property bool foldMuted: !!foldSink?.audio?.muted
-  property string foldShape: "strip"
-  property bool foldHide: false
-  property int foldGap: 6
-  property int foldThickness: 0
-  property int foldWidthPct: 100
-  property int foldRoundness: 100
-  property real foldIslandOffset: 0.5
-  property bool foldClock24h: true
-  property bool foldActivities: true
-  property bool foldGlass: true
-  property string foldGlassStyle: "frosted"
-  property real foldGlassOpacity: 0.78
-  property real foldHighlights: 0.85
+  property string foldShape: __FOLD_SHAPE__
+  property bool foldAutoHide: __FOLD_HIDE__
+  readonly property bool foldHide: foldAutoHide || (foldShape === "island" && foldIslandAction === "hide")
+  property int foldGap: __FOLD_GAP__
+  property int foldThickness: __FOLD_THICKNESS__
+  property int foldWidthPct: __FOLD_WIDTH_PCT__
+  property int foldRoundness: __FOLD_ROUNDNESS__
+  property int foldRounding: __FOLD_ROUNDING__
+  property string foldMotion: __FOLD_MOTION__
+  property real foldIslandOffset: __FOLD_ISLAND_OFFSET__
+  property int foldIslandCurve: __FOLD_ISLAND_CURVE__
+  property int foldIslandRadius: __FOLD_ISLAND_RADIUS__
+  property string foldIslandAction: __FOLD_ISLAND_ACTION__
+  property bool foldClock24h: __FOLD_CLOCK24H__
+  property bool foldActivities: __FOLD_ACTIVITIES__
+  property bool foldGlass: __FOLD_GLASS__
+  property string foldGlassStyle: __FOLD_GLASS_STYLE__
+  property real foldGlassOpacity: __FOLD_GLASS_OPACITY__
+  property real foldHighlights: __FOLD_HIGHLIGHTS__
   // Live drag/resize state (Omagami-style zero-jitter direct mouse control)
   property bool foldResizing: false
   property int foldLiveThickness: 0
@@ -57,22 +92,114 @@ const SETTINGS: &str = r##"
     if (ratio >= minRatio) return fg
     return lb > 0.40 ? "#0d1017" : "#f8fafc"
   }
+  // Unified Noctalia-style single-path S-curve Notch/Island renderer (zero separate edge seams).
+  function foldDrawNotch(ctx, edge, bodyW, bodyH, curvePx, outerR, fillColor, liquidGlass, highlights) {
+    ctx.reset()
+    const horiz = (edge === "top" || edge === "bottom")
+    const c = Math.max(0, Math.min(curvePx, horiz ? Math.floor(bodyW * 0.45) : Math.floor(bodyH * 0.45)))
+    const r = Math.max(0, Math.min(outerR, horiz ? Math.min(bodyH - 1, bodyW / 2) : Math.min(bodyW - 1, bodyH / 2)))
+    const sc = horiz ? Math.min(c, Math.max(0, bodyH - r)) : Math.min(c, Math.max(0, bodyW - r))
+
+    function traceOpen() {
+      ctx.beginPath()
+      if (edge === "top") {
+        ctx.moveTo(0, 0)
+        if (c > 0 && sc > 0) ctx.bezierCurveTo(c * 0.58, 0, c, sc * 0.42, c, sc)
+        else ctx.lineTo(c, 0)
+        ctx.lineTo(c, bodyH - r)
+        if (r > 0) ctx.quadraticCurveTo(c, bodyH, c + r, bodyH)
+        ctx.lineTo(c + bodyW - r, bodyH)
+        if (r > 0) ctx.quadraticCurveTo(c + bodyW, bodyH, c + bodyW, bodyH - r)
+        ctx.lineTo(c + bodyW, sc)
+        if (c > 0 && sc > 0) ctx.bezierCurveTo(c + bodyW, sc * 0.42, c + bodyW + c * 0.42, 0, bodyW + 2 * c, 0)
+        else ctx.lineTo(bodyW + 2 * c, 0)
+      } else if (edge === "bottom") {
+        ctx.moveTo(0, bodyH)
+        if (c > 0 && sc > 0) ctx.bezierCurveTo(c * 0.58, bodyH, c, bodyH - sc * 0.42, c, bodyH - sc)
+        else ctx.lineTo(c, bodyH)
+        ctx.lineTo(c, r)
+        if (r > 0) ctx.quadraticCurveTo(c, 0, c + r, 0)
+        ctx.lineTo(c + bodyW - r, 0)
+        if (r > 0) ctx.quadraticCurveTo(c + bodyW, 0, c + bodyW, r)
+        ctx.lineTo(c + bodyW, bodyH - sc)
+        if (c > 0 && sc > 0) ctx.bezierCurveTo(c + bodyW, bodyH - sc * 0.42, c + bodyW + c * 0.42, bodyH, bodyW + 2 * c, bodyH)
+        else ctx.lineTo(bodyW + 2 * c, bodyH)
+      } else if (edge === "left") {
+        ctx.moveTo(0, 0)
+        if (c > 0 && sc > 0) ctx.bezierCurveTo(0, c * 0.58, sc * 0.42, c, sc, c)
+        else ctx.lineTo(0, c)
+        ctx.lineTo(bodyW - r, c)
+        if (r > 0) ctx.quadraticCurveTo(bodyW, c, bodyW, c + r)
+        ctx.lineTo(bodyW, c + bodyH - r)
+        if (r > 0) ctx.quadraticCurveTo(bodyW, c + bodyH, bodyW - r, c + bodyH)
+        ctx.lineTo(sc, c + bodyH)
+        if (c > 0 && sc > 0) ctx.bezierCurveTo(sc * 0.42, c + bodyH, 0, c + bodyH + c * 0.42, 0, bodyH + 2 * c)
+        else ctx.lineTo(0, bodyH + 2 * c)
+      } else {
+        ctx.moveTo(bodyW, 0)
+        if (c > 0 && sc > 0) ctx.bezierCurveTo(bodyW, c * 0.58, bodyW - sc * 0.42, c, bodyW - sc, c)
+        else ctx.lineTo(bodyW, c)
+        ctx.lineTo(r, c)
+        if (r > 0) ctx.quadraticCurveTo(0, c, 0, c + r)
+        ctx.lineTo(0, c + bodyH - r)
+        if (r > 0) ctx.quadraticCurveTo(0, c + bodyH, r, c + bodyH)
+        ctx.lineTo(bodyW - sc, c + bodyH)
+        if (c > 0 && sc > 0) ctx.bezierCurveTo(bodyW - sc * 0.42, c + bodyH, bodyW, c + bodyH + c * 0.42, bodyW, bodyH + 2 * c)
+        else ctx.lineTo(bodyW, bodyH + 2 * c)
+      }
+    }
+
+    // 1. Unified closed fill + optional clipped Liquid Glass sheen
+    ctx.save()
+    traceOpen()
+    ctx.closePath()
+    ctx.fillStyle = fillColor
+    ctx.fill()
+    if (liquidGlass) {
+      ctx.clip()
+      const grad = horiz
+          ? ctx.createLinearGradient(0, edge === "top" ? 0 : bodyH, 0, edge === "top" ? bodyH : 0)
+          : ctx.createLinearGradient(edge === "left" ? 0 : bodyW, 0, edge === "left" ? bodyW : 0, 0)
+      grad.addColorStop(0.0, "rgba(255,255,255," + (0.06 + 0.07 * highlights).toFixed(3) + ")")
+      grad.addColorStop(0.45, "rgba(255,255,255,0)")
+      grad.addColorStop(1.0, "rgba(255,255,255," + (0.04 * highlights).toFixed(3) + ")")
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, horiz ? bodyW + 2 * c : bodyW, horiz ? bodyH : bodyH + 2 * c)
+    }
+    ctx.restore()
+
+    // 2. Single continuous hairline stroke along ONLY the outer curve (never along bezel, never vertical seams)
+    if (liquidGlass) {
+      ctx.save()
+      traceOpen()
+      ctx.strokeStyle = "rgba(255,255,255," + (0.14 + 0.20 * highlights).toFixed(3) + ")"
+      ctx.lineWidth = 1.0
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
   FileView {
     id: foldSettingsFile
     path: (Quickshell.env("XDG_CONFIG_HOME") || root.home + "/.config") + "/origami/settings.json"
     watchChanges: true
     printErrors: false
+    Component.onCompleted: reload()
     onFileChanged: reload()
     onLoaded: {
       try {
         const settings = JSON.parse(text())
         root.foldShape = settings["bar.style"] || "strip"
-        root.foldHide = settings["bar.autohide"] === true
+        root.foldAutoHide = settings["bar.autohide"] === true
         root.foldGap = typeof settings["bar.gap"] === "number" ? Math.max(0, Math.min(24, Math.round(settings["bar.gap"]))) : 6
         root.foldThickness = typeof settings["bar.thickness"] === "number" ? (settings["bar.thickness"] > 0 ? Math.max(24, Math.min(80, Math.round(settings["bar.thickness"]))) : 0) : 0
         root.foldWidthPct = typeof settings["bar.width"] === "number" ? Math.max(15, Math.min(100, Math.round(settings["bar.width"]))) : 100
         root.foldRoundness = typeof settings["bar.roundness"] === "number" ? Math.max(0, Math.min(100, Math.round(settings["bar.roundness"]))) : 100
+        root.foldRounding = typeof settings["frames.rounding"] === "number" ? Math.max(0, Math.min(30, Math.round(settings["frames.rounding"]))) : 0
+        root.foldMotion = typeof settings["interface.motion"] === "string" ? settings["interface.motion"] : "full"
         root.foldIslandOffset = typeof settings["bar.islandOffset"] === "number" ? Math.max(0.0, Math.min(1.0, settings["bar.islandOffset"] / 100.0)) : 0.5
+        root.foldIslandCurve = typeof settings["bar.islandCurve"] === "number" ? Math.max(0, Math.min(36, Math.round(settings["bar.islandCurve"]))) : 16
+        root.foldIslandRadius = typeof settings["bar.islandRadius"] === "number" ? Math.max(0, Math.min(32, Math.round(settings["bar.islandRadius"]))) : 16
+        root.foldIslandAction = typeof settings["bar.islandAction"] === "string" ? settings["bar.islandAction"] : "click"
         root.foldClock24h = settings["bar.clock24h"] !== false
         root.foldActivities = settings["bar.islandActivities"] !== false
         root.foldGlass = settings["glass.enabled"] !== false
@@ -100,8 +227,9 @@ const REVEAL: &str = r#"
     Region { id: foldInput; item: foldPill }
     property bool foldRevealed: false
     property bool foldPanelOpen: false
+    property bool foldMorphActive: false
     property int foldFrozenReserve: 0
-    readonly property bool foldHeld: foldHover.hovered || foldPanelOpen || dragActive || root.foldResizing || root.foldDraggingBar || !!root.activePopout
+    readonly property bool foldHeld: foldHover.hovered || foldPanelOpen || foldMorphActive || dragActive || root.foldResizing || root.foldDraggingBar || !!root.activePopout
     onFoldHeldChanged: {
       if (foldHeld) { foldDelay.stop(); foldRevealed = true }
       else foldDelay.restart()
@@ -281,7 +409,63 @@ const INTERACTIVE_HANDLES: &str = r#"
       }
 "#;
 
-fn style(source: &str) -> String {
+fn baked_settings(s: &Map<String, Value>) -> String {
+    let shape = match s.get("bar.style").and_then(Value::as_str) {
+        Some(v @ ("strip" | "island" | "floating")) => v,
+        _ => "strip",
+    };
+    let hide = s.get("bar.autohide").and_then(Value::as_bool).unwrap_or(false);
+    let gap = s.get("bar.gap").and_then(Value::as_i64).unwrap_or(6).clamp(0, 24);
+    let thickness = match s.get("bar.thickness").and_then(Value::as_i64) {
+        Some(n) if n > 0 => n.clamp(24, 80),
+        _ => 0,
+    };
+    let width_pct = s.get("bar.width").and_then(Value::as_i64).unwrap_or(100).clamp(15, 100);
+    let roundness = s.get("bar.roundness").and_then(Value::as_i64).unwrap_or(100).clamp(0, 100);
+    let rounding = s.get("frames.rounding").and_then(Value::as_i64).unwrap_or(0).clamp(0, 30);
+    let motion = match s.get("interface.motion").and_then(Value::as_str) {
+        Some(v @ ("full" | "reduced" | "off")) => v,
+        _ => "full",
+    };
+    let island_offset = (s.get("bar.islandOffset").and_then(Value::as_f64).unwrap_or(50.0) / 100.0).clamp(0.0, 1.0);
+    let island_curve = s.get("bar.islandCurve").and_then(Value::as_i64).unwrap_or(16).clamp(0, 36);
+    let island_radius = s.get("bar.islandRadius").and_then(Value::as_i64).unwrap_or(16).clamp(0, 32);
+    let island_action = match s.get("bar.islandAction").and_then(Value::as_str) {
+        Some(v @ ("click" | "hover" | "hide")) => v,
+        _ => "click",
+    };
+    let clock24h = s.get("bar.clock24h").and_then(Value::as_bool).unwrap_or(true);
+    let activities = s.get("bar.islandActivities").and_then(Value::as_bool).unwrap_or(true);
+    let glass = s.get("glass.enabled").and_then(Value::as_bool).unwrap_or(true);
+    let glass_style = match s.get("glass.style").and_then(Value::as_str) {
+        Some(v @ ("frosted" | "liquid" | "clear")) => v,
+        _ => "frosted",
+    };
+    let glass_opacity = (s.get("glass.opacity").and_then(Value::as_f64).unwrap_or(78.0) / 100.0).clamp(0.2, 1.0);
+    let highlights = (s.get("glass.highlights").and_then(Value::as_f64).unwrap_or(85.0) / 100.0).clamp(0.0, 1.0);
+
+    SETTINGS
+        .replace("__FOLD_SHAPE__", &format!("\"{shape}\""))
+        .replace("__FOLD_HIDE__", if hide { "true" } else { "false" })
+        .replace("__FOLD_GAP__", &gap.to_string())
+        .replace("__FOLD_THICKNESS__", &thickness.to_string())
+        .replace("__FOLD_WIDTH_PCT__", &width_pct.to_string())
+        .replace("__FOLD_ROUNDNESS__", &roundness.to_string())
+        .replace("__FOLD_ROUNDING__", &rounding.to_string())
+        .replace("__FOLD_MOTION__", &format!("\"{motion}\""))
+        .replace("__FOLD_ISLAND_OFFSET__", &format!("{island_offset:.3}"))
+        .replace("__FOLD_ISLAND_CURVE__", &island_curve.to_string())
+        .replace("__FOLD_ISLAND_RADIUS__", &island_radius.to_string())
+        .replace("__FOLD_ISLAND_ACTION__", &format!("\"{island_action}\""))
+        .replace("__FOLD_CLOCK24H__", if clock24h { "true" } else { "false" })
+        .replace("__FOLD_ACTIVITIES__", if activities { "true" } else { "false" })
+        .replace("__FOLD_GLASS__", if glass { "true" } else { "false" })
+        .replace("__FOLD_GLASS_STYLE__", &format!("\"{glass_style}\""))
+        .replace("__FOLD_GLASS_OPACITY__", &format!("{glass_opacity:.3}"))
+        .replace("__FOLD_HIGHLIGHTS__", &format!("{highlights:.3}"))
+}
+
+fn style(source: &str, settings: &Map<String, Value>) -> String {
     let loader = "sourceComponent: root.vertical ? verticalBar : horizontalBar";
     let mask = "mask: underFullscreen && !dragActive ? noInputRegion : null";
     if ![loader, mask, "id: barStrip", "id: barWindow", "id: root"]
@@ -290,15 +474,22 @@ fn style(source: &str) -> String {
     {
         return source.to_owned();
     }
+    let settings_block = baked_settings(settings);
     let mut qml = format!("import Quickshell.Services.Pipewire\n{source}")
         .replacen(
             "readonly property int barSize: vertical ? Style.bar.sizeVertical : Style.bar.sizeHorizontal",
             "readonly property int barSize: root.foldLiveThickness > 0 ? root.foldLiveThickness : (root.foldThickness > 0 ? root.foldThickness : (vertical ? Style.bar.sizeVertical : Style.bar.sizeHorizontal))",
             1,
         )
+        .replacen(
+            "opacity: barWindow.settle === \"\" && !barWindow.resizeDue ? 1 : 0",
+            "opacity: root.foldBarReady && barWindow.settle === \"\" && !barWindow.resizeDue ? 1 : 0",
+            1,
+        )
         .replacen(mask, "mask: underFullscreen && !dragActive ? noInputRegion : (foldPill.island && (!root.foldHide || foldRevealed)) ? foldInput : null", 1)
         .replacen("anchors.fill: parent\n        sourceComponent: root.vertical ? verticalBar : horizontalBar",
             r#"id: foldDeck
+        active: root.foldBarReady
         readonly property bool folded: foldPill.island
         readonly property bool floating: root.foldShape === "floating"
         readonly property real room: Math.max(0, foldPill.extent - foldPill.nav - 16 - (foldPill.overflow ? foldPill.nav : 0))
@@ -321,7 +512,7 @@ fn style(source: &str) -> String {
         }}"#), 1)
         .replacen("id: barStrip\n", &format!("id: barStrip\n{}{}", INTERACTIVE_HANDLES, include_str!("Island.qml")), 1)
         .replacen("    PopupWindow {\n      id: tooltipWindow", &format!("{}\n    PopupWindow {{\n      id: tooltipWindow", include_str!("IslandPanel.qml")), 1)
-        .replacen("id: root\n", &format!("id: root\n{SETTINGS}{}", include_str!("FoldChoice.qml")), 1)
+        .replacen("id: root\n", &format!("id: root\n{settings_block}{}", include_str!("FoldChoice.qml")), 1)
         .replacen("id: barWindow\n", &format!("id: barWindow\n{REVEAL}"), 1)
         .replace(
             "exclusiveZone: surfaceThickness",
@@ -408,7 +599,7 @@ fn style(source: &str) -> String {
     qml
 }
 
-pub fn install(ctx: &Ctx, store: &mut Store, edge: &str) -> Result<()> {
+pub fn install(ctx: &Ctx, store: &mut Store, edge: &str, settings: &Map<String, Value>) -> Result<()> {
     let source = Path::new("/usr/share/omarchy/shell/plugins/bar");
     // Older shells without the full-bar API keep their native bar.
     if !source.join("Bar.qml").is_file() || !source.join("BarModel.js").is_file() {
@@ -423,11 +614,13 @@ pub fn install(ctx: &Ctx, store: &mut Store, edge: &str) -> Result<()> {
     let manifest = json!({"schemaVersion":1,"id":"origami.bar","name":"Origami bar",
         "version":"0.2.0","author":"Origami","description":"Origami with Omarchy widgets",
         "kinds":["bar"],"entryPoints":{"bar":"Bar.qml"},"omarchy":{"clonedFrom":"omarchy.bar"}});
+    // Write BarModel.js and Bar.qml before manifest.json so Omarchy's plugin
+    // scanner never discovers an incomplete plugin directory.
     for (name, data) in [
         ("BarModel.js", fs::read(&model).at(&model)?),
         (
             "Bar.qml",
-            style(&fs::read_to_string(&qml).at(&qml)?).into_bytes(),
+            style(&fs::read_to_string(&qml).at(&qml)?, settings).into_bytes(),
         ),
         ("manifest.json", serde_json::to_vec_pretty(&manifest)?),
     ] {
@@ -436,4 +629,24 @@ pub fn install(ctx: &Ctx, store: &mut Store, edge: &str) -> Result<()> {
     let shell = ctx.expand("~/.config/omarchy/shell.json")?;
     store.json_set("origami.bar", &shell, "/bar/position", json!(edge))?;
     store.json_set("origami.bar", &shell, "/bar/id", json!("origami.bar"))
+}
+
+/// Atomically updates the installed `Bar.qml` and `BarModel.js` in place without
+/// deleting `~/.config/omarchy/plugins/origami.bar/` or flipping `/bar/id`.
+pub fn update_in_place(ctx: &Ctx, store: &mut Store, settings: &Map<String, Value>) -> Result<bool> {
+    let source = Path::new("/usr/share/omarchy/shell/plugins/bar");
+    if !source.join("Bar.qml").is_file() || !source.join("BarModel.js").is_file() {
+        return Ok(false);
+    }
+    let dir = ctx.expand("~/.config/omarchy/plugins/origami.bar")?;
+    if !dir.join("Bar.qml").is_file() {
+        return Ok(false);
+    }
+    let qml = source.join("Bar.qml");
+    let model = source.join("BarModel.js");
+    let styled = style(&fs::read_to_string(&qml).at(&qml)?, settings).into_bytes();
+    let model_bytes = fs::read(&model).at(&model)?;
+    let ok_model = store.write_file_in_place("origami.bar", &dir.join("BarModel.js"), &model_bytes, 0o644)?;
+    let ok_qml = store.write_file_in_place("origami.bar", &dir.join("Bar.qml"), &styled, 0o644)?;
+    Ok(ok_model && ok_qml)
 }

@@ -135,6 +135,7 @@ public:
     void keep();
     void goBack();
     DisplayArranger *arranger() const { return m_arranger; }
+    PaperDropdown *resolutions() const { return m_resolutions; }
     PaperDropdown *modes() const { return m_modes; }
     ChipRow *scales() const { return m_scales; }
     ChipRow *rotations() const { return m_rotations; }
@@ -155,7 +156,7 @@ private:
     bool m_open = false;
     QWidget *m_header, *m_body;
     DisplayArranger *m_arranger;
-    PaperDropdown *m_modes;
+    PaperDropdown *m_resolutions, *m_modes;
     ChipRow *m_scales, *m_rotations;
     QWidget *m_ask;
     QLabel *m_askText;

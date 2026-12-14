@@ -1,16 +1,19 @@
 #include "displaymanager.h"
 
 #include <QFontMetricsF>
+#include <algorithm>
 #include <cmath>
 
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMap>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QtMath>
 
 #include "chrome.h"
@@ -260,8 +263,8 @@ void DisplayArranger::paintEvent(QPaintEvent *) {
 
 // ------------------------------------------------------------- PaperDropdown
 
-// The list a PaperDropdown drops: its own small window, closed by a click
-// outside, Esc or a choice.
+// The list a PaperDropdown drops: its own compact scrollable window, closed by
+// a click outside, Esc or a choice. Never over-expands past kMaxRows.
 class DropList : public QWidget {
 public:
     DropList(PaperDropdown *owner) : QWidget(owner, Qt::Popup), m_owner(owner) {
@@ -270,8 +273,34 @@ public:
         setFocusPolicy(Qt::StrongFocus);
     }
     static constexpr int kRow = 34;
+    static constexpr int kPad = 4;
+    static constexpr int kMaxRows = 7;
     int hot = 0;
-    QRectF rowRect(int i) const { return QRectF(4, 4 + i * kRow, width() - 8, kRow); }
+    int scroll = 0;
+
+    int contentHeight() const { return int(m_owner->m_items.size()) * kRow; }
+    int viewHeight() const { return qMax(kRow, height() - kPad * 2); }
+    int maxScroll() const { return qMax(0, contentHeight() - viewHeight()); }
+
+    void clampScroll() { scroll = qBound(0, scroll, maxScroll()); }
+    void ensureVisible(int i) {
+        const int top = i * kRow;
+        const int bot = top + kRow;
+        if (top < scroll)
+            scroll = top;
+        else if (bot > scroll + viewHeight())
+            scroll = bot - viewHeight();
+        clampScroll();
+    }
+    int indexAt(qreal y) const {
+        if (y < kPad || y > height() - kPad)
+            return -1;
+        return int((y - kPad + scroll) / kRow);
+    }
+    QRectF rowRect(int i) const {
+        const qreal rightPad = maxScroll() > 0 ? 12.0 : 4.0;
+        return QRectF(4, kPad + i * kRow - scroll, width() - 4 - rightPad, kRow);
+    }
 
 protected:
     void paintEvent(QPaintEvent *) override {
@@ -282,8 +311,13 @@ protected:
         p.setPen(QPen(st.line(), 1));
         p.setBrush(st.paperHi());
         p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), rad, rad);
+
+        p.save();
+        p.setClipRect(QRectF(2, kPad, width() - 4, viewHeight()));
         const auto &items = m_owner->m_items;
-        for (int i = 0; i < items.size(); ++i) {
+        const int first = qMax(0, scroll / kRow);
+        const int last = qMin(int(items.size()) - 1, (scroll + viewHeight()) / kRow);
+        for (int i = first; i <= last; ++i) {
             const QRectF r = rowRect(i);
             const bool cur = items[i].id == m_owner->m_current;
             if (i == hot) {
@@ -294,13 +328,40 @@ protected:
             p.setPen(cur ? st.accent() : st.ink());
             p.setFont(st.font(13, cur ? QFont::Bold : QFont::Normal));
             p.drawText(r.adjusted(12, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter, items[i].label);
-            p.setPen(cur ? st.accent() : st.inkSoft());
-            p.setFont(st.font(12));
-            p.drawText(r.adjusted(12, 0, -12, 0), Qt::AlignRight | Qt::AlignVCenter, items[i].detail);
+            if (!items[i].detail.isEmpty()) {
+                p.setPen(cur ? st.accent() : st.inkSoft());
+                p.setFont(st.font(12));
+                p.drawText(r.adjusted(12, 0, -12, 0), Qt::AlignRight | Qt::AlignVCenter, items[i].detail);
+            }
+        }
+        p.restore();
+
+        // Subtle scrollbar thumb when the list scrolls.
+        if (maxScroll() > 0) {
+            const qreal trackH = viewHeight() - 4;
+            const qreal thumbH = qMax<qreal>(22, trackH * viewHeight() / contentHeight());
+            const qreal thumbY = kPad + 2 + (trackH - thumbH) * scroll / maxScroll();
+            p.setPen(Qt::NoPen);
+            p.setBrush(Style::alpha(st.ink(), 0.28));
+            p.drawRoundedRect(QRectF(width() - 8, thumbY, 4, thumbH), 2, 2);
         }
     }
+    void wheelEvent(QWheelEvent *e) override {
+        if (maxScroll() <= 0)
+            return;
+        const int delta = e->pixelDelta().y() != 0 ? -e->pixelDelta().y() : -(e->angleDelta().y() / 120) * kRow;
+        if (delta == 0)
+            return;
+        scroll += delta;
+        clampScroll();
+        const int i = indexAt(e->position().y());
+        if (i >= 0 && i < m_owner->m_items.size())
+            hot = i;
+        update();
+        e->accept();
+    }
     void mouseMoveEvent(QMouseEvent *e) override {
-        const int i = int((e->position().y() - 4) / kRow);
+        const int i = indexAt(e->position().y());
         if (i != hot && i >= 0 && i < m_owner->m_items.size()) {
             hot = i;
             update();
@@ -311,7 +372,7 @@ protected:
             close();
             return;
         }
-        const int i = int((e->position().y() - 4) / kRow);
+        const int i = indexAt(e->position().y());
         if (i >= 0 && i < m_owner->m_items.size())
             m_owner->choose(m_owner->m_items[i].id);
         close();
@@ -321,10 +382,22 @@ protected:
         switch (e->key()) {
         case Qt::Key_Down:
             hot = qMin(hot + 1, n - 1);
+            ensureVisible(hot);
             update();
             return;
         case Qt::Key_Up:
             hot = qMax(hot - 1, 0);
+            ensureVisible(hot);
+            update();
+            return;
+        case Qt::Key_PageDown:
+            hot = qMin(hot + kMaxRows, n - 1);
+            ensureVisible(hot);
+            update();
+            return;
+        case Qt::Key_PageUp:
+            hot = qMax(hot - kMaxRows, 0);
+            ensureVisible(hot);
             update();
             return;
         case Qt::Key_Return:
@@ -373,13 +446,21 @@ void PaperDropdown::open() {
     for (int i = 0; i < m_items.size(); ++i)
         if (m_items[i].id == m_current)
             list->hot = i;
-    const int rows = int(m_items.size());
-    const int h = rows * DropList::kRow + 8;
-    // Under the button when it fits on the screen, above it when it doesn't.
+    const int visibleRows = qMin(int(m_items.size()), DropList::kMaxRows);
+    int h = visibleRows * DropList::kRow + DropList::kPad * 2;
     QPoint at = mapToGlobal(QPoint(0, height() + 4));
-    if (const QScreen *s = screen(); s && at.y() + h > s->availableGeometry().bottom())
-        at = mapToGlobal(QPoint(0, -h - 4));
+    if (const QScreen *s = screen()) {
+        const QRect avail = s->availableGeometry().adjusted(8, 8, -8, -8);
+        h = qMin(h, avail.height());
+        if (at.y() + h > avail.bottom()) {
+            const int aboveY = mapToGlobal(QPoint(0, 0)).y() - h - 4;
+            at.setY(aboveY >= avail.top() ? aboveY : qMax(avail.top(), avail.bottom() - h));
+        }
+        at.setX(qBound(avail.left(), at.x(), qMax(avail.left(), avail.right() - width())));
+    }
     m_popup->setGeometry(QRect(at, QSize(width(), h)));
+    list->scroll = 0;
+    list->ensureVisible(list->hot);
     m_popup->show();
     m_popup->setFocus();
 }
@@ -630,10 +711,24 @@ DisplayManager::DisplayManager(OrigamiClient *client, QWidget *parent) : QWidget
 
     const auto label = [](const QString &text) { return new Ink(text.toUpper(), 11, QFont::Bold, Ink::Faint); };
     body->addSpacing(6);
-    body->addWidget(label(tr("Resolution and refresh")));
+    auto *modeRow = new QHBoxLayout;
+    modeRow->setContentsMargins(0, 0, 0, 0);
+    modeRow->setSpacing(12);
+    auto *resCol = new QVBoxLayout;
+    resCol->setSpacing(6);
+    resCol->addWidget(label(tr("Resolution")));
+    m_resolutions = new PaperDropdown;
+    m_resolutions->setAccessibleName(tr("Resolution"));
+    resCol->addWidget(m_resolutions);
+    auto *hzCol = new QVBoxLayout;
+    hzCol->setSpacing(6);
+    hzCol->addWidget(label(tr("Refresh rate")));
     m_modes = new PaperDropdown;
-    m_modes->setAccessibleName(tr("Resolution and refresh"));
-    body->addWidget(m_modes);
+    m_modes->setAccessibleName(tr("Refresh rate"));
+    hzCol->addWidget(m_modes);
+    modeRow->addLayout(resCol, 3);
+    modeRow->addLayout(hzCol, 2);
+    body->addLayout(modeRow);
     body->addSpacing(4);
     body->addWidget(label(tr("Scale")));
     m_scales = new ChipRow;
@@ -696,6 +791,23 @@ DisplayManager::DisplayManager(OrigamiClient *client, QWidget *parent) : QWidget
             m_askText->setText(tr("Keep these display settings? Going back in %n s", "", m_left));
             m_ask->show();
             m_tick.start();
+        }
+    });
+    connect(m_resolutions, &PaperDropdown::picked, this, [this](const QString &dims) {
+        if (const Screen *d = chosen()) {
+            QString best;
+            double bestRate = -1;
+            for (const QString &m : d->modes) {
+                if (m.section('@', 0, 0) != dims)
+                    continue;
+                const double r = m.section('@', 1).remove("Hz").toDouble();
+                if (r > bestRate) {
+                    bestRate = r;
+                    best = m;
+                }
+            }
+            if (!best.isEmpty())
+                change("mode", best, d->mode());
         }
     });
     connect(m_modes, &PaperDropdown::picked, this, [this](const QString &mode) {
@@ -765,19 +877,68 @@ QList<double> DisplayManager::scalesFor(const Screen &d) {
 void DisplayManager::refresh() {
     m_header->update();
     const Screen *d = chosen();
+    m_resolutions->setEnabled(d);
     m_modes->setEnabled(d);
     m_scales->setEnabled(d);
     m_rotations->setEnabled(d);
     if (!d)
         return;
-    QList<PaperDropdown::Item> modes;
+
+    const QString curMode = d->mode();
+    const QString curDims = curMode.isEmpty() ? QStringLiteral("%1x%2").arg(d->width).arg(d->height) : curMode.section('@', 0, 0);
+
+    // Group modes by resolution and deduplicate identical rounded Hz (e.g. 59.94 vs 60.00 Hz).
+    struct ModeInfo {
+        QString mode;
+        double rate = 0;
+        int roundedHz = 0;
+    };
+    QStringList dimOrder;
+    QMap<QString, QList<ModeInfo>> byDims;
     for (const QString &m : d->modes) {
         const QString dims = m.section('@', 0, 0);
         const double rate = m.section('@', 1).remove("Hz").toDouble();
-        modes << PaperDropdown::Item{m, pixels(dims.section('x', 0, 0).toInt(), dims.section('x', 1).toInt()), hz(rate)};
+        const int rHz = qRound(rate);
+        if (!byDims.contains(dims))
+            dimOrder << dims;
+        auto &list = byDims[dims];
+        int existing = -1;
+        for (int i = 0; i < list.size(); ++i)
+            if (list[i].roundedHz == rHz) {
+                existing = i;
+                break;
+            }
+        if (existing < 0) {
+            list << ModeInfo{m, rate, rHz};
+        } else if (m == curMode || (list[existing].mode != curMode && rate > list[existing].rate)) {
+            list[existing] = ModeInfo{m, rate, rHz};
+        }
     }
-    m_modes->setItems(modes);
-    m_modes->setCurrent(d->mode());
+
+    // Sort resolutions largest pixel area first.
+    std::stable_sort(dimOrder.begin(), dimOrder.end(), [](const QString &a, const QString &b) {
+        const qint64 areaA = qint64(a.section('x', 0, 0).toInt()) * a.section('x', 1).toInt();
+        const qint64 areaB = qint64(b.section('x', 0, 0).toInt()) * b.section('x', 1).toInt();
+        return areaA > areaB;
+    });
+
+    QList<PaperDropdown::Item> resItems;
+    for (const QString &dims : dimOrder) {
+        auto &rates = byDims[dims];
+        std::sort(rates.begin(), rates.end(), [](const ModeInfo &a, const ModeInfo &b) { return a.rate > b.rate; });
+        const double topRate = rates.isEmpty() ? 0 : rates.first().rate;
+        resItems << PaperDropdown::Item{dims, pixels(dims.section('x', 0, 0).toInt(), dims.section('x', 1).toInt()),
+                                        topRate > 0 ? tr("up to %1").arg(hz(topRate)) : QString()};
+    }
+    m_resolutions->setItems(resItems);
+    m_resolutions->setCurrent(curDims);
+
+    QList<PaperDropdown::Item> hzItems;
+    for (const ModeInfo &mi : byDims.value(curDims))
+        hzItems << PaperDropdown::Item{mi.mode, hz(mi.rate), QString()};
+    m_modes->setItems(hzItems);
+    m_modes->setCurrent(curMode);
+
     QList<ChipRow::Chip> scales;
     for (double s : scalesFor(*d))
         scales << ChipRow::Chip{scaleId(s), ltr(QLocale().toString(s, 'g', 3) + QStringLiteral("×"))};

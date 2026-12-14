@@ -45,8 +45,9 @@ protected:
         p.setRenderHint(QPainter::Antialiasing);
         p.setRenderHint(QPainter::SmoothPixmapTransform);
         const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+        const qreal rad = st.radius();
         QPainterPath clip;
-        clip.addRoundedRect(r, 8, 8);
+        clip.addRoundedRect(r, rad, rad);
         p.setClipPath(clip);
         p.fillRect(r, st.paper());
 
@@ -97,7 +98,7 @@ protected:
         p.setClipping(false);
         p.setPen(QPen(m_hover ? st.accent() : Style::alpha(st.ink(), 0.20), m_hover ? 1.8 : 1.0));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(r, 8, 8);
+        p.drawRoundedRect(r, rad, rad);
     }
 
     void enterEvent(QEnterEvent *) override {
@@ -396,9 +397,9 @@ UnifiedDiscoverView::UnifiedDiscoverView(OrigamiClient *client, QWidget *parent)
     : QWidget(parent), m_client(client) {
     auto *col = new QVBoxLayout(this);
     col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(12);
+    col->setSpacing(10);
 
-    // Search + Manage Aggregators bar
+    // 1. Search bar + Filters toggle + Manage aggregators
     auto *top = new QHBoxLayout;
     top->setSpacing(8);
     m_query = new QLineEdit(this);
@@ -410,74 +411,141 @@ UnifiedDiscoverView::UnifiedDiscoverView(OrigamiClient *client, QWidget *parent)
     connect(go, &PaperButton::clicked, this, [this] { search(false); });
     top->addWidget(go);
 
+    m_filtersBtn = new PaperButton(tr("Filters"), false, this);
+    connect(m_filtersBtn, &PaperButton::clicked, this, [this] {
+        m_filtersDrawer->setVisible(!m_filtersDrawer->isVisible());
+    });
+    top->addWidget(m_filtersBtn);
+
     auto *manage = new PaperButton(tr("Manage aggregators"), false, this);
     connect(manage, &PaperButton::clicked, this, &UnifiedDiscoverView::openAggregators);
     top->addWidget(manage);
     col->addLayout(top);
 
-    // Source selector chips + Media filter chips
-    auto *row1 = new QHBoxLayout;
-    row1->setSpacing(10);
-    m_sourceChips = new ChipRow(this);
-    m_sourceChips->setAccessibleName(tr("Wallpaper aggregator"));
-    connect(m_sourceChips, &ChipRow::picked, this, [this](const QString &src) {
-        const bool showWh = (src == "all" || src == "wallhaven");
-        m_whFilters->setVisible(showWh);
+    // 2. Single clean row of compact dropdowns (replaces 25+ colliding filter pills)
+    auto *quickRow = new QHBoxLayout;
+    quickRow->setContentsMargins(0, 0, 0, 0);
+    quickRow->setSpacing(10);
+
+    auto *srcWrap = new QWidget(this);
+    auto *srcCol = new QVBoxLayout(srcWrap);
+    srcCol->setContentsMargins(0, 0, 0, 0);
+    srcCol->setSpacing(4);
+    srcCol->addWidget(new Ink(tr("Source").toUpper(), 10, QFont::Bold, Ink::Faint, srcWrap));
+    m_sourceDrop = new PaperDropdown(srcWrap);
+    m_sourceDrop->setAccessibleName(tr("Wallpaper aggregator"));
+    m_sourceDrop->setMinimumHeight(38);
+    connect(m_sourceDrop, &PaperDropdown::picked, this, [this](const QString &) {
+        syncFilterControls();
         search(false);
     });
-    row1->addWidget(m_sourceChips, 1);
+    srcCol->addWidget(m_sourceDrop);
+    quickRow->addWidget(srcWrap, 3);
 
-    m_mediaChips = new ChipRow(this);
-    m_mediaChips->setAccessibleName(tr("Media type"));
-    m_mediaChips->setChips({{"all", tr("All")}, {"still", tr("Stills")}, {"moving", tr("Moving")}});
-    m_mediaChips->setCurrent("all");
-    connect(m_mediaChips, &ChipRow::picked, this, [this](const QString &) { search(false); });
-    row1->addWidget(m_mediaChips);
-    col->addLayout(row1);
+    auto *mediaWrap = new QWidget(this);
+    auto *mediaCol = new QVBoxLayout(mediaWrap);
+    mediaCol->setContentsMargins(0, 0, 0, 0);
+    mediaCol->setSpacing(4);
+    mediaCol->addWidget(new Ink(tr("Media type").toUpper(), 10, QFont::Bold, Ink::Faint, mediaWrap));
+    m_mediaDrop = new PaperDropdown(mediaWrap);
+    m_mediaDrop->setAccessibleName(tr("Media type"));
+    m_mediaDrop->setMinimumHeight(38);
+    m_mediaDrop->setItems({{"all", tr("All"), {}}, {"still", tr("Stills"), {}}, {"moving", tr("Moving"), {}}});
+    m_mediaDrop->setCurrent("all");
+    connect(m_mediaDrop, &PaperDropdown::picked, this, [this](const QString &) { search(false); });
+    mediaCol->addWidget(m_mediaDrop);
+    quickRow->addWidget(mediaWrap, 2);
 
-    // Sort + Wallhaven capability filters
-    m_whFilters = new QWidget(this);
-    auto *fCol = new QVBoxLayout(m_whFilters);
-    fCol->setContentsMargins(0, 0, 0, 0);
-    fCol->setSpacing(6);
+    m_sortWrap = new QWidget(this);
+    auto *sortCol = new QVBoxLayout(m_sortWrap);
+    sortCol->setContentsMargins(0, 0, 0, 0);
+    sortCol->setSpacing(4);
+    sortCol->addWidget(new Ink(tr("Sort order").toUpper(), 10, QFont::Bold, Ink::Faint, m_sortWrap));
+    m_sortDrop = new PaperDropdown(m_sortWrap);
+    m_sortDrop->setAccessibleName(tr("Sort order"));
+    m_sortDrop->setMinimumHeight(38);
+    m_sortDrop->setItems({{"top", tr("Top"), {}}, {"latest", tr("Latest"), {}}, {"random", tr("Random"), {}},
+                          {"views", tr("Views"), {}}, {"favourites", tr("Favourites"), {}}});
+    m_sortDrop->setCurrent("top");
+    connect(m_sortDrop, &PaperDropdown::picked, this, [this](const QString &) { search(false); });
+    sortCol->addWidget(m_sortDrop);
+    quickRow->addWidget(m_sortWrap, 2);
+    col->addLayout(quickRow);
 
-    auto *sortRow = new QHBoxLayout;
-    sortRow->setSpacing(8);
-    m_sortChips = new ChipRow(m_whFilters);
-    m_sortChips->setAccessibleName(tr("Sort order"));
-    m_sortChips->setChips({{"top", tr("Top")}, {"latest", tr("Latest")}, {"random", tr("Random")},
-                           {"views", tr("Views")}, {"favourites", tr("Favourites")}});
-    m_sortChips->setCurrent("top");
-    connect(m_sortChips, &ChipRow::picked, this, [this](const QString &) { search(false); });
-    sortRow->addWidget(m_sortChips);
+    // 3. Collapsible advanced filters drawer (hidden by default for a clean gallery)
+    m_filtersDrawer = new Card(this);
+    auto *drawerCol = new QVBoxLayout(m_filtersDrawer);
+    drawerCol->setContentsMargins(16, 12, 16, 14);
+    drawerCol->setSpacing(10);
 
-    m_catChips = new ChipRow(m_whFilters);
-    m_catChips->setAccessibleName(tr("Category"));
-    m_catChips->setChips({{"111", tr("All categories")}, {"100", tr("General")}, {"010", tr("Anime")}, {"001", tr("People")}});
-    m_catChips->setCurrent("111");
-    connect(m_catChips, &ChipRow::picked, this, [this](const QString &) { search(false); });
-    sortRow->addWidget(m_catChips);
-    sortRow->addStretch();
-    fCol->addLayout(sortRow);
+    auto *advRow = new QHBoxLayout;
+    advRow->setSpacing(10);
 
-    auto *dimRow = new QHBoxLayout;
-    dimRow->setSpacing(8);
-    m_resChips = new ChipRow(m_whFilters);
-    m_resChips->setAccessibleName(tr("Minimum resolution"));
-    m_resChips->setChips({{"", tr("Any size")}, {"1920x1080", "1080p+"}, {"2560x1440", "1440p+"}, {"3840x2160", "4K+"}});
-    m_resChips->setCurrent("");
-    connect(m_resChips, &ChipRow::picked, this, [this](const QString &) { search(false); });
-    dimRow->addWidget(m_resChips);
+    auto *catCol = new QVBoxLayout;
+    catCol->setSpacing(4);
+    catCol->addWidget(new Ink(tr("Category").toUpper(), 10, QFont::Bold, Ink::Faint, m_filtersDrawer));
+    m_catDrop = new PaperDropdown(m_filtersDrawer);
+    m_catDrop->setAccessibleName(tr("Category"));
+    m_catDrop->setMinimumHeight(38);
+    m_catDrop->setItems({{"111", tr("All categories"), {}}, {"100", tr("General"), {}},
+                         {"010", tr("Anime"), {}}, {"001", tr("People"), {}}});
+    m_catDrop->setCurrent("111");
+    connect(m_catDrop, &PaperDropdown::picked, this, [this](const QString &) {
+        syncFilterControls();
+        search(false);
+    });
+    catCol->addWidget(m_catDrop);
+    advRow->addLayout(catCol, 1);
 
-    m_ratioChips = new ChipRow(m_whFilters);
-    m_ratioChips->setAccessibleName(tr("Aspect ratio"));
-    m_ratioChips->setChips({{"", tr("Any ratio")}, {"16x9", "16:9"}, {"21x9", "21:9"}, {"16x10", "16:10"}, {"portrait", tr("Portrait")}});
-    m_ratioChips->setCurrent("");
-    connect(m_ratioChips, &ChipRow::picked, this, [this](const QString &) { search(false); });
-    dimRow->addWidget(m_ratioChips);
-    dimRow->addStretch();
-    fCol->addLayout(dimRow);
-    col->addWidget(m_whFilters);
+    auto *resCol = new QVBoxLayout;
+    resCol->setSpacing(4);
+    resCol->addWidget(new Ink(tr("Minimum resolution").toUpper(), 10, QFont::Bold, Ink::Faint, m_filtersDrawer));
+    m_resDrop = new PaperDropdown(m_filtersDrawer);
+    m_resDrop->setAccessibleName(tr("Minimum resolution"));
+    m_resDrop->setMinimumHeight(38);
+    m_resDrop->setItems({{"", tr("Any size"), {}}, {"1920x1080", "1080p+", {}},
+                         {"2560x1440", "1440p+", {}}, {"3840x2160", "4K+", {}}});
+    m_resDrop->setCurrent("");
+    connect(m_resDrop, &PaperDropdown::picked, this, [this](const QString &) {
+        syncFilterControls();
+        search(false);
+    });
+    resCol->addWidget(m_resDrop);
+    advRow->addLayout(resCol, 1);
+
+    auto *ratioCol = new QVBoxLayout;
+    ratioCol->setSpacing(4);
+    ratioCol->addWidget(new Ink(tr("Aspect ratio").toUpper(), 10, QFont::Bold, Ink::Faint, m_filtersDrawer));
+    m_ratioDrop = new PaperDropdown(m_filtersDrawer);
+    m_ratioDrop->setAccessibleName(tr("Aspect ratio"));
+    m_ratioDrop->setMinimumHeight(38);
+    m_ratioDrop->setItems({{"", tr("Any ratio"), {}}, {"16x9", "16:9", {}}, {"21x9", "21:9", {}},
+                           {"16x10", "16:10", {}}, {"portrait", tr("Portrait"), {}}});
+    m_ratioDrop->setCurrent("");
+    connect(m_ratioDrop, &PaperDropdown::picked, this, [this](const QString &) {
+        syncFilterControls();
+        search(false);
+    });
+    ratioCol->addWidget(m_ratioDrop);
+    advRow->addLayout(ratioCol, 1);
+
+    drawerCol->addLayout(advRow);
+
+    auto *drawerFoot = new QHBoxLayout;
+    drawerFoot->addStretch(1);
+    m_resetFiltersBtn = new PaperButton(tr("Reset"), false, m_filtersDrawer);
+    connect(m_resetFiltersBtn, &PaperButton::clicked, this, [this] {
+        m_catDrop->setCurrent("111");
+        m_resDrop->setCurrent("");
+        m_ratioDrop->setCurrent("");
+        syncFilterControls();
+        search(false);
+    });
+    drawerFoot->addWidget(m_resetFiltersBtn);
+    drawerCol->addLayout(drawerFoot);
+
+    m_filtersDrawer->hide();
+    col->addWidget(m_filtersDrawer);
 
     m_status = new Ink(tr("Pick an aggregator or search across all enabled sources."), 12, QFont::Normal, Ink::Soft, this);
     m_status->setWordWrap(true);
@@ -494,7 +562,7 @@ UnifiedDiscoverView::UnifiedDiscoverView(OrigamiClient *client, QWidget *parent)
     connect(m_moreBtn, &PaperButton::clicked, this, [this] { search(true); });
     col->addWidget(m_moreBtn, 0, Qt::AlignCenter);
 
-    connect(m_client, &OrigamiClient::sourcesChanged, this, &UnifiedDiscoverView::rebuildSourceChips);
+    connect(m_client, &OrigamiClient::sourcesChanged, this, &UnifiedDiscoverView::rebuildSources);
     connect(m_client, &OrigamiClient::discoverFound, this, [this](const OrigamiClient::DiscoverPage &p, bool more) {
         m_busy = false;
         m_page = p.page;
@@ -526,24 +594,46 @@ UnifiedDiscoverView::UnifiedDiscoverView(OrigamiClient *client, QWidget *parent)
             emit said(tr("Applied wallpaper."), false);
     });
 
-    rebuildSourceChips();
+    rebuildSources();
+    syncFilterControls();
 }
 
-void UnifiedDiscoverView::rebuildSourceChips() {
-    QList<ChipRow::Chip> chips;
-    chips.append({"all", tr("All enabled")});
+void UnifiedDiscoverView::syncFilterControls() {
+    const QString src = m_sourceDrop->current();
+    const bool showWh = (src.isEmpty() || src == "all" || src == "wallhaven");
+    m_sortWrap->setVisible(showWh);
+    m_filtersBtn->setVisible(showWh);
+    if (!showWh)
+        m_filtersDrawer->hide();
+    int activeCount = 0;
+    if (m_catDrop->current() != "111")
+        ++activeCount;
+    if (!m_resDrop->current().isEmpty())
+        ++activeCount;
+    if (!m_ratioDrop->current().isEmpty())
+        ++activeCount;
+    m_filtersBtn->setText(activeCount > 0 ? tr("Filters (%1)").arg(activeCount) : tr("Filters"));
+    m_resetFiltersBtn->setVisible(activeCount > 0);
+}
+
+void UnifiedDiscoverView::rebuildSources() {
+    QList<PaperDropdown::Item> items;
+    items.append({"all", tr("All enabled"), {}});
     for (const auto &s : m_client->wallpaperSources()) {
-        if (s.enabled && (s.authKind != "required_key" || s.hasKey))
-            chips.append({s.id, s.name});
+        if (s.enabled && (s.authKind != "required_key" || s.hasKey)) {
+            const QString tag = s.media == "moving" ? tr("Moving") : tr("Stills");
+            items.append({s.id, s.name, tag});
+        }
     }
-    const QString prev = m_sourceChips->current();
-    m_sourceChips->setChips(chips);
+    const QString prev = m_sourceDrop->current();
+    m_sourceDrop->setItems(items);
     bool kept = false;
-    for (const auto &c : chips)
-        if (c.id == prev)
+    for (const auto &it : items)
+        if (it.id == prev)
             kept = true;
-    m_sourceChips->setCurrent(kept ? prev : QStringLiteral("all"));
-    if (!m_loadedOnce && chips.size() > 1) {
+    m_sourceDrop->setCurrent(kept ? prev : QStringLiteral("all"));
+    syncFilterControls();
+    if (!m_loadedOnce && items.size() > 1) {
         m_loadedOnce = true;
         search(false);
     }
@@ -555,13 +645,13 @@ void UnifiedDiscoverView::search(bool more) {
     m_busy = true;
     m_status->setText(more ? tr("Loading more wallpapers…") : tr("Searching aggregators…"));
     OrigamiClient::DiscoverQuery q;
-    q.source = m_sourceChips->current();
-    q.media = m_mediaChips->current();
+    q.source = m_sourceDrop->current();
+    q.media = m_mediaDrop->current();
     q.query = m_query->text().trimmed();
-    q.sort = m_sortChips->current();
-    q.categories = m_catChips->current();
-    q.atleast = m_resChips->current();
-    q.ratios = m_ratioChips->current();
+    q.sort = m_sortDrop->current();
+    q.categories = m_catDrop->current();
+    q.atleast = m_resDrop->current();
+    q.ratios = m_ratioDrop->current();
     q.page = more ? m_page + 1 : 1;
     q.seed = more ? m_seed : QString();
     m_client->discoverSearch(q, more);

@@ -1,9 +1,9 @@
-// Popular-shell Dynamic Island / Notch (Caelestia / Noctalia / End-4 / NotchNook
-// inspired) embedded inside the installed Omarchy bar. Keeps native widgets
-// mounted in foldDeck for shortcuts, popouts and tray items while providing a
-// glanceable flush Notch with interactive workspace pills, album art + equalizer
-// bookends, live volume/track HUD, and a perpendicular drop-out Control Centre.
-Rectangle {
+// Unified Noctalia-style Custom-Curved Dynamic Island / Notch embedded inside the
+// installed Omarchy bar. Draws the entire Notch + sweeping shoulder curves as ONE
+// continuous Bezier path (zero vertical seam lines), displays per-monitor Omarchy
+// workspace slots (1..10 instead of 11..20), supports Hide / Show on hover / Show
+// on click behaviour, and hands off seamlessly into the expanding One UI panel.
+Item {
   id: foldPill
   property bool expanded: barWindow.foldRevealed && foldWidgetMode
   property bool panelOpen: barWindow.foldPanelOpen
@@ -29,36 +29,52 @@ Rectangle {
   readonly property bool showingActivity: activitiesOn && (volumeTimer.running || songTimer.running)
   readonly property bool volumeMode: activitiesOn && volumeTimer.running
   readonly property bool songMode: activitiesOn && !volumeMode && songTimer.running && song !== ""
-  readonly property var activeMonitor: Hyprland.monitorFor(barWindow.screen)
+  readonly property var activeMonitor: Hyprland.monitorFor(barWindow.screen) || Hyprland.focusedMonitor
   readonly property int activeWsId: activeMonitor && activeMonitor.activeWorkspace ? activeMonitor.activeWorkspace.id : -1
-  readonly property string activeWs: activeMonitor && activeMonitor.activeWorkspace ? String(activeMonitor.activeWorkspace.name || activeMonitor.activeWorkspace.id) : ""
+  readonly property int monitorBlock: activeWsId > 0 ? Math.floor((activeWsId - 1) / 10) : 0
+
+  function wsSlotLabel(ws) {
+    if (!ws) return ""
+    const raw = String(ws.name || ws.id || "")
+    if (/^\d+$/.test(raw)) {
+      const n = parseInt(raw, 10)
+      if (n > 0) return String(((n - 1) % 10) + 1)
+    }
+    return raw
+  }
+
   readonly property var monitorWorkspaces: {
     const out = []
     const vals = Hyprland.workspaces ? Hyprland.workspaces.values : []
+    const monName = activeMonitor ? String(activeMonitor.name || "") : ""
     const monId = activeMonitor ? activeMonitor.id : -1
     for (let i = 0; i < vals.length; ++i) {
       const ws = vals[i]
       if (!ws || ws.id <= 0) continue
-      if (monId >= 0 && ws.monitor && ws.monitor.id !== monId) continue
+      const onThisMon = ws.monitor
+          ? ((monName !== "" && String(ws.monitor.name || "") === monName) || (monId >= 0 && ws.monitor.id === monId))
+          : (Math.floor((ws.id - 1) / 10) === monitorBlock)
+      if (!onThisMon) continue
       out.push(ws)
     }
     out.sort((a, b) => a.id - b.id)
     if (out.length === 0 && activeWsId > 0)
-      out.push({ id: activeWsId, name: activeWs })
+      out.push({ id: activeWsId, name: String(activeWsId) })
     return out.slice(0, 7)
   }
+
   readonly property real span: vertical ? parent.height : parent.width
   readonly property real thickness: vertical ? parent.width : parent.height
-  readonly property int shoulder: Math.min(13, Math.round(thickness / 2))
+  readonly property int shoulder: Math.max(0, Math.min(36, root.foldIslandCurve))
+  readonly property real outerRadius: Math.max(0, Math.min(Math.round(thickness / 2), root.foldIslandRadius))
   readonly property real wsStripWidth: Math.min(136, monitorWorkspaces.length * 16 + 22)
   readonly property real compact: volumeMode
       ? 232
       : songMode
           ? Math.min(420, title.implicitWidth + 132)
-          : panelOpen
-              ? Math.min(436, Math.max(280, span * 0.34))
-              : (playing ? Math.max(228, wsStripWidth + 150) : Math.max(182, wsStripWidth + 108))
-  // Inline native widget deck (accessible via the Control Centre "Widgets" toggle)
+          : (playing ? Math.max(228, wsStripWidth + 150) : Math.max(182, wsStripWidth + 108))
+
+  // Inline native widget deck (accessible via the expanded panel "Widgets" icon)
   property int page: -1
   property int lastPage: 0
   readonly property bool browsing: expanded && page >= 0
@@ -75,12 +91,12 @@ Rectangle {
     if (page >= 0) lastPage = page
   }
   onContentLengthChanged: offset = 0
-  Behavior on extent { enabled: foldPill.island; NumberAnimation { duration: (foldPill.expanded || foldPill.panelOpen) ? 240 : 170; easing.type: Easing.OutCubic } }
+  Behavior on extent { enabled: foldPill.island; NumberAnimation { duration: foldPill.expanded ? 240 : 170; easing.type: Easing.OutCubic } }
 
   // Flush screen-edge Notch placement (supports dragging islandOffset 0..1 with shoulder clamping)
   readonly property real activeOffset: root.foldLiveIslandOffset >= 0 ? root.foldLiveIslandOffset : root.foldIslandOffset
   readonly property real clampedPos: {
-    const pad = shoulder + 6
+    const pad = shoulder + 4
     const maxPos = Math.max(pad, span - extent - pad)
     return Math.max(pad, Math.min(maxPos, Math.round(span * activeOffset - extent / 2)))
   }
@@ -89,90 +105,74 @@ Rectangle {
   width: vertical ? thickness : extent
   height: vertical ? extent : thickness
 
-  // Flush screen-edge Notch corners: 0 against screen bezel, pill radius on outer corners
   readonly property string flushEdge: barWindow.surfaceEdge
-  readonly property real outerRadius: Math.round(thickness / 2)
-  topLeftRadius: flushEdge === "top" || flushEdge === "left" ? 0 : outerRadius
-  topRightRadius: flushEdge === "top" || flushEdge === "right" ? 0 : outerRadius
-  bottomLeftRadius: flushEdge === "bottom" || flushEdge === "left" ? 0 : outerRadius
-  bottomRightRadius: flushEdge === "bottom" || flushEdge === "right" ? 0 : outerRadius
-
-  color: root.transparent ? Qt.alpha(root.background, 0.78) : (root.foldGlass
+  property color color: root.transparent ? Qt.alpha(root.background, 0.78) : (root.foldGlass
       ? Qt.alpha(root.background, root.foldGlassStyle === "liquid"
           ? Math.max(0.38, root.foldGlassOpacity * 0.72)
           : root.foldGlassStyle === "clear" ? Math.max(0.28, root.foldGlassOpacity * 0.58) : root.foldGlassOpacity)
       : (root.glassy ? root.glassBackground : root.background))
   Behavior on color { ColorAnimation { duration: root.colorFadeDuration; easing.type: root.colorFadeEasing } }
-  border.width: 0
+
   visible: island
+  opacity: barWindow.foldMorphActive ? 0 : 1
   clip: true
 
-  // Smooth concave shoulder fillets curving from screen bezel into Notch sides
-  Repeater {
-    model: foldPill.island ? ["start", "end"] : []
-    delegate: Canvas {
-      parent: barStrip
-      visible: foldPill.island && !root.barHidden
-      required property string modelData
-      readonly property int s: foldPill.shoulder
-      readonly property string edge: foldPill.flushEdge
-      readonly property bool atStart: modelData === "start"
-      property color fill: foldPill.color
-      onFillChanged: requestPaint()
-      onEdgeChanged: requestPaint()
-      onSChanged: requestPaint()
-      width: s
-      height: s
-      x: (edge === "top" || edge === "bottom")
-        ? (atStart ? foldPill.x - s : foldPill.x + foldPill.width)
-        : (edge === "left" ? foldPill.x : foldPill.x + foldPill.width - s)
-      y: (edge === "left" || edge === "right")
-        ? (atStart ? foldPill.y - s : foldPill.y + foldPill.height)
-        : (edge === "top" ? foldPill.y : foldPill.y + foldPill.height - s)
-      readonly property real cx: (edge === "top" || edge === "bottom") ? (atStart ? s : 0) : (edge === "left" ? 0 : s)
-      readonly property real cy: (edge === "left" || edge === "right") ? (atStart ? s : 0) : (edge === "top" ? 0 : s)
-      onPaint: {
-        const ctx = getContext("2d")
-        ctx.reset()
-        ctx.fillStyle = fill
-        ctx.beginPath()
-        ctx.moveTo(cx, cy)
-        const ex = cx === 0 ? s : 0
-        const ey = cy === 0 ? s : 0
-        const alongX = edge === "top" || edge === "bottom"
-        const p1x = alongX ? ex : cx
-        const p1y = alongX ? cy : ey
-        const p2x = alongX ? cx : ex
-        const p2y = alongX ? ey : cy
-        const a0 = Math.atan2(p1y - ey, p1x - ex)
-        const a1 = Math.atan2(p2y - ey, p2x - ex)
-        let d = a1 - a0
-        while (d > Math.PI) d -= 2 * Math.PI
-        while (d <= -Math.PI) d += 2 * Math.PI
-        ctx.lineTo(p1x, p1y)
-        ctx.arc(ex, ey, s, a0, a1, d < 0)
-        ctx.closePath()
-        ctx.fill()
-      }
+  // Single unified Noctalia-style custom-curved Notch surface (ZERO separate shoulder seams!)
+  Canvas {
+    id: notchCanvas
+    parent: barStrip
+    z: foldPill.z - 1
+    visible: foldPill.island && !root.barHidden && !barWindow.foldMorphActive
+    readonly property bool horiz: foldPill.flushEdge === "top" || foldPill.flushEdge === "bottom"
+    readonly property int c: foldPill.shoulder
+    x: horiz ? foldPill.x - c : foldPill.x
+    y: horiz ? foldPill.y : foldPill.y - c
+    width: horiz ? foldPill.width + c * 2 : foldPill.width
+    height: horiz ? foldPill.height : foldPill.height + c * 2
+
+    readonly property color fillC: foldPill.color
+    readonly property string e: foldPill.flushEdge
+    readonly property real bw: foldPill.width
+    readonly property real bh: foldPill.height
+    readonly property real r: foldPill.outerRadius
+    readonly property bool liq: root.foldGlass && root.foldGlassStyle === "liquid"
+    readonly property real hi: root.foldHighlights
+
+    onFillCChanged: requestPaint()
+    onEChanged: requestPaint()
+    onCChanged: requestPaint()
+    onBwChanged: requestPaint()
+    onBhChanged: requestPaint()
+    onRChanged: requestPaint()
+    onLiqChanged: requestPaint()
+    onHiChanged: requestPaint()
+    onVisibleChanged: if (visible) requestPaint()
+
+    onPaint: {
+      if (width <= 0 || height <= 0) return
+      root.foldDrawNotch(getContext("2d"), e, bw, bh, c, r, fillC, liq, hi)
     }
   }
 
-  // Subtle Apple Liquid Glass inner sheen & specular outer hairline
-  Rectangle {
-    anchors.fill: parent
-    topLeftRadius: foldPill.topLeftRadius
-    topRightRadius: foldPill.topRightRadius
-    bottomLeftRadius: foldPill.bottomLeftRadius
-    bottomRightRadius: foldPill.bottomRightRadius
-    color: "transparent"
-    visible: root.foldGlass && root.foldGlassStyle === "liquid"
-    border.width: 1
-    border.color: Qt.alpha("#ffffff", 0.14 + 0.22 * root.foldHighlights)
-    gradient: Gradient {
-      orientation: foldPill.vertical ? Gradient.Horizontal : Gradient.Vertical
-      GradientStop { position: 0.0; color: Qt.alpha("#ffffff", 0.07 + 0.09 * root.foldHighlights) }
-      GradientStop { position: 0.55; color: Qt.alpha("#ffffff", 0.0) }
-      GradientStop { position: 1.0; color: Qt.alpha("#ffffff", 0.05 * root.foldHighlights) }
+  // Hover-to-open support when Island behaviour is set to "hover"
+  HoverHandler {
+    id: pillHover
+    enabled: foldPill.island && !foldPill.expanded && root.foldIslandAction === "hover"
+    onHoveredChanged: {
+      if (hovered && !barWindow.foldPanelOpen && !root.foldDraggingBar && !root.foldResizing)
+        hoverOpenTimer.restart()
+      else
+        hoverOpenTimer.stop()
+    }
+  }
+  Timer {
+    id: hoverOpenTimer
+    interval: 120
+    onTriggered: {
+      if (foldPill.island && pillHover.hovered && root.foldIslandAction === "hover" && !foldPill.expanded && !root.foldDraggingBar) {
+        foldPill.foldWidgetMode = false
+        barWindow.foldPanelOpen = true
+      }
     }
   }
 
@@ -236,6 +236,7 @@ Rectangle {
   onIslandChanged: if (!island) {
     volumeTimer.stop()
     songTimer.stop()
+    hoverOpenTimer.stop()
     barWindow.foldPanelOpen = false
     foldWidgetMode = false
   }
@@ -244,8 +245,9 @@ Rectangle {
   Timer { id: songTimer; interval: 4000 }
 
   // Whole-Notch gesture area:
-  // - Click toggles the popular-shell Dynamic Island Control Centre panel
+  // - Click expands/collapses the Island
   // - Middle-click mutes PipeWire sink
+  // - Right-click toggles inline native Omarchy widgets
   // - Wheel cycles Hyprland workspaces (or adjusts volume in Volume HUD)
   // - Drag past 10px moves Notch along edge (snapping to 50%) or to another screen edge
   MouseArea {
@@ -255,7 +257,7 @@ Rectangle {
     property real pressX: 0
     property real pressY: 0
     property bool dragged: false
-    onPressed: (mouse) => { pressX = mouse.x; pressY = mouse.y; dragged = false }
+    onPressed: (mouse) => { pressX = mouse.x; pressY = mouse.y; dragged = false; hoverOpenTimer.stop() }
     onPositionChanged: (mouse) => {
       if (!(pressedButtons & Qt.LeftButton)) return
       if (!dragged && Math.hypot(mouse.x - pressX, mouse.y - pressY) < 10) return
@@ -314,7 +316,7 @@ Rectangle {
     }
   }
 
-  // Glanceable Dynamic Island Surface (always visible at rest & when Control Centre is open)
+  // Glanceable Dynamic Island Surface
   Item {
     anchors.centerIn: parent
     width: foldPill.extent
@@ -331,35 +333,60 @@ Rectangle {
       anchors.rightMargin: 12
       visible: !foldPill.volumeMode
 
-      // Left side: Album art (when playing) + interactive Workspace Pill Dots
+      // Left side: Album art (when playing, corners follow frames.rounding) + per-monitor Workspace Pills
       Row {
         id: leftCluster
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
         spacing: 7
 
-        // Album Art button (click toggles play/pause directly!)
-        Rectangle {
+        Item {
+          id: barArtWrap
           visible: foldPill.playing && foldPill.activitiesOn
           anchors.verticalCenter: parent.verticalCenter
           readonly property int artSz: Math.max(16, Math.round(foldPill.thickness * 0.62))
+          readonly property int artRad: Math.min(Math.floor(artSz / 2), Math.max(0, root.foldRounding))
           width: artSz; height: artSz
-          radius: Math.round(artSz * 0.28)
-          color: Qt.alpha(foldPill.accent, 0.28)
-          clip: true
-          Image {
+
+          Rectangle {
+            id: barArtMask
             anchors.fill: parent
-            source: foldPill.artUrl
-            fillMode: Image.PreserveAspectCrop
-            visible: status === Image.Ready
+            radius: barArtWrap.artRad
+            color: "white"
+            visible: false
+            layer.enabled: true
+            layer.smooth: true
           }
-          Text {
-            anchors.centerIn: parent
-            visible: foldPill.artUrl === ""
-            text: "♪"
-            color: foldPill.ink
-            font.pixelSize: Math.max(10, Math.round(parent.height * 0.6))
+
+          Item {
+            anchors.fill: parent
+            layer.enabled: true
+            layer.smooth: true
+            layer.effect: MultiEffect {
+              maskEnabled: true
+              maskSource: barArtMask
+              maskThresholdMin: 0.3
+              maskSpreadAtMin: 0.3
+            }
+            Rectangle {
+              anchors.fill: parent
+              color: Qt.alpha(foldPill.accent, 0.28)
+            }
+            Image {
+              anchors.fill: parent
+              source: foldPill.artUrl
+              fillMode: Image.PreserveAspectCrop
+              visible: status === Image.Ready
+            }
+            Text {
+              anchors.centerIn: parent
+              visible: foldPill.artUrl === ""
+              text: "♪"
+              color: foldPill.ink
+              font.pixelSize: Math.max(10, Math.round(parent.height * 0.6))
+            }
           }
+
           MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
@@ -370,7 +397,7 @@ Rectangle {
           }
         }
 
-        // Interactive Caelestia/Noctalia-style Workspace Pills
+        // Per-monitor Workspace Pills (displays 1..10 slot on every monitor, never 11..20)
         Row {
           visible: !foldPill.songMode
           anchors.verticalCenter: parent.verticalCenter
@@ -392,7 +419,7 @@ Rectangle {
                 id: wsTxt
                 anchors.centerIn: parent
                 visible: parent.active
-                text: String(modelData.name || modelData.id)
+                text: foldPill.wsSlotLabel(modelData)
                 textFormat: Text.PlainText
                 color: foldPill.onAccent
                 font.family: foldPill.family
@@ -428,7 +455,7 @@ Rectangle {
         font.weight: Font.DemiBold
       }
 
-      // Right side: Live 4-bar Equalizer when playing, or Mute dot + Control Centre indicator
+      // Right side: Live 4-bar Equalizer when playing, or DND / Mute + chevron
       Row {
         id: rightCluster
         anchors.right: parent.right
@@ -461,6 +488,15 @@ Rectangle {
           }
         }
 
+        // Subtle DND indicator icon when Do Not Disturb is active
+        Text {
+          visible: root.foldDnd && !foldPill.playing
+          anchors.verticalCenter: parent.verticalCenter
+          text: "󰂛"
+          font.pixelSize: 11
+          color: foldPill.accent
+        }
+
         // Muted indicator dot when audio is muted
         Rectangle {
           visible: foldPill.muted && !foldPill.playing
@@ -469,7 +505,6 @@ Rectangle {
           color: Commons.Color.urgent || "#e5534b"
         }
 
-        // Subtle Control Centre chevron (rotates cleanly when panel opens)
         Text {
           anchors.verticalCenter: parent.verticalCenter
           text: "▾"

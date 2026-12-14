@@ -7,14 +7,21 @@
 
 #include "flyoutview.h"
 #include "origamiclient.h"
+#include "settings.h"
 #include "style.h"
 
-FlyoutWindow::FlyoutWindow(FlyoutView *view, OrigamiClient *client, bool layerShell, QWidget *parent)
-    : QWidget(parent), m_view(view), m_client(client), m_layerShell(layerShell) {
+FlyoutWindow::FlyoutWindow(FlyoutView *view, OrigamiClient *client, Settings *settings, bool layerShell, QWidget *parent)
+    : QWidget(parent), m_view(view), m_client(client), m_settings(settings), m_layerShell(layerShell) {
     setAttribute(Qt::WA_TranslucentBackground);
     setWindowTitle(QStringLiteral("Origami Flyout"));
     view->setParent(this);
     connect(view, &FlyoutView::finished, this, &FlyoutWindow::Hide);
+    if (m_settings) {
+        connect(m_settings, &Settings::changed, this, [this](const QString &k) {
+            if (k == "bar.style" || k == "bar.position" || k == "bar.thickness" || k == "bar.islandOffset")
+                m_view->setGeometry(panelRect());
+        });
+    }
     connect(&m_dim, &Spring::changed, this, qOverload<>(&QWidget::update));
     connect(&m_dim, &Spring::settled, this, [this] {
         if (m_dim.target() == 0 && m_layerShell)
@@ -33,8 +40,33 @@ FlyoutWindow::FlyoutWindow(FlyoutView *view, OrigamiClient *client, bool layerSh
     }
 }
 
+bool FlyoutWindow::dropsFromIsland() const {
+    return m_settings && m_settings->text("bar.style") == "island" && m_client && m_client->module("origami.bar").enabled;
+}
+
 QRect FlyoutWindow::panelRect() const {
     const QSize s = m_view->sizeHint().boundedTo(size() - QSize(40, 40));
+    if (dropsFromIsland()) {
+        const QString edge = m_settings->text("bar.position");
+        const int thick = qBound(24, m_settings->intValue("bar.thickness"), 80);
+        const qreal off = qBound(0, m_settings->intValue("bar.islandOffset"), 100) / 100.0;
+        const int maxX = qMax(20, width() - s.width() - 20);
+        const int maxY = qMax(20, height() - s.height() - 20);
+        if (edge == "bottom") {
+            const int x = qBound(20, qRound(width() * off - s.width() / 2.0), maxX);
+            return QRect(x, qMax(20, height() - s.height() - thick - 4), s.width(), s.height());
+        }
+        if (edge == "left") {
+            const int y = qBound(20, qRound(height() * off - s.height() / 2.0), maxY);
+            return QRect(thick + 4, y, s.width(), s.height());
+        }
+        if (edge == "right") {
+            const int y = qBound(20, qRound(height() * off - s.height() / 2.0), maxY);
+            return QRect(qMax(20, width() - s.width() - thick - 4), y, s.width(), s.height());
+        }
+        const int x = qBound(20, qRound(width() * off - s.width() / 2.0), maxX);
+        return QRect(x, thick + 4, s.width(), s.height());
+    }
     return QRect((width() - s.width()) / 2, height() - s.height() - 48, s.width(), s.height());
 }
 

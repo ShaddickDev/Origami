@@ -6,16 +6,19 @@
 
 class FlyoutView;
 class OrigamiClient;
+class Settings;
 
 // The flyout's surface: the whole screen, lightly dimmed, with the picker
-// along the bottom. A click outside closes it. Hidden until shown.
+// dropping out of the Island (when active) or along the bottom. A click outside
+// closes it. Hidden until shown.
 class FlyoutWindow : public QWidget {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "io.github.shaddickdev.Origami.Flyout1")
 
 public:
-    FlyoutWindow(FlyoutView *view, OrigamiClient *client, bool layerShell, QWidget *parent = nullptr);
+    FlyoutWindow(FlyoutView *view, OrigamiClient *client, Settings *settings, bool layerShell, QWidget *parent = nullptr);
     QRect panelRect() const;
+    bool dropsFromIsland() const;
     void setKeyStatus(const QString &status) { m_keyStatus = status; }
 
 public slots:
@@ -34,6 +37,7 @@ protected:
 private:
     FlyoutView *m_view;
     OrigamiClient *m_client;
+    Settings *m_settings;
     bool m_layerShell;
     QString m_keyStatus;
     Spring m_dim{this, 260, 28};

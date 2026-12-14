@@ -630,22 +630,57 @@ QWidget *barTabBody(Settings *s, OrigamiClient *client) {
     bindDial(widthDial->dial(), s, "bar.width", QStringLiteral("%"));
     auto *thickDial = new DialCard(Pages::tr("Bar size"));
     bindDial(thickDial->dial(), s, "bar.thickness", QStringLiteral(" px"));
-    auto *gapDial = new DialCard(Pages::tr("Edge gap"));
-    bindDial(gapDial->dial(), s, "bar.gap", QStringLiteral(" px"));
-    dials->addWidget(widthDial, 1);
-    dials->addWidget(thickDial, 1);
-    dials->addWidget(gapDial, 1);
-    tuneCol->addLayout(dials);
-
-    auto *dials2 = new QHBoxLayout;
-    dials2->setSpacing(14);
-    auto *roundDial = new DialCard(Pages::tr("Corner roundness"));
-    bindDial(roundDial->dial(), s, "bar.roundness", QStringLiteral("%"));
     auto *islandPosDial = new DialCard(Pages::tr("Island position"));
     bindDial(islandPosDial->dial(), s, "bar.islandOffset", QStringLiteral("%"));
+    dials->addWidget(widthDial, 1);
+    dials->addWidget(thickDial, 1);
+    dials->addWidget(islandPosDial, 1);
+    tuneCol->addLayout(dials);
+
+    auto *dials2Row = new QWidget;
+    auto *dials2 = new QHBoxLayout(dials2Row);
+    dials2->setContentsMargins(0, 0, 0, 0);
+    dials2->setSpacing(14);
+    auto *gapDial = new DialCard(Pages::tr("Edge gap"));
+    bindDial(gapDial->dial(), s, "bar.gap", QStringLiteral(" px"));
+    auto *roundDial = new DialCard(Pages::tr("Corner roundness"));
+    bindDial(roundDial->dial(), s, "bar.roundness", QStringLiteral("%"));
+    dials2->addWidget(gapDial, 1);
     dials2->addWidget(roundDial, 1);
-    dials2->addWidget(islandPosDial, 1);
-    tuneCol->addLayout(dials2);
+    tuneCol->addWidget(dials2Row);
+
+    auto *islandCurveRow = new QWidget;
+    auto *islandCurves = new QHBoxLayout(islandCurveRow);
+    islandCurves->setContentsMargins(0, 0, 0, 0);
+    islandCurves->setSpacing(14);
+    auto *curveDial = new DialCard(Pages::tr("Island curve"));
+    bindDial(curveDial->dial(), s, "bar.islandCurve", QStringLiteral(" px"));
+    auto *islandRadDial = new DialCard(Pages::tr("Island corners"));
+    bindDial(islandRadDial->dial(), s, "bar.islandRadius", QStringLiteral(" px"));
+    islandCurves->addWidget(curveDial, 1);
+    islandCurves->addWidget(islandRadDial, 1);
+    tuneCol->addWidget(islandCurveRow);
+
+    auto *actionCard = new Card;
+    auto *actionRow = new QHBoxLayout(actionCard);
+    actionRow->setContentsMargins(20, 14, 16, 16);
+    actionRow->setSpacing(12);
+    auto *actionWords = new QVBoxLayout;
+    actionWords->setSpacing(2);
+    actionWords->addWidget(new Ink(Pages::tr("Island behaviour"), 14, QFont::DemiBold));
+    actionWords->addWidget(new Ink(Pages::tr("Choose whether the Island hides at the edge, opens on hover, or opens on click."), 12, QFont::Normal, Ink::Soft));
+    actionRow->addLayout(actionWords, 1);
+    auto *actionChips = new ChipRow(actionCard);
+    actionChips->setAccessibleName(Pages::tr("Island behaviour"));
+    actionChips->setChips({{"click", Pages::tr("Show on click")}, {"hover", Pages::tr("Show on hover")}, {"hide", Pages::tr("Hide")}});
+    actionChips->setCurrent(s->text("bar.islandAction"));
+    QObject::connect(actionChips, &ChipRow::picked, s, [s](const QString &v) { s->set("bar.islandAction", v); });
+    QObject::connect(s, &Settings::changed, actionChips, [actionChips, s](const QString &k) {
+        if (k == "bar.islandAction")
+            actionChips->setCurrent(s->text(k));
+    });
+    actionRow->addWidget(actionChips, 0, Qt::AlignVCenter);
+    tuneCol->addWidget(actionCard);
 
     auto *activities = new FoldRow(Pages::tr("Island live activities"),
                                    Pages::tr("Show compact album art, equalizer, volume and now-playing banners right inside the Notch Island."));
@@ -662,12 +697,13 @@ QWidget *barTabBody(Settings *s, OrigamiClient *client) {
     bindFold(showTitle->fold(), s, "bar.showTitle");
     tuneCol->addWidget(showTitle);
 
-    const auto syncBarOptions = [s, widthDial, gapDial, roundDial, islandPosDial, activities] {
+    const auto syncBarOptions = [s, widthDial, dials2Row, islandPosDial, islandCurveRow, actionCard, activities] {
         const QString st = s->text("bar.style");
         widthDial->setVisible(st == "floating");
-        gapDial->setVisible(st == "floating");
-        roundDial->setVisible(st == "floating");
+        dials2Row->setVisible(st == "floating");
         islandPosDial->setVisible(st == "island");
+        islandCurveRow->setVisible(st == "island");
+        actionCard->setVisible(st == "island");
         activities->setVisible(st == "island");
     };
     syncBarOptions();

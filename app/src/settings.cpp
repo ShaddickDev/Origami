@@ -46,6 +46,9 @@ const QList<Settings::Spec> &Settings::specs() {
         {"bar.width", 100, 15, 100, {}},
         {"bar.roundness", 100, 0, 100, {}},
         {"bar.islandOffset", 50, 0, 100, {}},
+        {"bar.islandCurve", 16, 0, 36, {}},
+        {"bar.islandRadius", 16, 0, 32, {}},
+        {"bar.islandAction", "click", 0, 0, {"click", "hover", "hide"}},
         {"bar.clock24h", true, 0, 0, {}},
         {"bar.islandActivities", true, 0, 0, {}},
         {"bar.showTitle", true, 0, 0, {}},
@@ -294,6 +297,18 @@ QString Settings::describe(const QString &key) const {
         return tr("Bar roundness: %1%").arg(v.toInt());
     if (key == "bar.islandOffset")
         return tr("Island position: %1%").arg(v.toInt());
+    if (key == "bar.islandCurve")
+        return tr("Island curve: %1 px").arg(v.toInt());
+    if (key == "bar.islandRadius")
+        return tr("Island corners: %1 px").arg(v.toInt());
+    if (key == "bar.islandAction") {
+        const QString act = v.toString();
+        if (act == "hover")
+            return tr("Island action: Show on hover");
+        if (act == "hide")
+            return tr("Island action: Hide");
+        return tr("Island action: Show on click");
+    }
     if (key == "frames.gapsIn")
         return tr("Gaps between frames: %1 px").arg(v.toInt());
     if (key == "frames.gapsOut")

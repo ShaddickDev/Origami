@@ -47,7 +47,7 @@ int main(int argc, char *argv[]) {
                                 ? static_cast<OrigamiClient *>(new DemoOrigamiClient(&app))
                                 : static_cast<OrigamiClient *>(new DBusOrigamiClient(&app));
     auto *view = new FlyoutView(client);
-    FlyoutWindow window(view, client, !preview);
+    FlyoutWindow window(view, client, &settings, !preview);
     QObject::connect(&theme, &Theme::changed, client, &OrigamiClient::refreshThemes);
 
     if (preview) {

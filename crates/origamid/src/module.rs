@@ -380,6 +380,11 @@ fn reload_with(
     for r in what {
         match r {
             Reload::OmarchyBar => {
+                // Ask omarchy-shell to clear component cache and reload plugins so
+                // fresh Bar.qml code takes effect immediately instead of staying cached.
+                if on {
+                    let _ = crate::desktop::run_quiet("omarchy-shell", &["-q", "shell", "reloadPlugins"]);
+                }
                 if crate::desktop::run_quiet("omarchy-shell", &["-q", "omarchy.bar", "syncHidden"])
                 {
                     report.push("told Omarchy's bar".into());
@@ -836,29 +841,48 @@ impl Origami {
             if id == "origami.glass" {
                 check_liquid_unload = true;
             }
-            // Fast-path A: moving the native Omarchy bar edge updates `/bar/position`
-            // atomically in-place without deleting `~/.config/omarchy/plugins/origami.bar/`
-            // or flipping `/bar/id` (which races omarchy-shell's plugin loader).
+            // Fast-path A: moving the native Omarchy bar edge or upgrading its
+            // generated QML revision updates files atomically in-place without
+            // deleting `~/.config/omarchy/plugins/origami.bar/` or flipping `/bar/id`.
             if !force && id == "origami.bar" && self.session.omarchy {
-                let only_edge_changed = was
+                let only_native_bar = was
                     .symmetric_difference(&on)
-                    .all(|k| k.starts_with("native-bar:") && !k.starts_with("native-bar-rev:"));
-                if only_edge_changed {
-                    let edge = on
-                        .iter()
-                        .find_map(|k| k.strip_prefix("native-bar:"))
-                        .unwrap_or("top");
-                    let shell = self.ctx.expand("~/.config/omarchy/shell.json")?;
-                    if self.store.json_update_in_place(
-                        "origami.bar",
-                        &shell,
-                        "/bar/position",
-                        serde_json::json!(edge),
-                    )? {
-                        report.push(format!(
-                            "moved bar to {edge} in {}",
-                            self.ctx.show(&shell)
-                        ));
+                    .all(|k| k.starts_with("native-bar:") || k.starts_with("native-bar-rev:"));
+                if only_native_bar {
+                    let edge_changed = was
+                        .symmetric_difference(&on)
+                        .any(|k| k.starts_with("native-bar:"));
+                    let rev_changed = was
+                        .symmetric_difference(&on)
+                        .any(|k| k.starts_with("native-bar-rev:"));
+                    let mut ok = true;
+                    if rev_changed {
+                        let settings = self.settings();
+                        ok &= crate::native_bar::update_in_place(&self.ctx, &mut self.store, &settings)?;
+                        if ok {
+                            report.push("updated origami.bar QML in place".into());
+                        }
+                    }
+                    if ok && edge_changed {
+                        let edge = on
+                            .iter()
+                            .find_map(|k| k.strip_prefix("native-bar:"))
+                            .unwrap_or("top");
+                        let shell = self.ctx.expand("~/.config/omarchy/shell.json")?;
+                        ok = self.store.json_update_in_place(
+                            "origami.bar",
+                            &shell,
+                            "/bar/position",
+                            serde_json::json!(edge),
+                        )?;
+                        if ok {
+                            report.push(format!(
+                                "moved bar to {edge} in {}",
+                                self.ctx.show(&shell)
+                            ));
+                        }
+                    }
+                    if ok {
                         self.reg.modules[i].on = on.into_iter().collect();
                         self.save_reg()?;
                         for r in &m.reload {
@@ -953,12 +977,13 @@ impl Origami {
         report: &mut Vec<String>,
     ) -> Result<()> {
         let session = self.session;
+        let settings = self.settings();
         if m.id == "origami.bar" && session.omarchy {
             let edge = on
                 .iter()
                 .find_map(|k| k.strip_prefix("native-bar:"))
                 .unwrap_or("top");
-            crate::native_bar::install(&self.ctx, &mut self.store, edge)?;
+            crate::native_bar::install(&self.ctx, &mut self.store, edge, &settings)?;
         }
         for f in m
             .files
@@ -982,7 +1007,6 @@ impl Origami {
                 .json_set(&m.id, &file, &j.pointer, j.value.clone())?;
             report.push(format!("set {} in {}", j.pointer, self.ctx.show(&file)));
         }
-        let settings = self.settings();
         let applicable_hypr: Vec<_> = m
             .hyprland
             .iter()

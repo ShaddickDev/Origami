@@ -1261,6 +1261,19 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
         let d = Desktop::from_env();
         thread::spawn(move || crate::extras::run(ctx, d));
     }
+    // Sync enabled modules (e.g., origami.bar after a revision upgrade) in the background on startup.
+    if address.is_none() {
+        let sync_emitter = emitter.clone();
+        thread::spawn(move || {
+            if let Ok(mut o) = crate::Origami::open_env() {
+                if let Ok(report) = o.sync(Some("origami.bar")) {
+                    if !report.is_empty() {
+                        let _ = zbus::block_on(ModulesService::modules_changed(&sync_emitter));
+                    }
+                }
+            }
+        });
+    }
     // Watch GitHub pushes and post an interactive "Update now" notification.
     if address.is_none() {
         if let Ok(ctx) = Ctx::from_env() {

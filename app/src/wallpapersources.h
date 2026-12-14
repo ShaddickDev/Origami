@@ -8,6 +8,7 @@
 class ChipRow;
 class Ink;
 class PaperButton;
+class PaperDropdown;
 class QGridLayout;
 class QLineEdit;
 class QVBoxLayout;
@@ -52,20 +53,24 @@ signals:
     void openAggregators();
 
 private:
-    void rebuildSourceChips();
+    void rebuildSources();
+    void syncFilterControls();
     void search(bool more);
     void rebuildGrid();
     void openPreview(const OrigamiClient::DiscoverItem &item);
 
     OrigamiClient *m_client;
     QLineEdit *m_query = nullptr;
-    ChipRow *m_sourceChips = nullptr;
-    ChipRow *m_mediaChips = nullptr;
-    ChipRow *m_sortChips = nullptr;
-    ChipRow *m_catChips = nullptr;
-    ChipRow *m_resChips = nullptr;
-    ChipRow *m_ratioChips = nullptr;
-    QWidget *m_whFilters = nullptr;
+    PaperDropdown *m_sourceDrop = nullptr;
+    PaperDropdown *m_mediaDrop = nullptr;
+    PaperDropdown *m_sortDrop = nullptr;
+    PaperDropdown *m_catDrop = nullptr;
+    PaperDropdown *m_resDrop = nullptr;
+    PaperDropdown *m_ratioDrop = nullptr;
+    PaperButton *m_filtersBtn = nullptr;
+    PaperButton *m_resetFiltersBtn = nullptr;
+    QWidget *m_filtersDrawer = nullptr;
+    QWidget *m_sortWrap = nullptr;
     Ink *m_status = nullptr;
     QWidget *m_gridHost = nullptr;
     QGridLayout *m_grid = nullptr;
