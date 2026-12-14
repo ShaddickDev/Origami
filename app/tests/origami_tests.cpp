@@ -16,6 +16,9 @@
 
 #include "appcolours.h"
 #include "appspage.h"
+#ifdef ORIGAMI_DEV_BUILD
+#include "aiprompterpage.h"
+#endif
 #include "disabled.h"
 #include "barplacer.h"
 #include "chrome.h"
@@ -1962,6 +1965,24 @@ private slots:
         QVERIFY(s.set("frames.edgeSnap", false));
         QVERIFY(!s.boolValue("frames.edgeSnap"));
     }
+
+#ifdef ORIGAMI_DEV_BUILD
+    void aiPrompterListsModelsAndAppliesActions() {
+        DemoOrigamiClient client;
+        AiPrompterPage page(&client);
+        page.resize(820, 620);
+        page.show();
+        QVERIFY(client.aiModels().size() >= 3);
+        page.selectModel(QStringLiteral("claude:sonnet"));
+        page.sendText(QStringLiteral("Switch to floating frames"));
+        QCOMPARE(page.messageCount(), 2);
+        QCOMPARE(page.lastActionsCount(), 1);
+        QSignalSpy reloadSpy(&page, &AiPrompterPage::settingsReloadNeeded);
+        page.applyActionsAt(1);
+        QCOMPARE(reloadSpy.count(), 1);
+        QVERIFY(client.calls.contains(QStringLiteral("aiAction set_setting")));
+    }
+#endif
 };
 
 QTEST_MAIN(OrigamiTests)

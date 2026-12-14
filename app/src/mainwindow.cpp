@@ -24,7 +24,11 @@
 
 MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *parent)
     : QWidget(parent), m_settings(settings), m_client(client) {
+#ifdef ORIGAMI_DEV_BUILD
+    setWindowTitle(QStringLiteral("Origami Dev"));
+#else
     setWindowTitle(tr("Origami"));
+#endif
     setMinimumSize(940, 620);
     resize(1200, 780);
 
@@ -43,7 +47,11 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     mark->setFixedSize(44, 44);
     brand->addWidget(mark);
     brand->addSpacing(8);
+#ifdef ORIGAMI_DEV_BUILD
+    brand->addWidget(new Ink(QStringLiteral("Origami Dev"), 18, QFont::Bold));
+#else
     brand->addWidget(new Ink(QStringLiteral("Origami"), 21, QFont::Bold));
+#endif
     brand->addStretch(1);
     sideCol->addLayout(brand);
     m_rail = new Rail;
@@ -153,6 +161,9 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     // Spotlight: Ctrl+K, or / as in a browser.
     key(QKeySequence(Qt::CTRL | Qt::Key_K), [this] { spotlight()->setOpen(!spotlight()->isOpen()); })
         ->setKeys({QKeySequence(Qt::CTRL | Qt::Key_K), QKeySequence(Qt::Key_Slash)});
+#ifdef ORIGAMI_DEV_BUILD
+    key(QKeySequence(Qt::CTRL | Qt::Key_J), [this] { ShowPage(QStringLiteral("ai")); });
+#endif
     key(QKeySequence(Qt::Key_Q), [this] { close(); });
 
     build();
@@ -180,6 +191,9 @@ void MainWindow::build() {
         {"apps", tr("Apps"), false, tr("System")},
         {"lock", tr("Lock & Login"), false, {}},
         {"general", tr("Preferences"), false, {}},
+#ifdef ORIGAMI_DEV_BUILD
+        {"ai", QStringLiteral("AI Prompter"), false, QStringLiteral("Dev")},
+#endif
     };
     const auto say = [this](const QString &message, bool problem) { m_toast->say(message, {}, problem); };
     QList<Rail::Entry> rail;
@@ -195,6 +209,14 @@ void MainWindow::build() {
                 else
                     ShowPage(id);
             });
+#ifdef ORIGAMI_DEV_BUILD
+        else if (e.id == "ai")
+            w = Pages::aiPrompter(m_client, say, [this] {
+                m_quiet = true;
+                m_settings->reload();
+                m_quiet = false;
+            });
+#endif
         else if (e.id == "appearance")
             w = Pages::appearance(m_settings, m_client, say);
         else if (e.id == "wallpapers")
@@ -223,7 +245,11 @@ void MainWindow::build() {
 }
 
 void MainWindow::retranslate() {
+#ifdef ORIGAMI_DEV_BUILD
+    setWindowTitle(QStringLiteral("Origami Dev"));
+#else
     setWindowTitle(tr("Origami"));
+#endif
     if (m_searchBtn)
         m_searchBtn->setText(tr("Search    Ctrl + K"));
     build();

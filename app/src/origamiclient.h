@@ -358,6 +358,53 @@ public:
     virtual void refreshManagedApps() {}
     virtual void bulkRemoveApps(const QList<ManagedApp> &items) { Q_UNUSED(items); }
 
+#ifdef ORIGAMI_DEV_BUILD
+    struct AiModel {
+        QString id, provider, model, label, detail;
+    };
+    struct AiContext {
+        QString summary, theme, branch, repoPath;
+        int displays = 0, windows = 0, apps = 0;
+    };
+    struct AiTurn {
+        QString role, content;
+    };
+    struct AiAction {
+        QString kind, label, rawJson;
+    };
+    struct AiReply {
+        QString requestId, provider, model, reply, error, contextSummary;
+        bool ok = false;
+        qint64 elapsedMs = 0;
+        QList<AiAction> actions;
+    };
+    const QList<AiModel> &aiModels() const { return m_aiModels; }
+    const AiContext &aiContext() const { return m_aiContext; }
+    virtual void refreshAiModels() {}
+    virtual void refreshAiContext(bool includeDesktop, bool includeCodebase) {
+        Q_UNUSED(includeDesktop);
+        Q_UNUSED(includeCodebase);
+    }
+    virtual void sendAiPrompt(const QString &requestId, const QString &provider, const QString &model,
+                              const QString &prompt, const QList<AiTurn> &history,
+                              bool includeDesktop, bool includeCodebase) {
+        Q_UNUSED(requestId);
+        Q_UNUSED(provider);
+        Q_UNUSED(model);
+        Q_UNUSED(prompt);
+        Q_UNUSED(history);
+        Q_UNUSED(includeDesktop);
+        Q_UNUSED(includeCodebase);
+    }
+    virtual void cancelAiPrompt(const QString &requestId) { Q_UNUSED(requestId); }
+    virtual void applyAiActions(const QList<AiAction> &actions,
+                                std::function<void(bool ok, const QString &summary, bool reloadSettings)> done) {
+        Q_UNUSED(actions);
+        if (done)
+            done(false, QStringLiteral("AI actions unavailable"), false);
+    }
+#endif
+
     virtual void focusWindow(const QString &id) = 0;
     virtual void focusWorkspace(const QString &id) = 0;
     virtual void moveWindow(const QString &window, const QString &workspace) = 0;
@@ -431,6 +478,11 @@ signals:
     void matugenRemoved(bool ok, const QString &error);
     void managedAppsChanged();
     void appsRemoved(bool ok, const QString &summary);
+#ifdef ORIGAMI_DEV_BUILD
+    void aiModelsChanged();
+    void aiContextChanged();
+    void aiPromptFinished(const OrigamiClient::AiReply &reply);
+#endif
 
 protected:
     void setState(const State &state);
@@ -474,6 +526,18 @@ protected:
         m_managedApps = list;
         emit managedAppsChanged();
     }
+#ifdef ORIGAMI_DEV_BUILD
+    QList<AiModel> m_aiModels;
+    AiContext m_aiContext;
+    void setAiModels(const QList<AiModel> &list) {
+        m_aiModels = list;
+        emit aiModelsChanged();
+    }
+    void setAiContext(const AiContext &ctx) {
+        m_aiContext = ctx;
+        emit aiContextChanged();
+    }
+#endif
     void setWallpaperEngineStatus(const WallpaperEngineStatus &s) {
         m_weStatus = s;
         emit wallpaperEngineStatusChanged();
@@ -608,6 +672,16 @@ public:
     void syncModules() override;
     void refreshManagedApps() override;
     void bulkRemoveApps(const QList<ManagedApp> &items) override;
+#ifdef ORIGAMI_DEV_BUILD
+    void refreshAiModels() override;
+    void refreshAiContext(bool includeDesktop, bool includeCodebase) override;
+    void sendAiPrompt(const QString &requestId, const QString &provider, const QString &model,
+                      const QString &prompt, const QList<AiTurn> &history,
+                      bool includeDesktop, bool includeCodebase) override;
+    void cancelAiPrompt(const QString &requestId) override;
+    void applyAiActions(const QList<AiAction> &actions,
+                        std::function<void(bool ok, const QString &summary, bool reloadSettings)> done) override;
+#endif
 
 private slots:
     void onChanged(const QStringList &topics);
@@ -618,6 +692,9 @@ private slots:
     void onColorsChanged(bool ok, const QString &error);
     void onWallpapersDone(uint token, bool ok, const QString &error, const QString &json);
     void onAppsRemoved(bool ok, const QString &summary, const QString &detailJson);
+#ifdef ORIGAMI_DEV_BUILD
+    void onAiPromptFinished(const QString &requestId, bool ok, const QString &replyJson);
+#endif
     void refreshModulesSlot();
 
 private:
@@ -705,6 +782,16 @@ public:
     void migrateOmagami() override;
     void refreshManagedApps() override;
     void bulkRemoveApps(const QList<ManagedApp> &items) override;
+#ifdef ORIGAMI_DEV_BUILD
+    void refreshAiModels() override;
+    void refreshAiContext(bool includeDesktop, bool includeCodebase) override;
+    void sendAiPrompt(const QString &requestId, const QString &provider, const QString &model,
+                      const QString &prompt, const QList<AiTurn> &history,
+                      bool includeDesktop, bool includeCodebase) override;
+    void cancelAiPrompt(const QString &requestId) override;
+    void applyAiActions(const QList<AiAction> &actions,
+                        std::function<void(bool ok, const QString &summary, bool reloadSettings)> done) override;
+#endif
     void setDemoOmagami(bool pending) { setOmagamiPending(pending); }
     QString demoFont = QStringLiteral("JetBrainsMono Nerd Font"), demoIcons = QStringLiteral("Papercraft");
     void setDemoLogin(bool offered, bool encrypted) {

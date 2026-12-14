@@ -24,12 +24,19 @@
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
+#ifdef ORIGAMI_DEV_BUILD
+    app.setApplicationName("origami-dev");
+    app.setApplicationDisplayName("Origami Dev");
+    app.setApplicationVersion("0.1.2-dev");
+    app.setDesktopFileName("origami-dev");
+#else
     app.setApplicationName("origami");
     app.setApplicationDisplayName("Origami");
     app.setApplicationVersion("0.1.2");
     // Matches the window to origami.desktop, so the compositor (Wayland app
     // id) and the launcher pick up the installed icon.
     app.setDesktopFileName("origami");
+#endif
     app.setWindowIcon(QIcon::fromTheme("origami", QIcon(":/origami.svg")));
     QApplication::setStyle("Fusion");
 
@@ -43,7 +50,11 @@ int main(int argc, char *argv[]) {
     const QString page = pageAt > 0 ? app.arguments().value(pageAt + 1) : QString();
     const bool look = qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
     QDBusConnection bus = QDBusConnection::sessionBus();
+#ifdef ORIGAMI_DEV_BUILD
+    const QString name = QStringLiteral("io.github.shaddickdev.Origami.Dev.App");
+#else
     const QString name = QStringLiteral("io.github.shaddickdev.Origami.App");
+#endif
     const QString path = QStringLiteral("/io/github/shaddickdev/Origami/App");
     if (!look && bus.isConnected() && !bus.registerService(name)) {
         bus.call(QDBusMessage::createMethodCall(name, path, "io.github.shaddickdev.Origami.App1", "ShowPage") << page);

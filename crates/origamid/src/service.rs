@@ -1196,6 +1196,78 @@ impl AppsService {
     ) -> zbus::Result<()>;
 }
 
+#[cfg(feature = "dev-ai")]
+struct AiService {
+    active: crate::ai_dev::ActiveRuns,
+}
+
+#[cfg(feature = "dev-ai")]
+#[interface(name = "io.github.shaddickdev.Origami.Ai1")]
+impl AiService {
+    async fn models(&self) -> fdo::Result<String> {
+        let list = spawn_blocking(crate::ai_dev::list_models)
+            .await
+            .map_err(|_| fdo::Error::Failed("model scan cancelled".into()))?;
+        serde_json::to_string(&list).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    async fn context_snapshot(
+        &self,
+        include_desktop: bool,
+        include_codebase: bool,
+    ) -> fdo::Result<String> {
+        let ctx = Ctx::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        let snap = spawn_blocking(move || {
+            crate::ai_dev::build_context(&ctx, include_desktop, include_codebase)
+        })
+        .await
+        .map_err(|_| fdo::Error::Failed("context build cancelled".into()))?;
+        serde_json::to_string(&snap).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    async fn prompt(
+        &self,
+        request_json: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let req: crate::ai_dev::PromptRequest = serde_json::from_str(&request_json)
+            .map_err(|e| fdo::Error::InvalidArgs(e.to_string()))?;
+        let ctx = Ctx::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        let active = self.active.clone();
+        let em = emitter.into_owned();
+        thread::spawn(move || {
+            let reply = crate::ai_dev::run_prompt(&ctx, &req, &active);
+            let ok = reply.ok;
+            let request_id = reply.request_id.clone();
+            let payload = serde_json::to_string(&reply).unwrap_or_default();
+            let _ = zbus::block_on(Self::prompt_finished(&em, request_id, ok, payload));
+        });
+        Ok(())
+    }
+
+    async fn cancel(&self, request_id: String) -> fdo::Result<bool> {
+        Ok(crate::ai_dev::cancel_prompt(&request_id, &self.active))
+    }
+
+    async fn apply_actions(&self, actions_json: String) -> fdo::Result<String> {
+        let actions: Vec<crate::ai_dev::AiAction> = serde_json::from_str(&actions_json)
+            .map_err(|e| fdo::Error::InvalidArgs(e.to_string()))?;
+        let ctx = Ctx::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        let report = spawn_blocking(move || crate::ai_dev::apply_actions(&ctx, &actions))
+            .await
+            .map_err(|_| fdo::Error::Failed("action apply cancelled".into()))?;
+        serde_json::to_string(&report).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    #[zbus(signal)]
+    async fn prompt_finished(
+        emitter: &SignalEmitter<'_>,
+        request_id: String,
+        ok: bool,
+        reply_json: String,
+    ) -> zbus::Result<()>;
+}
+
 struct UpdatesService {
     active_notify_id: Arc<Mutex<u32>>,
 }
@@ -1253,7 +1325,7 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
         None => connection::Builder::session(),
     };
     let conn = zbus::block_on(async move {
-        let conn = builder
+        let builder = builder
             .serve_at(PATH, service)
             .serve_at(PATH, DesktopService { desktop })
             .serve_at(PATH, ModulesService)
@@ -1272,7 +1344,15 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
                     active_notify_id: update_served_id,
                 },
             )
-            .serve_at(PATH, AppsService)
+            .serve_at(PATH, AppsService);
+        #[cfg(feature = "dev-ai")]
+        let builder = builder.serve_at(
+            PATH,
+            AiService {
+                active: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            },
+        );
+        let conn = builder
             .build()
             .await?;
         // Never wait in the queue for the name: a second origamid exits.

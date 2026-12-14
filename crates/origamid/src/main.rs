@@ -594,6 +594,15 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             let ctx = Ctx::from_env()?;
             json(&origamid::app_manager::list_apps(&ctx.home))?;
         }
+        #[cfg(feature = "dev-ai")]
+        ["ai", "models"] => {
+            json(&origamid::ai_dev::list_models())?;
+        }
+        #[cfg(feature = "dev-ai")]
+        ["ai", "context"] => {
+            let ctx = Ctx::from_env()?;
+            json(&origamid::ai_dev::build_context(&ctx, true, true))?;
+        }
         _ => return Ok(false),
     }
     Ok(true)
