@@ -1236,7 +1236,14 @@ impl AiService {
         let active = self.active.clone();
         let em = emitter.into_owned();
         thread::spawn(move || {
-            let reply = crate::ai_dev::run_prompt(&ctx, &req, &active);
+            let req_id_progress = req.request_id.clone();
+            let reply = crate::ai_dev::run_prompt(&ctx, &req, &active, &|line: &str| {
+                let _ = zbus::block_on(Self::prompt_progress(
+                    &em,
+                    req_id_progress.clone(),
+                    line.to_string(),
+                ));
+            });
             let ok = reply.ok;
             let request_id = reply.request_id.clone();
             let payload = serde_json::to_string(&reply).unwrap_or_default();
@@ -1259,12 +1266,127 @@ impl AiService {
         serde_json::to_string(&report).map_err(|e| fdo::Error::Failed(e.to_string()))
     }
 
+    async fn apply_dev_update(&self, app_pid: i64, page: String) -> fdo::Result<String> {
+        let ctx = Ctx::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        crate::ai_dev::spawn_dev_relaunch(&ctx, app_pid, &page)
+            .map_err(|e| fdo::Error::Failed(e.0))
+    }
+
+    async fn github_status(&self) -> fdo::Result<String> {
+        let ctx = Ctx::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        let st = spawn_blocking(move || crate::ai_dev::github_status(&ctx))
+            .await
+            .map_err(|_| fdo::Error::Failed("github status cancelled".into()))?;
+        serde_json::to_string(&st).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    async fn github_login(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> fdo::Result<()> {
+        let ctx = Ctx::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        let em = emitter.into_owned();
+        thread::spawn(move || {
+            let res = crate::ai_dev::github_login(&ctx, &|code: &str, url: &str| {
+                let _ = zbus::block_on(Self::github_auth_code(
+                    &em,
+                    code.to_string(),
+                    url.to_string(),
+                ));
+            });
+            match res {
+                Ok(account) => {
+                    let _ = zbus::block_on(Self::github_auth_finished(
+                        &em,
+                        true,
+                        account,
+                        String::new(),
+                    ));
+                }
+                Err(e) => {
+                    let _ = zbus::block_on(Self::github_auth_finished(
+                        &em,
+                        false,
+                        String::new(),
+                        e.0,
+                    ));
+                }
+            }
+        });
+        Ok(())
+    }
+
+    async fn github_logout(&self) -> fdo::Result<String> {
+        let ctx = Ctx::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        spawn_blocking(move || crate::ai_dev::github_logout(&ctx))
+            .await
+            .map_err(|_| fdo::Error::Failed("github logout cancelled".into()))?
+            .map_err(|e| fdo::Error::Failed(e.0))?;
+        Ok("logged_out".into())
+    }
+
+    async fn push_main(
+        &self,
+        commit_hint: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let ctx = Ctx::from_env().map_err(|e| fdo::Error::Failed(e.0))?;
+        let em = emitter.into_owned();
+        thread::spawn(move || {
+            let report = crate::ai_dev::push_origami_main(&ctx, &commit_hint, &|line: &str| {
+                let _ = zbus::block_on(Self::github_push_progress(&em, line.to_string()));
+            });
+            let _ = zbus::block_on(Self::github_push_finished(
+                &em,
+                report.ok,
+                report.commit,
+                report.summary,
+                report.error,
+            ));
+        });
+        Ok(())
+    }
+
+    #[zbus(signal)]
+    async fn prompt_progress(
+        emitter: &SignalEmitter<'_>,
+        request_id: String,
+        line: String,
+    ) -> zbus::Result<()>;
+
     #[zbus(signal)]
     async fn prompt_finished(
         emitter: &SignalEmitter<'_>,
         request_id: String,
         ok: bool,
         reply_json: String,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn github_auth_code(
+        emitter: &SignalEmitter<'_>,
+        code: String,
+        url: String,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn github_auth_finished(
+        emitter: &SignalEmitter<'_>,
+        ok: bool,
+        account: String,
+        error: String,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn github_push_progress(
+        emitter: &SignalEmitter<'_>,
+        line: String,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn github_push_finished(
+        emitter: &SignalEmitter<'_>,
+        ok: bool,
+        commit: String,
+        summary: String,
+        error: String,
     ) -> zbus::Result<()>;
 }
 

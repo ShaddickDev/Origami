@@ -184,12 +184,10 @@ void MainWindow::build() {
         {"home", tr("Home"), false, {}},
         {"appearance", tr("Themes"), false, tr("Appearance")},
         {"wallpapers", tr("Wallpapers"), false, {}},
-        {"desktop", tr("Windows & Displays"), false, tr("Desktop")},
-        {"bar", tr("Bar"), false, {}},
-        {"spotlight", tr("Spotlight"), false, tr("Search & keys")},
-        {"shortcuts", tr("Shortcuts"), false, {}},
+        {"style", tr("Style & Glass"), false, {}},
+        {"desktop", tr("Desktop"), false, tr("Workspace")},
+        {"controls", tr("Search & Keys"), false, {}},
         {"apps", tr("Apps"), false, tr("System")},
-        {"lock", tr("Lock & Login"), false, {}},
         {"general", tr("Preferences"), false, {}},
 #ifdef ORIGAMI_DEV_BUILD
         {"ai", QStringLiteral("AI Prompter"), false, QStringLiteral("Dev")},
@@ -221,18 +219,14 @@ void MainWindow::build() {
             w = Pages::appearance(m_settings, m_client, say);
         else if (e.id == "wallpapers")
             w = Pages::wallpapers(m_settings, m_client, say);
+        else if (e.id == "style")
+            w = Pages::style(m_settings, m_client, say);
         else if (e.id == "desktop")
             w = Pages::desktop(m_settings, m_client, say);
-        else if (e.id == "bar")
-            w = Pages::bar(m_settings, m_client);
-        else if (e.id == "spotlight")
-            w = Pages::spotlight(m_settings, m_client, [this] { spotlight()->setOpen(true); });
-        else if (e.id == "shortcuts")
-            w = Pages::shortcuts(m_settings, m_client, say);
+        else if (e.id == "controls")
+            w = Pages::controls(m_settings, m_client, say, [this] { spotlight()->setOpen(true); });
         else if (e.id == "apps")
             w = Pages::apps(m_client, say);
-        else if (e.id == "lock")
-            w = Pages::lock(m_settings, m_client);
         else if (e.id == "general")
             w = Pages::general(m_settings, m_client, say, [this] { emit disableRequested(); });
         m_pages->addPage(w);
@@ -381,16 +375,25 @@ void MainWindow::ShowPage(const QString &id) {
     // Route both top-level category ids and specific feature/tab ids cleanly.
     QString target = id;
     QString tab;
-    if (id == "browse" || id == "studio" || id == "schedule" || id == "themes" || id == "colours" || id == "glass") {
+    if (id == "browse" || id == "studio" || id == "schedule" || id == "themes") {
         target = QStringLiteral("appearance");
         tab = id;
     } else if (id == "library" || id == "palette" || id == "pictures" || id == "sources" || id == "motion") {
         target = QStringLiteral("wallpapers");
         tab = id;
+    } else if (id == "glass" || id == "colours" || id == "lock") {
+        target = QStringLiteral("style");
+        tab = id;
     } else if (id == "frames" || id == "displays") {
         target = QStringLiteral("desktop");
         tab = QStringLiteral("frames");
-    } else if (id == "profiles" || id == "shells" || id == "advanced") {
+    } else if (id == "bar" || id == "shells") {
+        target = QStringLiteral("desktop");
+        tab = id;
+    } else if (id == "spotlight" || id == "shortcuts") {
+        target = QStringLiteral("controls");
+        tab = id;
+    } else if (id == "profiles" || id == "advanced") {
         target = QStringLiteral("general");
         tab = id;
     } else if (id == "interface" || id == "preferences") {

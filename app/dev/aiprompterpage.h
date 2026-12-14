@@ -8,6 +8,7 @@
 class Ink;
 class PaperButton;
 class PaperDropdown;
+class ProgressLine;
 class QPlainTextEdit;
 class QVBoxLayout;
 
@@ -21,12 +22,17 @@ public:
     explicit AiPrompterPage(OrigamiClient *client, QWidget *parent = nullptr);
 
     void selectModel(const QString &modelId);
-    void sendText(const QString &text);
+    bool sendText(const QString &text);
     void stopActive();
     void clearChat();
+    QPlainTextEdit *inputField() const { return m_input; }
     int messageCount() const { return int(m_messages.size()); }
     int lastActionsCount() const;
     void applyActionsAt(int messageIndex);
+    QString liveProgressText() const { return m_activeProgress; }
+    void startGithubSignIn();
+    void pushToMain();
+    QString githubButtonText() const;
 
 signals:
     void said(const QString &message, bool problem);
@@ -51,10 +57,16 @@ private:
         QString actionResult;
     };
 
+    void startModelRefresh();
     void rebuildModels();
     void rebuildMessages();
     void updateStatus();
+    void updateGithubControls();
     void restyleComposer();
+    void loadSession();
+    void saveSession() const;
+    void clearSavedSession() const;
+    QString sessionFilePath() const;
     const OrigamiClient::AiModel *currentModel() const;
 
     OrigamiClient *m_client = nullptr;
@@ -73,16 +85,28 @@ private:
 
     QPlainTextEdit *m_input = nullptr;
     Ink *m_status = nullptr;
+    PaperButton *m_ghAuthBtn = nullptr;
+    PaperButton *m_pushMainBtn = nullptr;
     PaperButton *m_sendBtn = nullptr;
     PaperButton *m_stopBtn = nullptr;
 
     QString m_providerFilter = QStringLiteral("all");
     QString m_selectedModelId;
     QString m_activeRequestId;
+    QString m_activeProgress;
+    QString m_ghAuthCode;
+    QString m_ghBtnText;
+    QString m_pushProgress;
+    ProgressLine *m_pendingProgress = nullptr;
     QList<ChatMessage> m_messages;
     bool m_includeDesktop = true;
     bool m_includeCodebase = true;
     bool m_autoApply = false;
     bool m_loaded = false;
+    bool m_loadingModels = false;
+    bool m_relaunching = false;
+    bool m_ghLoggingIn = false;
+    bool m_pushingMain = false;
+    bool m_pushAfterAuth = false;
     int m_reqCounter = 0;
 };

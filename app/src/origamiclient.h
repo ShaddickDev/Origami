@@ -348,6 +348,7 @@ public:
     const State &state() const { return m_state; }
     Status status() const { return m_status; }
     QString problem() const { return m_problem; }
+    virtual bool isDemo() const { return false; }
 
     // Installed desktop apps, Flatpaks, and webapps managed by origamid.
     struct ManagedApp {
@@ -377,9 +378,20 @@ public:
         bool ok = false;
         qint64 elapsedMs = 0;
         QList<AiAction> actions;
+        bool devRebuildReady = false;
+        QString devRebuildNote;
+    };
+    struct GithubStatus {
+        bool cliAvailable = false;
+        bool loggedIn = false;
+        bool repoFound = false;
+        bool dirty = false;
+        QString account;
+        QString branch;
     };
     const QList<AiModel> &aiModels() const { return m_aiModels; }
     const AiContext &aiContext() const { return m_aiContext; }
+    const GithubStatus &githubStatus() const { return m_githubStatus; }
     virtual void refreshAiModels() {}
     virtual void refreshAiContext(bool includeDesktop, bool includeCodebase) {
         Q_UNUSED(includeDesktop);
@@ -403,6 +415,17 @@ public:
         if (done)
             done(false, QStringLiteral("AI actions unavailable"), false);
     }
+    virtual void applyDevUpdate(qint64 appPid, const QString &page,
+                                std::function<void(bool ok, const QString &error)> done) {
+        Q_UNUSED(appPid);
+        Q_UNUSED(page);
+        if (done)
+            done(false, QStringLiteral("Dev auto-update unavailable"));
+    }
+    virtual void refreshGithubStatus() {}
+    virtual void startGithubLogin() {}
+    virtual void logoutGithub() {}
+    virtual void pushOrigamiMain(const QString &commitHint) { Q_UNUSED(commitHint); }
 #endif
 
     virtual void focusWindow(const QString &id) = 0;
@@ -481,7 +504,13 @@ signals:
 #ifdef ORIGAMI_DEV_BUILD
     void aiModelsChanged();
     void aiContextChanged();
+    void aiPromptProgress(const QString &requestId, const QString &line);
     void aiPromptFinished(const OrigamiClient::AiReply &reply);
+    void githubStatusChanged();
+    void githubAuthCode(const QString &code, const QString &url);
+    void githubAuthFinished(bool ok, const QString &account, const QString &error);
+    void githubPushProgress(const QString &line);
+    void githubPushFinished(bool ok, const QString &commit, const QString &summary, const QString &error);
 #endif
 
 protected:
@@ -529,6 +558,7 @@ protected:
 #ifdef ORIGAMI_DEV_BUILD
     QList<AiModel> m_aiModels;
     AiContext m_aiContext;
+    GithubStatus m_githubStatus;
     void setAiModels(const QList<AiModel> &list) {
         m_aiModels = list;
         emit aiModelsChanged();
@@ -536,6 +566,10 @@ protected:
     void setAiContext(const AiContext &ctx) {
         m_aiContext = ctx;
         emit aiContextChanged();
+    }
+    void setGithubStatus(const GithubStatus &st) {
+        m_githubStatus = st;
+        emit githubStatusChanged();
     }
 #endif
     void setWallpaperEngineStatus(const WallpaperEngineStatus &s) {
@@ -681,6 +715,12 @@ public:
     void cancelAiPrompt(const QString &requestId) override;
     void applyAiActions(const QList<AiAction> &actions,
                         std::function<void(bool ok, const QString &summary, bool reloadSettings)> done) override;
+    void applyDevUpdate(qint64 appPid, const QString &page,
+                        std::function<void(bool ok, const QString &error)> done) override;
+    void refreshGithubStatus() override;
+    void startGithubLogin() override;
+    void logoutGithub() override;
+    void pushOrigamiMain(const QString &commitHint) override;
 #endif
 
 private slots:
@@ -693,7 +733,12 @@ private slots:
     void onWallpapersDone(uint token, bool ok, const QString &error, const QString &json);
     void onAppsRemoved(bool ok, const QString &summary, const QString &detailJson);
 #ifdef ORIGAMI_DEV_BUILD
+    void onAiPromptProgress(const QString &requestId, const QString &line);
     void onAiPromptFinished(const QString &requestId, bool ok, const QString &replyJson);
+    void onGithubAuthCode(const QString &code, const QString &url);
+    void onGithubAuthFinished(bool ok, const QString &account, const QString &error);
+    void onGithubPushProgress(const QString &line);
+    void onGithubPushFinished(bool ok, const QString &commit, const QString &summary, const QString &error);
 #endif
     void refreshModulesSlot();
 
@@ -726,6 +771,7 @@ class DemoOrigamiClient : public OrigamiClient {
 
 public:
     explicit DemoOrigamiClient(QObject *parent = nullptr);
+    bool isDemo() const override { return true; }
     void focusWindow(const QString &id) override;
     void focusWorkspace(const QString &id) override;
     void moveWindow(const QString &window, const QString &workspace) override;
@@ -791,6 +837,17 @@ public:
     void cancelAiPrompt(const QString &requestId) override;
     void applyAiActions(const QList<AiAction> &actions,
                         std::function<void(bool ok, const QString &summary, bool reloadSettings)> done) override;
+    void applyDevUpdate(qint64 appPid, const QString &page,
+                        std::function<void(bool ok, const QString &error)> done) override;
+    void refreshGithubStatus() override;
+    void startGithubLogin() override;
+    void logoutGithub() override;
+    void pushOrigamiMain(const QString &commitHint) override;
+    bool aiAutoComplete = true;
+    bool aiDemoRebuildReady = false;
+    bool demoGithubLoggedIn = false;
+    QString demoGithubAccount = QStringLiteral("ShaddickDev");
+    QString lastAiRequestId;
 #endif
     void setDemoOmagami(bool pending) { setOmagamiPending(pending); }
     QString demoFont = QStringLiteral("JetBrainsMono Nerd Font"), demoIcons = QStringLiteral("Papercraft");

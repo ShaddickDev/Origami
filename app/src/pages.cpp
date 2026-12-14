@@ -1171,6 +1171,71 @@ QWidget *profilesTabBody(OrigamiClient *client, const std::function<void(const Q
                            Pages::tr("A whole setup under one name: Origami's settings and parts, the theme, the font and the icons.")));
     return body;
 }
+
+QWidget *lockTabBody(Settings *s, OrigamiClient *client) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+
+    col->addWidget(moduleRow(client, "origami.lock", Pages::tr("Origami's lock screen style"),
+                             Pages::tr("Styles the lock screen you have: Omarchy's, hyprlock on Hyprland, or swaylock on "
+                                       "niri and Mango. Unlocking, with a password or a fingerprint, stays the locker's own. "
+                                       "Turning it off puts the locker's own look back.")));
+
+    auto *style = new SpecimenPicker;
+    style->setAccessibleName(Pages::tr("Lock screen style"));
+    style->setMinimumHeight(150);
+    QList<SpecimenPicker::Option> options;
+    for (const QString &id : {QStringLiteral("omarchy"), QStringLiteral("glass"), QStringLiteral("paper"),
+                              QStringLiteral("outline"), QStringLiteral("underline")})
+        options.append({id, Settings::lockStyleName(id),
+                        [id](QPainter &p, const QRectF &r, bool c) { paintLockStyle(p, r, c, id); }});
+    style->setOptions(options);
+    bindPicker(style, s, "lock.style");
+    col->addWidget(section(Pages::tr("Password field"), style,
+                           Pages::tr("Every style takes its colours from your theme, so it changes with it.")));
+
+    auto *boot = new Ink(Pages::tr("The screen that unlocks your drive at boot already wears your theme: Omarchy colours it "
+                                   "each time the theme changes, including every theme Origami puts on."),
+                         13, QFont::Normal, Ink::Soft);
+    boot->setWordWrap(true);
+    QWidget *bootSection = section(Pages::tr("At boot"), boot);
+    col->addWidget(bootSection);
+
+    // A login screen of its own (SDDM, no encrypted drive): Origami's theme for it.
+    auto *loginRow = new FoldRow(Pages::tr("Origami's login screen"),
+                                 Pages::tr("Your theme's colours on the login screen, with the time and one field for the "
+                                           "password. Asks for admin rights; turning it off puts SDDM's own choice back."));
+    loginRow->setObjectName("loginRow");
+    col->addWidget(loginRow);
+    const auto refreshLogin = [client, loginRow, bootSection] {
+        const auto &l = client->login();
+        loginRow->setVisible(l.offered);
+        loginRow->fold()->blockSignals(true);
+        loginRow->fold()->setChecked(l.active);
+        loginRow->fold()->blockSignals(false);
+        bootSection->setVisible(l.encrypted);
+    };
+    refreshLogin();
+    QObject::connect(client, &OrigamiClient::loginChanged, loginRow, refreshLogin);
+    QObject::connect(loginRow->fold(), &FoldSwitch::toggled, client, [client](bool on) { client->setLogin(on); });
+    return body;
+}
+
+QWidget *shortcutsTabBody(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *body = new QWidget;
+    auto *col = new QVBoxLayout(body);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(14);
+    col->addWidget(moduleRow(client, "origami.shortcuts", Pages::tr("Remap desktop shortcuts"),
+                             Pages::tr("Applies your remapped Omarchy and desktop shortcuts when Hyprland loads. "
+                                       "Turning it off restores every key and removes Origami's hook from hyprland.lua.")));
+    auto *view = new ShortcutsView(client);
+    QObject::connect(view, &ShortcutsView::said, view, [say](const QString &m, bool p) { say(m, p); });
+    col->addWidget(view);
+    return body;
+}
 } // namespace
 
 bool Pages::selectTab(QWidget *pageWidget, const QString &tabId) {
@@ -1215,13 +1280,11 @@ QWidget *Pages::appearance(Settings *s, OrigamiClient *client, const std::functi
     installedCol->addWidget(studioBar);
 
     QWidget *pg = tabbedPage(tr("Themes"),
-                             tr("Choose a desktop theme, craft your own in Studio, or customise colours and Liquid Glass."),
+                             tr("Choose a desktop theme, browse community palettes, craft in Studio, or schedule switching."),
                              {{"themes", tr("Installed"), installed},
                               {"browse", tr("Browse"), browseThemes(s, say, client)},
                               {"studio", tr("Studio"), studio},
-                              {"schedule", tr("Switching"), themeOptions(s, client)},
-                              {"colours", tr("Colours & fonts"), coloursTabBody(s, client, say)},
-                              {"glass", tr("Glass"), glassTabBody(s, client, say)}});
+                              {"schedule", tr("Switching"), themeOptions(s, client)}});
     QObject::connect(newBtn, &PaperButton::clicked, pg, [pg] { Pages::selectTab(pg, QStringLiteral("studio")); });
     QObject::connect(editCurBtn, &PaperButton::clicked, pg, [pg, studio, client] {
         Pages::selectTab(pg, QStringLiteral("studio"));
@@ -1232,12 +1295,15 @@ QWidget *Pages::appearance(Settings *s, OrigamiClient *client, const std::functi
     return pg;
 }
 
-QWidget *Pages::desktop(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
-    return tabbedPage(tr("Windows & Displays"), tr("Arrange displays and adjust window gaps, borders and corners."),
-                      {{"frames", tr("Windows & Displays"), framesTabBody(s, client, say)}});
+QWidget *Pages::style(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    return tabbedPage(tr("Style & Glass"),
+                      tr("Tune window glass, app colours, monospace fonts, icons, and lock & login screens."),
+                      {{"glass", tr("Glass"), glassTabBody(s, client, say)},
+                       {"colours", tr("Colours & Fonts"), coloursTabBody(s, client, say)},
+                       {"lock", tr("Lock & Login"), lockTabBody(s, client)}});
 }
 
-QWidget *Pages::general(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say, const std::function<void()> &disable) {
+QWidget *Pages::desktop(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *shellsList = new ShellList(client);
     QObject::connect(shellsList, &ShellList::said, shellsList, say);
     auto *shellsBody = new QWidget;
@@ -1246,6 +1312,20 @@ QWidget *Pages::general(Settings *s, OrigamiClient *client, const std::function<
     shellsCol->setSpacing(14);
     shellsCol->addWidget(section(tr("Custom shells"), shellsList,
                                  tr("Custom shells from GitHub, each pinned to one exact commit. Built into Origami's own folder.")));
+    return tabbedPage(tr("Desktop"), tr("Arrange windows and displays, shape the bar, or run a custom desktop shell."),
+                      {{"frames", tr("Windows & Displays"), framesTabBody(s, client, say)},
+                       {"bar", tr("Bar"), barTabBody(s, client)},
+                       {"shells", tr("Shells"), shellsBody}});
+}
+
+QWidget *Pages::controls(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say,
+                         const std::function<void()> &trySpotlight) {
+    return tabbedPage(tr("Search & Keys"), tr("Configure Spotlight search and remap Origami and desktop shortcuts."),
+                      {{"spotlight", tr("Spotlight"), spotlightTabBody(s, client, trySpotlight)},
+                       {"shortcuts", tr("Shortcuts"), shortcutsTabBody(client, say)}});
+}
+
+QWidget *Pages::general(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say, const std::function<void()> &disable) {
     auto *advanced = new QWidget;
     auto *layout = new QVBoxLayout(advanced);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -1256,7 +1336,6 @@ QWidget *Pages::general(Settings *s, OrigamiClient *client, const std::function<
     return tabbedPage(tr("Preferences"), tr("Customise Origami, manage saved setups and control the background service."),
                       {{"preferences", tr("Interface"), preferencesTabBody(s)},
                        {"profiles", tr("Profiles"), profilesTabBody(client, say)},
-                       {"shells", tr("Shells"), shellsBody},
                        {"advanced", tr("Advanced"), advanced}});
 }
 
@@ -1441,9 +1520,9 @@ QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::functi
                              tr("Manage saved backgrounds, search across aggregators, or configure wallpaper sources."),
                              {{"library", tr("Library"), library},
                               {"pictures", tr("Discover"), discover},
-                              {"sources", tr("Aggregators"), sources},
                               {"motion", tr("Slideshow & Motion"), motionPage},
-                              {"palette", tr("Colours"), palette}});
+                              {"palette", tr("Palette"), palette},
+                              {"sources", tr("Aggregators"), sources}});
     QObject::connect(discover, &UnifiedDiscoverView::openAggregators, pg, [pg] {
         Pages::selectTab(pg, QStringLiteral("sources"));
     });
@@ -1468,55 +1547,7 @@ QWidget *Pages::glass(Settings *s, OrigamiClient *client, const std::function<vo
 }
 
 QWidget *Pages::lock(Settings *s, OrigamiClient *client) {
-    auto *body = new QWidget;
-    auto *col = new QVBoxLayout(body);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(14);
-
-    col->addWidget(moduleRow(client, "origami.lock", tr("Origami's lock screen style"),
-                             tr("Styles the lock screen you have: Omarchy's, hyprlock on Hyprland, or swaylock on "
-                                "niri and Mango. Unlocking, with a password or a fingerprint, stays the locker's own. "
-                                "Turning it off puts the locker's own look back.")));
-
-    auto *style = new SpecimenPicker;
-    style->setAccessibleName(tr("Lock screen style"));
-    style->setMinimumHeight(150);
-    QList<SpecimenPicker::Option> options;
-    for (const QString &id : {QStringLiteral("omarchy"), QStringLiteral("glass"), QStringLiteral("paper"),
-                              QStringLiteral("outline"), QStringLiteral("underline")})
-        options.append({id, Settings::lockStyleName(id),
-                        [id](QPainter &p, const QRectF &r, bool c) { paintLockStyle(p, r, c, id); }});
-    style->setOptions(options);
-    bindPicker(style, s, "lock.style");
-    col->addWidget(section(tr("Password field"), style,
-                           tr("Every style takes its colours from your theme, so it changes with it.")));
-
-    auto *boot = new Ink(tr("The screen that unlocks your drive at boot already wears your theme: Omarchy colours it "
-                            "each time the theme changes, including every theme Origami puts on."),
-                         13, QFont::Normal, Ink::Soft);
-    boot->setWordWrap(true);
-    QWidget *bootSection = section(tr("At boot"), boot);
-    col->addWidget(bootSection);
-
-    // A login screen of its own (SDDM, no encrypted drive): Origami's theme for it.
-    auto *loginRow = new FoldRow(tr("Origami's login screen"),
-                                 tr("Your theme's colours on the login screen, with the time and one field for the "
-                                    "password. Asks for admin rights; turning it off puts SDDM's own choice back."));
-    loginRow->setObjectName("loginRow");
-    col->addWidget(loginRow);
-    const auto refreshLogin = [client, loginRow, bootSection] {
-        const auto &l = client->login();
-        loginRow->setVisible(l.offered);
-        loginRow->fold()->blockSignals(true);
-        loginRow->fold()->setChecked(l.active);
-        loginRow->fold()->blockSignals(false);
-        bootSection->setVisible(l.encrypted);
-    };
-    refreshLogin();
-    QObject::connect(client, &OrigamiClient::loginChanged, loginRow, refreshLogin);
-    QObject::connect(loginRow->fold(), &FoldSwitch::toggled, client, [client](bool on) { client->setLogin(on); });
-
-    return page(tr("Lock & Login"), tr("How the lock and login screens look while they wait for you."), body,
+    return page(tr("Lock & Login"), tr("How the lock and login screens look while they wait for you."), lockTabBody(s, client),
                 tr("Saved as you go, and on your lock screen while the style is on."));
 }
 
@@ -1564,19 +1595,9 @@ protected:
 
 QWidget *Pages::shortcuts(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     Q_UNUSED(s);
-    auto *body = new QWidget;
-    auto *col = new QVBoxLayout(body);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(14);
-    col->addWidget(moduleRow(client, "origami.shortcuts", tr("Remap desktop shortcuts"),
-                             tr("Applies your remapped Omarchy and desktop shortcuts when Hyprland loads. "
-                                "Turning it off restores every key and removes Origami's hook from hyprland.lua.")));
-    auto *view = new ShortcutsView(client);
-    QObject::connect(view, &ShortcutsView::said, view, [say](const QString &m, bool p) { say(m, p); });
-    col->addWidget(view);
     return page(tr("Shortcuts"),
                 tr("Pick any shortcut and press its new keys. Conflicts offer a swap or replace."),
-                body,
+                shortcutsTabBody(client, say),
                 tr("Origami's shortcuts update live; desktop remaps reload Hyprland and come off cleanly on removal."));
 }
 
