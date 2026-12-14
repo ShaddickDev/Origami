@@ -12,6 +12,19 @@ jobs:
       - name: Install toolchains
         run: pacman -Syu --noconfirm --needed base-devel git cmake rust dbus qt6-base qt6-svg layer-shell-qt ttf-dejavu hyprland pixman libdrm
       - uses: actions/checkout@v4
+      - name: Verify main never ships Dev AI Prompter code
+        if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+        run: |
+          for p in app/dev crates/origamid/src/ai_dev.rs scripts/origami-build.sh CMakePresets.json; do
+            if [ -e "$p" ]; then
+              echo "ERROR: Dev AI Prompter path '$p' must never ship to main." >&2
+              exit 1
+            fi
+          done
+          if git grep -nE 'ORIGAMI_DEV_BUILD|origami-dev|dev-ai|ai_dev|AiPrompterPage|AiService|Origami\.Ai1|Origami\.Dev\.App' -- ':!.github/workflows/ci.yml'; then
+            echo "ERROR: Dev AI Prompter references must never ship to main." >&2
+            exit 1
+          fi
       - name: origamid (no-trace, compositor and D-Bus tests)
         env:
           ORIGAMI_REQUIRE_DBUS: "1"

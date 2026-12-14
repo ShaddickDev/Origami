@@ -20,9 +20,6 @@
 
 #include "appcolours.h"
 #include "appspage.h"
-#ifdef ORIGAMI_DEV_BUILD
-#include "aiprompterpage.h"
-#endif
 #include "barplacer.h"
 #include "chrome.h"
 #include "dial.h"
@@ -1610,21 +1607,6 @@ QWidget *Pages::apps(OrigamiClient *client, const std::function<void(const QStri
                 tr("Removals run through origamid; system packages ask for admin permission when needed."));
 }
 
-#ifdef ORIGAMI_DEV_BUILD
-QWidget *Pages::aiPrompter(OrigamiClient *client, const std::function<void(const QString &, bool)> &say,
-                           const std::function<void()> &reloadSettings) {
-    auto *view = new AiPrompterPage(client);
-    QObject::connect(view, &AiPrompterPage::said, view, [say](const QString &m, bool p) { say(m, p); });
-    QObject::connect(view, &AiPrompterPage::settingsReloadNeeded, view, [reloadSettings] {
-        if (reloadSettings)
-            reloadSettings();
-    });
-    return page(QStringLiteral("AI Prompter"),
-                QStringLiteral("Personal Origami Dev assistant with live desktop, settings, compositor and codebase context."),
-                view,
-                QStringLiteral("Dev build only · Uses your installed CLI agents (agy, claude, codex, opencode) and local Ollama."));
-}
-#endif
 
 QWidget *Pages::soon(const QString &id, const QString &title, const QString &promise) {
     auto *body = new Card;

@@ -30,9 +30,6 @@ static const QString kWallpapers = QStringLiteral("io.github.shaddickdev.Origami
 static const QString kColors = QStringLiteral("io.github.shaddickdev.Origami.Colors1");
 static const QString kLiquid = QStringLiteral("io.github.shaddickdev.Origami.Liquid1");
 static const QString kApps = QStringLiteral("io.github.shaddickdev.Origami.Apps1");
-#ifdef ORIGAMI_DEV_BUILD
-static const QString kAi = QStringLiteral("io.github.shaddickdev.Origami.Ai1");
-#endif
 
 OrigamiClient::State OrigamiClient::parse(const QByteArray &json, bool *ok) {
     State s;
@@ -234,7 +231,7 @@ QList<OrigamiClient::SavedWallpaper> OrigamiClient::parseSavedWallpapers(const Q
     for (const QJsonValue &v : QJsonDocument::fromJson(json).array()) {
         const QJsonObject o = v.toObject();
         SavedWallpaper s{o.value("id").toString(), o.value("file").toString(), o.value("page").toString(),
-                         o.value("current").toBool()};
+                         o.value("current").toBool(), o.value("thumb").toString()};
         if (!s.id.isEmpty())
             out << s;
     }
@@ -345,14 +342,6 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     bus.connect(kService, kPath, kColors, "ColorsChanged", this, SLOT(onColorsChanged(bool, QString)));
     bus.connect(kService, kPath, kLiquid, "LiquidChanged", this, SLOT(onLiquidChanged(bool, QString)));
     bus.connect(kService, kPath, kApps, "AppsRemoved", this, SLOT(onAppsRemoved(bool, QString, QString)));
-#ifdef ORIGAMI_DEV_BUILD
-    bus.connect(kService, kPath, kAi, "PromptProgress", this, SLOT(onAiPromptProgress(QString, QString)));
-    bus.connect(kService, kPath, kAi, "PromptFinished", this, SLOT(onAiPromptFinished(QString, bool, QString)));
-    bus.connect(kService, kPath, kAi, "GithubAuthCode", this, SLOT(onGithubAuthCode(QString, QString)));
-    bus.connect(kService, kPath, kAi, "GithubAuthFinished", this, SLOT(onGithubAuthFinished(bool, QString, QString)));
-    bus.connect(kService, kPath, kAi, "GithubPushProgress", this, SLOT(onGithubPushProgress(QString)));
-    bus.connect(kService, kPath, kAi, "GithubPushFinished", this, SLOT(onGithubPushFinished(bool, QString, QString, QString)));
-#endif
     bus.connect(kService, kPath, kModules, "ModulesChanged", this, SLOT(refreshModulesSlot()));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
@@ -418,9 +407,6 @@ void DBusOrigamiClient::connected() {
     refreshSources();
     refreshWallpaperEngineStatus();
     refreshMatugenRemovable();
-#ifdef ORIGAMI_DEV_BUILD
-    refreshAiModels();
-#endif
     {
         QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, "HasPexelsKey");
         auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
@@ -1781,7 +1767,7 @@ void DemoOrigamiClient::saveWallpaper(const QString &id) {
     for (const auto &wall : saved)
         if (wall.id == id) return;
     for (const auto &wall : demoWallpapers(id.mid(4, 1).toInt()))
-        if (wall.id == id) saved << SavedWallpaper{id, wall.thumb, wall.page, false};
+        if (wall.id == id) saved << SavedWallpaper{id, wall.thumb, wall.page, false, {}};
     setSavedWallpapers(saved);
     emit wallpaperSaved();
 }
@@ -1800,7 +1786,7 @@ void DemoOrigamiClient::setWallpaper(const QString &id) {
         if (s.id == id)
             have = s.current = true;
     if (!have)
-        saved << SavedWallpaper{id, file, "https://wallhaven.cc/w/" + id, true};
+        saved << SavedWallpaper{id, file, "https://wallhaven.cc/w/" + id, true, {}};
     setSavedWallpapers(saved);
     emit wallpaperSet(id, true, {});
 }
@@ -2559,355 +2545,3 @@ void DemoOrigamiClient::bulkRemoveApps(const QList<ManagedApp> &items) {
     emit appsRemoved(true, QStringLiteral("Removed %1 item(s).").arg(ids.size()));
 }
 
-#ifdef ORIGAMI_DEV_BUILD
-void DBusOrigamiClient::refreshAiModels() {
-    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "Models");
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 20000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        QDBusPendingReply<QString> reply = *w;
-        if (reply.isError()) {
-            emit aiModelsChanged();
-            return;
-        }
-        const QJsonDocument doc = QJsonDocument::fromJson(reply.value().toUtf8());
-        if (!doc.isArray()) {
-            emit aiModelsChanged();
-            return;
-        }
-        QList<AiModel> list;
-        for (const QJsonValue &v : doc.array()) {
-            const QJsonObject o = v.toObject();
-            AiModel m;
-            m.id = o.value("id").toString();
-            m.provider = o.value("provider").toString();
-            m.model = o.value("model").toString();
-            m.label = o.value("label").toString();
-            m.detail = o.value("detail").toString();
-            if (!m.id.isEmpty() && !m.model.isEmpty())
-                list.append(m);
-        }
-        setAiModels(list);
-    });
-}
-
-void DBusOrigamiClient::refreshAiContext(bool includeDesktop, bool includeCodebase) {
-    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "ContextSnapshot");
-    msg.setArguments({includeDesktop, includeCodebase});
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 15000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        QDBusPendingReply<QString> reply = *w;
-        if (reply.isError())
-            return;
-        const QJsonObject o = QJsonDocument::fromJson(reply.value().toUtf8()).object();
-        AiContext c;
-        c.summary = o.value("summary").toString();
-        c.theme = o.value("theme").toString();
-        c.branch = o.value("branch").toString();
-        c.repoPath = o.value("repo_path").toString();
-        c.displays = o.value("displays").toInt();
-        c.windows = o.value("windows").toInt();
-        c.apps = o.value("apps").toInt();
-        setAiContext(c);
-    });
-}
-
-void DBusOrigamiClient::sendAiPrompt(const QString &requestId, const QString &provider, const QString &model,
-                                     const QString &prompt, const QList<AiTurn> &history,
-                                     bool includeDesktop, bool includeCodebase) {
-    QJsonArray hist;
-    for (const auto &t : history) {
-        QJsonObject o;
-        o["role"] = t.role;
-        o["content"] = t.content;
-        hist.append(o);
-    }
-    QJsonObject req;
-    req["request_id"] = requestId;
-    req["provider"] = provider;
-    req["model"] = model;
-    req["prompt"] = prompt;
-    req["history"] = hist;
-    req["include_desktop"] = includeDesktop;
-    req["include_codebase"] = includeCodebase;
-
-    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "Prompt");
-    msg.setArguments({QString::fromUtf8(QJsonDocument(req).toJson(QJsonDocument::Compact))});
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 10000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, requestId, provider, model](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        if (w->isError()) {
-            AiReply r;
-            r.requestId = requestId;
-            r.provider = provider;
-            r.model = model;
-            r.ok = false;
-            r.error = w->error().message();
-            emit aiPromptFinished(r);
-        }
-    });
-}
-
-void DBusOrigamiClient::cancelAiPrompt(const QString &requestId) {
-    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "Cancel");
-    msg.setArguments({requestId});
-    QDBusConnection::sessionBus().asyncCall(msg, 3000);
-}
-
-void DBusOrigamiClient::applyAiActions(const QList<AiAction> &actions,
-                                       std::function<void(bool ok, const QString &summary, bool reloadSettings)> done) {
-    QJsonArray arr;
-    for (const auto &a : actions) {
-        const QJsonObject o = QJsonDocument::fromJson(a.rawJson.toUtf8()).object();
-        if (!o.isEmpty())
-            arr.append(o);
-    }
-    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "ApplyActions");
-    msg.setArguments({QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact))});
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 60000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, done](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        QDBusPendingReply<QString> reply = *w;
-        if (reply.isError()) {
-            if (done)
-                done(false, reply.error().message(), false);
-            return;
-        }
-        const QJsonObject o = QJsonDocument::fromJson(reply.value().toUtf8()).object();
-        const bool ok = o.value("ok").toBool();
-        const QString summary = o.value("summary").toString();
-        const bool reload = o.value("reload_settings").toBool();
-        refreshModules();
-        refreshThemes();
-        if (done)
-            done(ok, summary, reload);
-    });
-}
-
-void DBusOrigamiClient::applyDevUpdate(qint64 appPid, const QString &page,
-                                       std::function<void(bool ok, const QString &error)> done) {
-    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "ApplyDevUpdate");
-    msg.setArguments({QVariant::fromValue<qlonglong>(appPid), page});
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 10000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [done](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        QDBusPendingReply<QString> reply = *w;
-        if (reply.isError()) {
-            if (done)
-                done(false, reply.error().message());
-            return;
-        }
-        if (done)
-            done(true, {});
-    });
-}
-
-void DBusOrigamiClient::refreshGithubStatus() {
-    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "GithubStatus");
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 8000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        QDBusPendingReply<QString> reply = *w;
-        if (reply.isError())
-            return;
-        const QJsonObject o = QJsonDocument::fromJson(reply.value().toUtf8()).object();
-        GithubStatus st;
-        st.cliAvailable = o.value("cli_available").toBool();
-        st.loggedIn = o.value("logged_in").toBool();
-        st.repoFound = o.value("repo_found").toBool();
-        st.dirty = o.value("dirty").toBool();
-        st.account = o.value("account").toString();
-        st.branch = o.value("branch").toString();
-        setGithubStatus(st);
-    });
-}
-
-void DBusOrigamiClient::startGithubLogin() {
-    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "GithubLogin");
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 10000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        if (w->isError())
-            emit githubAuthFinished(false, {}, w->error().message());
-    });
-}
-
-void DBusOrigamiClient::logoutGithub() {
-    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "GithubLogout");
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 10000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        refreshGithubStatus();
-    });
-}
-
-void DBusOrigamiClient::pushOrigamiMain(const QString &commitHint) {
-    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "PushMain");
-    msg.setArguments({commitHint});
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 10000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        if (w->isError())
-            emit githubPushFinished(false, {}, {}, w->error().message());
-    });
-}
-
-void DBusOrigamiClient::onGithubAuthCode(const QString &code, const QString &url) {
-    emit githubAuthCode(code, url);
-}
-
-void DBusOrigamiClient::onGithubAuthFinished(bool ok, const QString &account, const QString &error) {
-    if (ok) {
-        GithubStatus st = m_githubStatus;
-        st.cliAvailable = true;
-        st.loggedIn = true;
-        st.account = account;
-        setGithubStatus(st);
-    }
-    refreshGithubStatus();
-    emit githubAuthFinished(ok, account, error);
-}
-
-void DBusOrigamiClient::onGithubPushProgress(const QString &line) {
-    emit githubPushProgress(line);
-}
-
-void DBusOrigamiClient::onGithubPushFinished(bool ok, const QString &commit, const QString &summary, const QString &error) {
-    refreshGithubStatus();
-    emit githubPushFinished(ok, commit, summary, error);
-}
-
-void DBusOrigamiClient::onAiPromptProgress(const QString &requestId, const QString &line) {
-    emit aiPromptProgress(requestId, line);
-}
-
-void DBusOrigamiClient::onAiPromptFinished(const QString &requestId, bool ok, const QString &replyJson) {
-    const QJsonObject o = QJsonDocument::fromJson(replyJson.toUtf8()).object();
-    AiReply r;
-    r.requestId = requestId;
-    r.ok = ok && o.value("ok").toBool(ok);
-    r.provider = o.value("provider").toString();
-    r.model = o.value("model").toString();
-    r.reply = o.value("reply").toString();
-    r.error = o.value("error").toString();
-    r.elapsedMs = o.value("elapsed_ms").toInteger();
-    r.contextSummary = o.value("context_summary").toString();
-    r.devRebuildReady = o.value("dev_rebuild_ready").toBool();
-    r.devRebuildNote = o.value("dev_rebuild_note").toString();
-    for (const QJsonValue &v : o.value("actions").toArray()) {
-        const QJsonObject ao = v.toObject();
-        AiAction a;
-        a.kind = ao.value("type").toString();
-        a.label = ao.value("label").toString();
-        a.rawJson = QString::fromUtf8(QJsonDocument(ao).toJson(QJsonDocument::Compact));
-        r.actions.append(a);
-    }
-    emit aiPromptFinished(r);
-}
-
-void DemoOrigamiClient::refreshAiModels() {
-    setAiModels({
-        {"agy:gemini-4-neon-medium", "agy", "gemini-4-neon-medium", "Gemini 4 Neon (Medium)", "Antigravity CLI"},
-        {"claude:sonnet", "claude", "sonnet", "Claude Sonnet (latest)", "Claude Code CLI"},
-        {"codex:gpt-5.4", "codex", "gpt-5.4", "GPT-5.4", "Codex CLI"},
-        {"ollama:qwen2.5-coder:14b", "ollama", "qwen2.5-coder:14b", "qwen2.5-coder:14b", "Local Ollama · 14B"},
-    });
-}
-
-void DemoOrigamiClient::refreshAiContext(bool includeDesktop, bool includeCodebase) {
-    AiContext c;
-    c.theme = QStringLiteral("tokyo-night");
-    c.displays = 2;
-    c.windows = 4;
-    c.apps = 5;
-    c.branch = includeCodebase ? QStringLiteral("dev") : QString();
-    c.repoPath = includeCodebase ? QStringLiteral("/demo/Origami") : QString();
-    QStringList parts;
-    if (includeDesktop)
-        parts << QStringLiteral("Theme: tokyo-night") << QStringLiteral("2 displays") << QStringLiteral("4 windows");
-    if (includeCodebase)
-        parts << QStringLiteral("branch: dev");
-    c.summary = parts.isEmpty() ? QStringLiteral("No context attached") : parts.join(QStringLiteral(" · "));
-    setAiContext(c);
-}
-
-void DemoOrigamiClient::sendAiPrompt(const QString &requestId, const QString &provider, const QString &model,
-                                     const QString &prompt, const QList<AiTurn> &,
-                                     bool, bool) {
-    calls << QStringLiteral("aiPrompt %1:%2 %3").arg(provider, model, prompt);
-    lastAiRequestId = requestId;
-    if (!aiAutoComplete)
-        return;
-    AiReply r;
-    r.requestId = requestId;
-    r.ok = true;
-    r.provider = provider;
-    r.model = model;
-    r.elapsedMs = 420;
-    r.contextSummary = m_aiContext.summary;
-    r.reply = QStringLiteral("Demo reply from %1 (%2) for: %3").arg(model, provider, prompt);
-    r.devRebuildReady = aiDemoRebuildReady;
-    if (aiDemoRebuildReady)
-        r.devRebuildNote = QStringLiteral("Installing & relaunching Origami Dev…");
-    if (prompt.contains(QStringLiteral("floating"), Qt::CaseInsensitive)) {
-        AiAction a;
-        a.kind = QStringLiteral("set_setting");
-        a.label = QStringLiteral("Switch Frames to Floating first");
-        a.rawJson = QStringLiteral(R"({"type":"set_setting","label":"Switch Frames to Floating first","key":"frames.mode","value":"floating"})");
-        r.actions.append(a);
-    }
-    emit aiPromptFinished(r);
-}
-
-void DemoOrigamiClient::cancelAiPrompt(const QString &requestId) {
-    calls << QStringLiteral("aiCancel %1").arg(requestId);
-}
-
-void DemoOrigamiClient::applyAiActions(const QList<AiAction> &actions,
-                                       std::function<void(bool ok, const QString &summary, bool reloadSettings)> done) {
-    for (const auto &a : actions)
-        calls << QStringLiteral("aiAction %1").arg(a.kind);
-    if (done)
-        done(true, QStringLiteral("Applied %1 action(s).").arg(actions.size()), true);
-}
-
-void DemoOrigamiClient::applyDevUpdate(qint64 appPid, const QString &page,
-                                       std::function<void(bool ok, const QString &error)> done) {
-    Q_UNUSED(appPid);
-    calls << QStringLiteral("aiDevUpdate %1").arg(page);
-    if (done)
-        done(true, {});
-}
-
-void DemoOrigamiClient::refreshGithubStatus() {
-    GithubStatus st;
-    st.cliAvailable = true;
-    st.loggedIn = demoGithubLoggedIn;
-    st.account = demoGithubLoggedIn ? demoGithubAccount : QString();
-    st.repoFound = true;
-    st.branch = QStringLiteral("dev");
-    st.dirty = true;
-    setGithubStatus(st);
-}
-
-void DemoOrigamiClient::startGithubLogin() {
-    calls << QStringLiteral("ghLogin");
-    emit githubAuthCode(QStringLiteral("DEMO-1234"), QStringLiteral("https://github.com/login/device"));
-    demoGithubLoggedIn = true;
-    refreshGithubStatus();
-    emit githubAuthFinished(true, demoGithubAccount, {});
-}
-
-void DemoOrigamiClient::logoutGithub() {
-    calls << QStringLiteral("ghLogout");
-    demoGithubLoggedIn = false;
-    refreshGithubStatus();
-}
-
-void DemoOrigamiClient::pushOrigamiMain(const QString &commitHint) {
-    calls << QStringLiteral("ghPushMain %1").arg(commitHint);
-    emit githubPushProgress(QStringLiteral("Pushing to origin/main…"));
-    emit githubPushFinished(true, QStringLiteral("abc1234"), QStringLiteral("Pushed abc1234 to origin/main."), {});
-}
-#endif

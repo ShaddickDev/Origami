@@ -16,6 +16,8 @@ class Thumbs : public QObject {
 
 public:
     static Thumbs &get();
+    static bool isVideoFile(const QString &path);
+    static QString resolveVideoThumb(const QString &videoPath, bool extractIfMissing = true);
     // The picture if it has loaded; otherwise starts loading it and returns null.
     QImage image(const QString &path);
 

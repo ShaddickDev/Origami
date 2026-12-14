@@ -26,6 +26,8 @@ class WallTile : public Tactile {
 public:
     WallTile(const QString &id, const QString &thumb, QWidget *parent = nullptr);
     QString id() const { return m_id; }
+    QString thumbPath() const { return m_thumbPath; }
+    bool hasThumb() const { return !m_thumb.isNull(); }
     void setCaption(const QString &caption);
     void setCurrent(bool current);
     void setSaved(bool saved);

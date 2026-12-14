@@ -255,6 +255,13 @@ void PaperButton::setText(const QString &text) {
     update();
 }
 
+void PaperButton::setAccent(bool accent) {
+    if (m_accent == accent)
+        return;
+    m_accent = accent;
+    update();
+}
+
 QSize PaperButton::sizeHint() const {
     const QFontMetrics fm(Style::get().font(13, QFont::DemiBold));
     return {fm.horizontalAdvance(m_text) + 32, 34};

@@ -56,7 +56,7 @@ void FlyoutView::rebuild() {
             m_items << Item{t.id, t.name, t.preview, t.current};
     } else {
         for (const auto &s : m_client->savedWallpapers())
-            m_items << Item{s.file, s.id, s.file, s.current};
+            m_items << Item{s.file, s.id, s.previewPath(), s.current};
     }
     m_chosen = 0;
     for (int i = 0; i < m_items.size(); ++i)

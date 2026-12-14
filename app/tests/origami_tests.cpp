@@ -8,18 +8,16 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMouseEvent>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QShortcut>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "appcolours.h"
 #include "appspage.h"
-#ifdef ORIGAMI_DEV_BUILD
-#include <QPlainTextEdit>
-#include "aiprompterpage.h"
-#endif
 #include "disabled.h"
 #include "barplacer.h"
 #include "chrome.h"
@@ -1985,107 +1983,68 @@ private slots:
         QVERIFY(!s.boolValue("frames.edgeSnap"));
     }
 
-#ifdef ORIGAMI_DEV_BUILD
-    void aiPrompterListsModelsAndAppliesActions() {
-        DemoOrigamiClient client;
-        AiPrompterPage page(&client);
-        page.resize(820, 620);
-        page.show();
-        QVERIFY(client.aiModels().size() >= 3);
-        page.selectModel(QStringLiteral("claude:sonnet"));
-        page.sendText(QStringLiteral("Switch to floating frames"));
-        QCOMPARE(page.messageCount(), 2);
-        QCOMPARE(page.lastActionsCount(), 1);
-        QSignalSpy reloadSpy(&page, &AiPrompterPage::settingsReloadNeeded);
-        page.applyActionsAt(1);
-        QCOMPARE(reloadSpy.count(), 1);
-        QVERIFY(client.calls.contains(QStringLiteral("aiAction set_setting")));
-    }
-
-    void aiPrompterComposerAcceptsShortcutCharsAndSendsOnEnter() {
+    void downloadedLiveWallpapersDisplayThumbnails() {
         QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        Settings settings(dir.filePath("settings.json"));
-        DemoOrigamiClient client;
-        MainWindow window(&settings, &client);
-        window.show();
-        window.ShowPage(QStringLiteral("ai"));
-        QCOMPARE(window.pageId(window.page()), QStringLiteral("ai"));
+        QImage poster(160, 90, QImage::Format_RGB32);
+        poster.fill(QColor(0x33, 0x77, 0xbb));
+        const QString thumbPath = dir.filePath("motionbgs-1041.jpg");
+        QVERIFY(poster.save(thumbPath, "JPEG"));
+        const QString videoPath = dir.filePath("motionbgs-1041.mp4");
+        {
+            QFile f(videoPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("not-a-jpeg");
+        }
 
-        auto *prompter = window.findChild<AiPrompterPage *>();
-        QVERIFY(prompter != nullptr);
-        auto *input = prompter->inputField();
-        QVERIFY(input != nullptr);
-        input->setFocus();
-        QApplication::processEvents();
+        // parseSavedWallpapers preserves thumb and previewPath() prefers it over the video path.
+        const QByteArray payload = QJsonDocument(QJsonArray{
+            QJsonObject{{"id", "1041"}, {"file", videoPath}, {"page", "https://motionbgs.com/dl/hd/1041/"},
+                        {"current", true}, {"thumb", thumbPath}},
+        }).toJson();
+        const auto parsed = OrigamiClient::parseSavedWallpapers(payload);
+        QCOMPARE(parsed.size(), 1);
+        QCOMPARE(parsed.first().thumb, thumbPath);
+        QCOMPARE(parsed.first().previewPath(), thumbPath);
 
-        // Typing characters bound to MainWindow shortcuts (q, 1, /, ?) must go into the composer
-        // instead of closing the window, switching pages, or opening Spotlight/Help.
-        QTest::keyClicks(input, QStringLiteral("quick 1/2?"));
-        QVERIFY(window.isVisible());
-        QCOMPARE(window.pageId(window.page()), QStringLiteral("ai"));
-        QCOMPARE(input->toPlainText(), QStringLiteral("quick 1/2?"));
+        // WallpaperLibrary loads the video tile thumbnail and shows a poster in preview().
+        struct LiveClient : DemoOrigamiClient {
+            using OrigamiClient::setSavedWallpapers;
+        } client;
+        client.setSavedWallpapers(parsed);
+        QTemporaryDir config;
+        WallpaperLibrary library(&client, nullptr, config.path());
+        QCOMPARE(library.grid()->tiles().size(), 1);
+        WallTile *tile = library.grid()->tiles().first();
+        QCOMPARE(tile->thumbPath(), thumbPath);
+        QTRY_VERIFY(tile->hasThumb());
 
-        QTest::keyClick(input, Qt::Key_Return);
-        QCOMPARE(prompter->messageCount(), 2);
-        QVERIFY(input->toPlainText().isEmpty());
-        QVERIFY(client.calls.last().contains(QStringLiteral("quick 1/2?")));
+        emit tile->picked();
+        auto *preview = library.findChild<QDialog *>("wallpaperPreview");
+        QVERIFY(preview != nullptr);
+        bool sawPoster = false;
+        for (auto *lbl : preview->findChildren<QLabel *>()) {
+            if (!lbl->pixmap().isNull())
+                sawPoster = true;
+        }
+        QVERIFY(sawPoster);
+        preview->reject();
+
+        // Fallback frame extraction for a raw .mp4 with no pre-cached thumbnail.
+        const QString ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+        if (!ffmpeg.isEmpty()) {
+            const QString rawMp4 = dir.filePath("generated-live-test.mp4");
+            const int rc = QProcess::execute(
+                ffmpeg, {"-nostdin", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=orange:s=160x90:d=0.4",
+                         "-pix_fmt", "yuv420p", rawMp4});
+            if (rc == 0 && QFileInfo::exists(rawMp4)) {
+                QSignalSpy loaded(&Thumbs::get(), &Thumbs::loaded);
+                if (Thumbs::get().image(rawMp4).isNull())
+                    QTRY_VERIFY_WITH_TIMEOUT(!Thumbs::get().image(rawMp4).isNull(), 10000);
+                QVERIFY(!Thumbs::get().image(rawMp4).isNull());
+            }
+        }
     }
 
-    void aiPrompterShowsLiveProgressAndTriggersAutoUpdate() {
-        DemoOrigamiClient client;
-        client.aiAutoComplete = false;
-        AiPrompterPage page(&client);
-        page.resize(820, 620);
-        page.show();
-        page.selectModel(QStringLiteral("agy:gemini-4-neon-medium"));
-        QVERIFY(page.sendText(QStringLiteral("Reorganize sidebar nav")));
-        QCOMPARE(page.messageCount(), 1);
-        QCOMPARE(page.liveProgressText(), QStringLiteral("Starting agent…"));
-
-        // Live progress lines update the single-line feed in place for the active request only.
-        emit client.aiPromptProgress(QStringLiteral("other-req"), QStringLiteral("Should be ignored"));
-        QCOMPARE(page.liveProgressText(), QStringLiteral("Starting agent…"));
-
-        emit client.aiPromptProgress(client.lastAiRequestId, QStringLiteral("  Building   origami-dev… \n"));
-        QCOMPARE(page.liveProgressText(), QStringLiteral("Building origami-dev…"));
-
-        emit client.aiPromptProgress(client.lastAiRequestId, QStringLiteral("All 67 Qt tests pass in the Dev build."));
-        QCOMPARE(page.liveProgressText(), QStringLiteral("All 67 Qt tests pass in the Dev build."));
-
-        // Finishing with devRebuildReady automatically invokes applyDevUpdate.
-        OrigamiClient::AiReply reply;
-        reply.requestId = client.lastAiRequestId;
-        reply.ok = true;
-        reply.provider = QStringLiteral("agy");
-        reply.model = QStringLiteral("gemini-4-neon-medium");
-        reply.reply = QStringLiteral("Updated the sidebar.");
-        reply.devRebuildReady = true;
-        emit client.aiPromptFinished(reply);
-
-        QCOMPARE(page.messageCount(), 2);
-        QVERIFY(page.liveProgressText().isEmpty());
-        QVERIFY(client.calls.contains(QStringLiteral("aiDevUpdate ai")));
-    }
-
-    void aiPrompterGithubBrowserSignInAndPushToMain() {
-        DemoOrigamiClient client;
-        client.demoGithubLoggedIn = false;
-        AiPrompterPage page(&client);
-        page.resize(960, 640);
-        page.show();
-
-        QCOMPARE(page.githubButtonText(), QStringLiteral("Sign in GitHub"));
-        page.selectModel(QStringLiteral("agy:gemini-4-neon-medium"));
-        QVERIFY(page.sendText(QStringLiteral("Polish glass sidebar")));
-
-        // Clicking Push to main while signed out starts browser sign-in and then pushes to main.
-        page.pushToMain();
-        QVERIFY(client.calls.contains(QStringLiteral("ghLogin")));
-        QCOMPARE(page.githubButtonText(), QStringLiteral("GH: @ShaddickDev"));
-        QVERIFY(client.calls.contains(QStringLiteral("ghPushMain Polish glass sidebar")));
-    }
-#endif
 };
 
 QTEST_MAIN(OrigamiTests)

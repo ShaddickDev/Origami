@@ -52,6 +52,7 @@ class PaperButton : public Tactile {
 public:
     explicit PaperButton(const QString &text, bool accent = false, QWidget *parent = nullptr);
     void setText(const QString &text);
+    void setAccent(bool accent);
     QSize sizeHint() const override;
 
 signals:

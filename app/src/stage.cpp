@@ -286,10 +286,7 @@ void GlassPreview::showEvent(QShowEvent *event) {
     Tactile::showEvent(event);
     const QFileInfo file(QFileInfo(QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation)
                                     + "/omarchy/current/background").canonicalFilePath());
-    QString path = file.filePath();
-    if (QStringList{"mp4", "webm", "mkv", "mov"}.contains(file.suffix().toLower()))
-        path = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
-               + "/origami/moving/" + file.completeBaseName() + ".jpg";
+    const QString path = file.filePath();
     if (path != m_wallpaper) {
         m_wallpaper = path;
         m_back = {};

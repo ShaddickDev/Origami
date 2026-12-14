@@ -22,18 +22,13 @@ include(GNUInstallDirs)
 # Origami's SDDM theme, and the narrow helper that picks it (through pkexec).
 install(DIRECTORY data/sddm/origami DESTINATION ${CMAKE_INSTALL_DATADIR}/sddm/themes)
 install(PROGRAMS data/login/origami-login DESTINATION lib/origami)
-option(ORIGAMI_DEV_BUILD "Build personal Origami Dev with the context-aware AI Prompter" OFF)
 option(ORIGAMI_BUILD_ORIGAMID "Build and install origamid with cargo" ON)
 if(ORIGAMI_BUILD_ORIGAMID)
   find_program(CARGO cargo REQUIRED)
   set(origamid_target ${CMAKE_BINARY_DIR}/cargo)
-  set(origamid_features "")
-  if(ORIGAMI_DEV_BUILD)
-    list(APPEND origamid_features --features dev-ai)
-  endif()
   add_custom_target(origamid ALL
     COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${origamid_target}
-            ${CARGO} build --release --locked ${origamid_features} --manifest-path ${PROJECT_SOURCE_DIR}/Cargo.toml -p origamid
+            ${CARGO} build --release --locked --manifest-path ${PROJECT_SOURCE_DIR}/Cargo.toml -p origamid
     COMMENT "origamid"
     USES_TERMINAL)
   install(PROGRAMS ${origamid_target}/release/origamid DESTINATION ${CMAKE_INSTALL_BINDIR})

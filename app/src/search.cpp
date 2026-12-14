@@ -370,9 +370,6 @@ QList<Hit> Search::pages() {
         {"interface", tr("Interface"), tr("Preferences · Motion and paper bursts")},
         {"profiles", tr("Profiles"), tr("Preferences · Save and load whole desktop setups")},
         {"advanced", tr("Advanced"), tr("Preferences · Disable or uninstall Origami")},
-#ifdef ORIGAMI_DEV_BUILD
-        {"ai", QStringLiteral("AI Prompter"), QStringLiteral("Dev · Context-aware multi-model AI assistant")},
-#endif
     };
     QList<Hit> out;
     for (const P &p : list) {
