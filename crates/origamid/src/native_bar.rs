@@ -410,10 +410,11 @@ const INTERACTIVE_HANDLES: &str = r#"
 "#;
 
 fn baked_settings(s: &Map<String, Value>) -> String {
-    let shape = match s.get("bar.style").and_then(Value::as_str) {
-        Some(v @ ("strip" | "island" | "floating")) => v,
-        _ => "strip",
-    };
+    let shape = s
+        .get("bar.style")
+        .and_then(Value::as_str)
+        .filter(|v| matches!(*v, "strip" | "island" | "floating"))
+        .unwrap_or("strip");
     let hide = s.get("bar.autohide").and_then(Value::as_bool).unwrap_or(false);
     let gap = s.get("bar.gap").and_then(Value::as_i64).unwrap_or(6).clamp(0, 24);
     let thickness = match s.get("bar.thickness").and_then(Value::as_i64) {
@@ -423,24 +424,27 @@ fn baked_settings(s: &Map<String, Value>) -> String {
     let width_pct = s.get("bar.width").and_then(Value::as_i64).unwrap_or(100).clamp(15, 100);
     let roundness = s.get("bar.roundness").and_then(Value::as_i64).unwrap_or(100).clamp(0, 100);
     let rounding = s.get("frames.rounding").and_then(Value::as_i64).unwrap_or(0).clamp(0, 30);
-    let motion = match s.get("interface.motion").and_then(Value::as_str) {
-        Some(v @ ("full" | "reduced" | "off")) => v,
-        _ => "full",
-    };
+    let motion = s
+        .get("interface.motion")
+        .and_then(Value::as_str)
+        .filter(|v| matches!(*v, "full" | "reduced" | "off"))
+        .unwrap_or("full");
     let island_offset = (s.get("bar.islandOffset").and_then(Value::as_f64).unwrap_or(50.0) / 100.0).clamp(0.0, 1.0);
     let island_curve = s.get("bar.islandCurve").and_then(Value::as_i64).unwrap_or(16).clamp(0, 36);
     let island_radius = s.get("bar.islandRadius").and_then(Value::as_i64).unwrap_or(16).clamp(0, 32);
-    let island_action = match s.get("bar.islandAction").and_then(Value::as_str) {
-        Some(v @ ("click" | "hover" | "hide")) => v,
-        _ => "click",
-    };
+    let island_action = s
+        .get("bar.islandAction")
+        .and_then(Value::as_str)
+        .filter(|v| matches!(*v, "click" | "hover" | "hide"))
+        .unwrap_or("click");
     let clock24h = s.get("bar.clock24h").and_then(Value::as_bool).unwrap_or(true);
     let activities = s.get("bar.islandActivities").and_then(Value::as_bool).unwrap_or(true);
     let glass = s.get("glass.enabled").and_then(Value::as_bool).unwrap_or(true);
-    let glass_style = match s.get("glass.style").and_then(Value::as_str) {
-        Some(v @ ("frosted" | "liquid" | "clear")) => v,
-        _ => "frosted",
-    };
+    let glass_style = s
+        .get("glass.style")
+        .and_then(Value::as_str)
+        .filter(|v| matches!(*v, "frosted" | "liquid" | "clear"))
+        .unwrap_or("frosted");
     let glass_opacity = (s.get("glass.opacity").and_then(Value::as_f64).unwrap_or(78.0) / 100.0).clamp(0.2, 1.0);
     let highlights = (s.get("glass.highlights").and_then(Value::as_f64).unwrap_or(85.0) / 100.0).clamp(0.0, 1.0);
 
