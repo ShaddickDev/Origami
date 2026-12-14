@@ -48,3 +48,9 @@ impl<T> At<T> for std::io::Result<T> {
         self.map_err(|e| Error(format!("{}: {e}", path.display())))
     }
 }
+
+impl<T> At<T> for serde_json::Result<T> {
+    fn at(self, path: &Path) -> Result<T> {
+        self.map_err(|e| Error(format!("{}: {e}", path.display())))
+    }
+}

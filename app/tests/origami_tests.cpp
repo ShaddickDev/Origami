@@ -17,6 +17,7 @@
 #include "appcolours.h"
 #include "appspage.h"
 #ifdef ORIGAMI_DEV_BUILD
+#include <QPlainTextEdit>
 #include "aiprompterpage.h"
 #endif
 #include "disabled.h"
@@ -1751,7 +1752,7 @@ private slots:
             QCOMPARE(window.pageId(2), QString("wallpapers"));
             QTest::keyClick(&window, Qt::Key_PageDown, Qt::ControlModifier);
             QCOMPARE(window.page(), 3);
-            QCOMPARE(window.pageId(3), QString("desktop"));
+            QCOMPARE(window.pageId(3), QString("style"));
 
             QTest::keyClick(&window, Qt::Key_Question, Qt::ShiftModifier);
             QVERIFY(window.help()->isOpen());
@@ -1779,16 +1780,23 @@ private slots:
             QVERIFY(window.toast()->text().startsWith("Couldn't put on Lilac"));
             QCOMPARE(client.themes().current, QString("ember"));
 
-            for (const auto &tab : {"browse", "schedule", "themes", "colours"}) {
+            for (const auto &tab : {"browse", "studio", "schedule", "themes"}) {
                 window.ShowPage(tab);
+                QCOMPARE(window.pageId(window.page()), QString("appearance"));
+                QCOMPARE(window.currentTab(), QString(tab));
+            }
+            for (const auto &tab : {"glass", "colours", "lock"}) {
+                window.ShowPage(tab);
+                QCOMPARE(window.pageId(window.page()), QString("style"));
                 QCOMPARE(window.currentTab(), QString(tab));
             }
 
             // Origami's bar is a module under Desktop -> Bar: its switch adds it,
             // and saved settings ask origamid to bring modules in line.
             window.ShowPage("bar");
-            QCOMPARE(window.pageId(window.page()), QString("bar"));
-            auto *barPane = window.pages()->page(window.page());
+            QCOMPARE(window.pageId(window.page()), QString("desktop"));
+            QCOMPARE(window.currentTab(), QString("bar"));
+            auto *barPane = Pages::activeTabWidget(window.pages()->page(window.page()));
             QVERIFY(barPane);
             auto *barSwitch = barPane->findChild<FoldRow *>();
             QVERIFY(barSwitch);
@@ -1818,7 +1826,7 @@ private slots:
             QCOMPARE(window.spotlight()->view()->hits().first().kind, Hit::Page);
             QTest::keyClick(window.spotlight()->view()->field(), Qt::Key_Return);
             QVERIFY(!window.spotlight()->isOpen());
-            QCOMPARE(window.pageId(window.page()), QString("appearance"));
+            QCOMPARE(window.pageId(window.page()), QString("style"));
             QCOMPARE(window.currentTab(), QString("glass"));
             // motion.pauseFor persists and Settings::reload() picks up external edits.
             QVERIFY(settings.set("motion.pauseFor", "mpv obs"));
@@ -1833,11 +1841,15 @@ private slots:
             QCOMPARE(settings.text("motion.pauseFor"), QString("vlc"));
             QCOMPARE(settings.intValue("frames.gapsIn"), 12);
             window.ShowPage("spotlight");
-            QCOMPARE(window.pageId(window.page()), QString("spotlight"));
-            auto *spotSwitch = window.pages()->page(window.page())->findChild<FoldRow *>();
+            QCOMPARE(window.pageId(window.page()), QString("controls"));
+            QCOMPARE(window.currentTab(), QString("spotlight"));
+            auto *spotSwitch = Pages::activeTabWidget(window.pages()->page(window.page()))->findChild<FoldRow *>();
             QVERIFY(spotSwitch);
             spotSwitch->fold()->flip();
             QCOMPARE(client.calls.last(), QString("setModule origami.spotlight on"));
+            window.ShowPage("shortcuts");
+            QCOMPARE(window.pageId(window.page()), QString("controls"));
+            QCOMPARE(window.currentTab(), QString("shortcuts"));
 
             window.ShowPage("glass");
             auto *glassPage = Pages::activeTabWidget(window.pages()->page(window.page()));
@@ -1864,18 +1876,25 @@ private slots:
                 QCOMPARE(client.calls.last(), QString("setModule origami.%1 on").arg(id));
             }
 
-            // General sub-tabs and Lock & Login deep-link cleanly.
+            // Preferences, Desktop Shells, and Lock & Login deep-link cleanly.
             window.ShowPage("advanced");
+            QCOMPARE(window.pageId(window.page()), QString("general"));
             QCOMPARE(window.currentTab(), QString("advanced"));
             QVERIFY(!window.findChild<PaperButton *>("removeOrigami"));
-            window.ShowPage("shells");
+            window.ShowPage("profiles");
             QCOMPARE(window.pageId(window.page()), QString("general"));
+            QCOMPARE(window.currentTab(), QString("profiles"));
+            window.ShowPage("shells");
+            QCOMPARE(window.pageId(window.page()), QString("desktop"));
             QCOMPARE(window.currentTab(), QString("shells"));
             window.ShowPage("interface");
             QCOMPARE(window.pageId(window.page()), QString("general"));
             QCOMPARE(window.currentTab(), QString("preferences"));
             window.ShowPage("lock");
-            QCOMPARE(window.pageId(window.page()), QString("lock"));
+            QCOMPARE(window.pageId(window.page()), QString("style"));
+            QCOMPARE(window.currentTab(), QString("lock"));
+            // Navigation stays concise so every page is reachable via 1-9.
+            QVERIFY(window.pageCount() <= 9);
 
             // Home is a landing page: no map of the frames on it.
             QVERIFY(!window.pages()->page(0)->findChild<DesktopMap *>());
@@ -1981,6 +2000,90 @@ private slots:
         page.applyActionsAt(1);
         QCOMPARE(reloadSpy.count(), 1);
         QVERIFY(client.calls.contains(QStringLiteral("aiAction set_setting")));
+    }
+
+    void aiPrompterComposerAcceptsShortcutCharsAndSendsOnEnter() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Settings settings(dir.filePath("settings.json"));
+        DemoOrigamiClient client;
+        MainWindow window(&settings, &client);
+        window.show();
+        window.ShowPage(QStringLiteral("ai"));
+        QCOMPARE(window.pageId(window.page()), QStringLiteral("ai"));
+
+        auto *prompter = window.findChild<AiPrompterPage *>();
+        QVERIFY(prompter != nullptr);
+        auto *input = prompter->inputField();
+        QVERIFY(input != nullptr);
+        input->setFocus();
+        QApplication::processEvents();
+
+        // Typing characters bound to MainWindow shortcuts (q, 1, /, ?) must go into the composer
+        // instead of closing the window, switching pages, or opening Spotlight/Help.
+        QTest::keyClicks(input, QStringLiteral("quick 1/2?"));
+        QVERIFY(window.isVisible());
+        QCOMPARE(window.pageId(window.page()), QStringLiteral("ai"));
+        QCOMPARE(input->toPlainText(), QStringLiteral("quick 1/2?"));
+
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(prompter->messageCount(), 2);
+        QVERIFY(input->toPlainText().isEmpty());
+        QVERIFY(client.calls.last().contains(QStringLiteral("quick 1/2?")));
+    }
+
+    void aiPrompterShowsLiveProgressAndTriggersAutoUpdate() {
+        DemoOrigamiClient client;
+        client.aiAutoComplete = false;
+        AiPrompterPage page(&client);
+        page.resize(820, 620);
+        page.show();
+        page.selectModel(QStringLiteral("agy:gemini-4-neon-medium"));
+        QVERIFY(page.sendText(QStringLiteral("Reorganize sidebar nav")));
+        QCOMPARE(page.messageCount(), 1);
+        QCOMPARE(page.liveProgressText(), QStringLiteral("Starting agent…"));
+
+        // Live progress lines update the single-line feed in place for the active request only.
+        emit client.aiPromptProgress(QStringLiteral("other-req"), QStringLiteral("Should be ignored"));
+        QCOMPARE(page.liveProgressText(), QStringLiteral("Starting agent…"));
+
+        emit client.aiPromptProgress(client.lastAiRequestId, QStringLiteral("  Building   origami-dev… \n"));
+        QCOMPARE(page.liveProgressText(), QStringLiteral("Building origami-dev…"));
+
+        emit client.aiPromptProgress(client.lastAiRequestId, QStringLiteral("All 67 Qt tests pass in the Dev build."));
+        QCOMPARE(page.liveProgressText(), QStringLiteral("All 67 Qt tests pass in the Dev build."));
+
+        // Finishing with devRebuildReady automatically invokes applyDevUpdate.
+        OrigamiClient::AiReply reply;
+        reply.requestId = client.lastAiRequestId;
+        reply.ok = true;
+        reply.provider = QStringLiteral("agy");
+        reply.model = QStringLiteral("gemini-4-neon-medium");
+        reply.reply = QStringLiteral("Updated the sidebar.");
+        reply.devRebuildReady = true;
+        emit client.aiPromptFinished(reply);
+
+        QCOMPARE(page.messageCount(), 2);
+        QVERIFY(page.liveProgressText().isEmpty());
+        QVERIFY(client.calls.contains(QStringLiteral("aiDevUpdate ai")));
+    }
+
+    void aiPrompterGithubBrowserSignInAndPushToMain() {
+        DemoOrigamiClient client;
+        client.demoGithubLoggedIn = false;
+        AiPrompterPage page(&client);
+        page.resize(960, 640);
+        page.show();
+
+        QCOMPARE(page.githubButtonText(), QStringLiteral("Sign in GitHub"));
+        page.selectModel(QStringLiteral("agy:gemini-4-neon-medium"));
+        QVERIFY(page.sendText(QStringLiteral("Polish glass sidebar")));
+
+        // Clicking Push to main while signed out starts browser sign-in and then pushes to main.
+        page.pushToMain();
+        QVERIFY(client.calls.contains(QStringLiteral("ghLogin")));
+        QCOMPARE(page.githubButtonText(), QStringLiteral("GH: @ShaddickDev"));
+        QVERIFY(client.calls.contains(QStringLiteral("ghPushMain Polish glass sidebar")));
     }
 #endif
 };

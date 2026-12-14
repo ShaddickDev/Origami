@@ -54,15 +54,41 @@ endif()
 if(HYPRLAND_FOUND)
   include(ProcessorCount)
   ProcessorCount(jobs)
-  set(liquid ${PROJECT_SOURCE_DIR}/liquid)
-  # Its own make, apart from CMake's: it keeps its own job slots, and
-  # decides for itself what needs building again.
+  set(ORIGAMI_LIQUID_JOBS "" CACHE STRING "Parallel jobs for building Origami Liquid (defaults to CPU count)")
+  if(ORIGAMI_LIQUID_JOBS)
+    set(liquid_jobs "${ORIGAMI_LIQUID_JOBS}")
+  elseif(jobs AND NOT jobs EQUAL 0)
+    set(liquid_jobs "${jobs}")
+  else()
+    set(liquid_jobs 2)
+  endif()
+  set(liquid_src ${PROJECT_SOURCE_DIR}/liquid)
+  set(liquid_build ${CMAKE_BINARY_DIR}/liquid)
+  set(liquid_sync ${CMAKE_BINARY_DIR}/sync-liquid-src.cmake)
+  file(WRITE ${liquid_sync} [=[
+file(MAKE_DIRECTORY "${DST}")
+file(COPY "${SRC}/Makefile" "${SRC}/LICENSE" DESTINATION "${DST}")
+file(COPY "${SRC}/protocols" DESTINATION "${DST}")
+file(COPY "${SRC}/src" DESTINATION "${DST}"
+  FILES_MATCHING
+  PATTERN "*.cpp" PATTERN "*.hpp" PATTERN "*.S" PATTERN "*.c" PATTERN "*.h"
+  PATTERN "*-protocol.c" EXCLUDE
+  PATTERN "*-server-protocol.h" EXCLUDE)
+file(COPY "${SRC}/tests" DESTINATION "${DST}"
+  FILES_MATCHING
+  PATTERN "*.cpp" PATTERN "*.hpp" PATTERN "*.c" PATTERN "*.h"
+  PATTERN "build" EXCLUDE)
+]=])
+  # Build out-of-tree in ${CMAKE_BINARY_DIR}/liquid so source checkouts (like
+  # ~/.config/omarchy/plugins/omagami, watched live by omarchy-shell) are never
+  # mutated during a build.
   add_custom_target(origami-liquid ALL
-    COMMAND ${CMAKE_COMMAND} -E env MAKEFLAGS= make -C ${liquid} -j${jobs} --no-print-directory
+    COMMAND ${CMAKE_COMMAND} -DSRC=${liquid_src} -DDST=${liquid_build} -P ${liquid_sync}
+    COMMAND ${CMAKE_COMMAND} -E env MAKEFLAGS= make -C ${liquid_build} -j${liquid_jobs} --no-print-directory
     COMMENT "Origami Liquid for Hyprland ${HYPRLAND_VERSION}"
     USES_TERMINAL)
-  add_test(NAME origami_liquid_tests COMMAND make -C ${liquid} --no-print-directory test)
-  install(FILES ${liquid}/origami-liquid.so ${liquid}/origami-liquid.so.hyprland DESTINATION lib/origami)
+  add_test(NAME origami_liquid_tests COMMAND make -C ${liquid_build} --no-print-directory test)
+  install(FILES ${liquid_build}/origami-liquid.so ${liquid_build}/origami-liquid.so.hyprland DESTINATION lib/origami)
 else()
   message(STATUS "Hyprland's headers aren't installed: Origami Liquid is skipped, and liquid glass falls back to a bright frost.")
 endif()

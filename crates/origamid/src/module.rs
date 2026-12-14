@@ -568,7 +568,10 @@ impl Origami {
     pub fn open(ctx: Ctx, session: Session) -> Result<Origami> {
         let file = ctx.state.join("modules.json");
         let reg = match fsx::read_opt(&file)? {
-            Some((bytes, _)) => serde_json::from_slice(&bytes)?,
+            Some((bytes, _)) if bytes.iter().all(|b| b.is_ascii_whitespace()) => {
+                Registry::default()
+            }
+            Some((bytes, _)) => serde_json::from_slice(&bytes).at(&file)?,
             None => Registry::default(),
         };
         let store = Store::open(&ctx)?;

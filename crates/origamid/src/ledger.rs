@@ -248,7 +248,8 @@ impl Store {
     pub fn open(ctx: &Ctx) -> Result<Store> {
         let file = ctx.state.join("ledger.json");
         let ledger = match fsx::read_opt(&file)? {
-            Some((bytes, _)) => serde_json::from_slice(&bytes)?,
+            Some((bytes, _)) if bytes.iter().all(|b| b.is_ascii_whitespace()) => Ledger::default(),
+            Some((bytes, _)) => serde_json::from_slice(&bytes).at(&file)?,
             None => Ledger::default(),
         };
         Ok(Store {

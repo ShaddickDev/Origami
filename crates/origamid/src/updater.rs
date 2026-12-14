@@ -570,11 +570,19 @@ NEW_SUBJECT="$(git -C "$SRC" log -1 --pretty=%s 2>/dev/null | cut -c1-120 || tru
 [[ -n $WORK ]] || WORK="$(mktemp -d "${{TMPDIR:-/tmp}}/origami-update.XXXXXX")"
 BUILD_DIR="$WORK/build"
 
+JOBS=$(( ($(nproc 2>/dev/null || echo 4) + 1) / 2 ))
+(( JOBS < 1 )) && JOBS=1
+
 cmake -S "$SRC" -B "$BUILD_DIR" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX" \
-  -DORIGAMI_SHIP_LIQUID_SOURCE=ON
-cmake --build "$BUILD_DIR" -j"$(nproc 2>/dev/null || echo 4)"
+  -DORIGAMI_SHIP_LIQUID_SOURCE=ON \
+  -DORIGAMI_LIQUID_JOBS="$JOBS"
+if command -v ionice >/dev/null 2>&1; then
+  CARGO_BUILD_JOBS="$JOBS" nice -n 10 ionice -c 3 cmake --build "$BUILD_DIR" -j"$JOBS"
+else
+  CARGO_BUILD_JOBS="$JOBS" nice -n 10 cmake --build "$BUILD_DIR" -j"$JOBS"
+fi
 
 stop_origami
 cmake --install "$BUILD_DIR"

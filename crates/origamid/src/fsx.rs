@@ -54,6 +54,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
         file.write_all(bytes).at(&tmp)?;
         // Apply exact mode (e.g. overriding umask or preserving special bits).
         fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).at(&tmp)?;
+        // Flush data extents before renaming so a sudden power loss on btrfs/ext4
+        // never leaves a zero-byte file behind.
+        file.sync_all().at(&tmp)?;
         drop(file);
         fs::rename(&tmp, path).at(path)
     })();

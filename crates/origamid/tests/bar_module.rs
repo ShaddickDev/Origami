@@ -899,3 +899,20 @@ fn kill_and_enable_remember_only_active_modules() {
         2
     );
 }
+
+#[test]
+fn empty_disabled_marker_does_not_block_reenable() {
+    let home = Home::new(true);
+    let marker = home.path(".local/state/origami/disabled.json");
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&marker, b"").unwrap();
+
+    home.run(&["session", "enable"]);
+    assert!(!marker.exists());
+
+    // Re-disabling when an empty marker exists rewrites it cleanly.
+    fs::write(&marker, b"").unwrap();
+    home.run(&["session", "disable"]);
+    assert!(marker.exists());
+    assert!(!fs::read(&marker).unwrap().is_empty());
+}

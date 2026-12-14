@@ -277,9 +277,12 @@ fn dbus_service_end_to_end() {
         return;
     };
     let hypr = FakeHyprland::start(false);
+    let home = tempfile::tempdir().unwrap();
     let _served = Served(
         Command::new(env!("CARGO_BIN_EXE_origamid"))
             .args(["serve", "--address", &bus.address])
+            .env("HOME", home.path())
+            .env_remove("XDG_STATE_HOME")
             .env("HYPRLAND_INSTANCE_SIGNATURE", SIG)
             .env("XDG_RUNTIME_DIR", &hypr.runtime)
             .env_remove("NIRI_SOCKET")
@@ -356,6 +359,8 @@ fn dbus_service_end_to_end() {
     let mut second = Served(
         Command::new(env!("CARGO_BIN_EXE_origamid"))
             .args(["serve", "--address", &bus.address])
+            .env("HOME", home.path())
+            .env_remove("XDG_STATE_HOME")
             .env("HYPRLAND_INSTANCE_SIGNATURE", SIG)
             .env("XDG_RUNTIME_DIR", &hypr.runtime)
             .stderr(Stdio::piped())

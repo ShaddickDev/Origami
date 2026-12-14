@@ -8,12 +8,26 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::fs;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Selection {
     modules: Vec<String>,
     shells: Vec<(String, bool, bool)>,
     colors: Mode,
     login: bool,
+}
+
+fn snapshot_selection(origami: &Origami, colors: &Colors) -> Selection {
+    Selection {
+        modules: extras::modules_on(origami),
+        shells: origami
+            .shells()
+            .into_iter()
+            .filter(|s| s.installed && (s.running || s.at_login))
+            .map(|s| (s.id, s.running, s.at_login))
+            .collect(),
+        colors: colors.status().mode,
+        login: login::is_active(),
+    }
 }
 
 pub fn disabled(ctx: &Ctx) -> bool {
@@ -26,21 +40,24 @@ impl Origami {
         let marker = self.ctx.state.join("disabled.json");
         let colors = Colors::from_env()?;
         let saved: Selection = if marker.exists() {
-            serde_json::from_slice(&fs::read(&marker)?)?
+            match fs::read(&marker)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            {
+                Some(saved) => saved,
+                // A zero-byte or corrupt marker (e.g. after a hard reset) must
+                // never lock the user out of re-enabling or re-disabling Origami.
+                None if enable => Selection::default(),
+                None => {
+                    let selection = snapshot_selection(self, &colors);
+                    fsx::write_atomic(&marker, &serde_json::to_vec(&selection)?, 0o600)?;
+                    selection
+                }
+            }
         } else if enable {
             return Ok(());
         } else {
-            let selection = Selection {
-                modules: extras::modules_on(self),
-                shells: self
-                    .shells()
-                    .into_iter()
-                    .filter(|s| s.installed && (s.running || s.at_login))
-                    .map(|s| (s.id, s.running, s.at_login))
-                    .collect(),
-                colors: colors.status().mode,
-                login: login::is_active(),
-            };
+            let selection = snapshot_selection(self, &colors);
             fsx::write_atomic(&marker, &serde_json::to_vec(&selection)?, 0o600)?;
             selection
         };

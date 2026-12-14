@@ -94,7 +94,7 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
         p.drawRoundedRect(QRectF(P(0.1, 0.18), P(0.9, 0.68)), 1.5, 1.5);
         p.drawLine(P(0.5, 0.68), P(0.5, 0.82));
         p.drawLine(P(0.32, 0.84), P(0.68, 0.84));
-    } else if (id == "glass") {
+    } else if (id == "glass" || id == "style") {
         p.drawPolygon(QPolygonF({P(0.5, 0.1), P(0.88, 0.42), P(0.5, 0.9), P(0.12, 0.42)}));
         p.drawLine(P(0.12, 0.42), P(0.88, 0.42));
         p.drawLine(P(0.5, 0.1), P(0.5, 0.9));
@@ -128,7 +128,7 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
         star.quadTo(P(0.46, 0.54), P(0.08, 0.50));
         star.quadTo(P(0.46, 0.46), P(0.50, 0.08));
         p.drawPath(star);
-    } else if (id == "shortcuts") {
+    } else if (id == "shortcuts" || id == "controls") {
         p.drawRoundedRect(QRectF(P(0.08, 0.26), P(0.92, 0.74)), 2, 2);
         for (int i = 0; i < 4; ++i)
             p.drawPoint(P(0.24 + i * 0.17, 0.42));
