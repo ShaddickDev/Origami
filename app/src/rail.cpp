@@ -115,6 +115,11 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
         arch.moveTo(P(0.32, 0.44));
         arch.arcTo(QRectF(P(0.32, 0.14), P(0.68, 0.7)), 180, -180);
         p.drawPath(arch);
+    } else if (id == "apps") {
+        p.drawRoundedRect(QRectF(P(0.12, 0.14), P(0.45, 0.47)), 2, 2);
+        p.drawRoundedRect(QRectF(P(0.55, 0.14), P(0.88, 0.47)), 2, 2);
+        p.drawRoundedRect(QRectF(P(0.12, 0.53), P(0.45, 0.86)), 2, 2);
+        p.drawRoundedRect(QRectF(P(0.55, 0.53), P(0.88, 0.86)), 2, 2);
     } else if (id == "shortcuts") {
         p.drawRoundedRect(QRectF(P(0.08, 0.26), P(0.92, 0.74)), 2, 2);
         for (int i = 0; i < 4; ++i)

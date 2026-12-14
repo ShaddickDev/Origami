@@ -20,6 +20,7 @@ public:
     static QWidget *wallpapers(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *desktop(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *shortcuts(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
+    static QWidget *apps(OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *lock(Settings *settings, OrigamiClient *client);
     static QWidget *general(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say, const std::function<void()> &disable);
     // Sub-tab navigation on tabbed category pages.

@@ -210,11 +210,54 @@ fn frames(s: &Map<String, Value>) -> String {
     let gaps_out = int(s, "frames.gapsOut", 10, 0, 60);
     let rounding = int(s, "frames.rounding", 0, 0, 30);
     let border = int(s, "frames.border", 2, 0, 8);
-    format!(
+    let mode = word(s, "frames.mode", "tiling", &["tiling", "floating"]);
+    let mut out = format!(
         "{HEAD}-- Frames: gaps, borders and corners from the Frames page.\n\
          hl.config({{\n  general = {{\n    gaps_in = {gaps_in},\n    gaps_out = {gaps_out},\n    border_size = {border},\n  }},\n  \
          decoration = {{\n    rounding = {rounding},\n  }},\n}})\n"
-    )
+    );
+    if mode == "floating" {
+        let edge_snap = flag(s, "frames.edgeSnap", true);
+        let titlebars = flag(s, "frames.floatingTitlebars", true);
+        let mon_snap = gaps_out.max(10);
+        let win_snap = gaps_in.max(10);
+        out.push_str(&format!(
+            "-- Windows-like floating-first environment (Omagami-inspired).\n\
+             if o and o.workspace_mode then\n  \
+               o.workspace_mode({{ default = \"floating\" }})\n\
+             else\n  \
+               hl.window_rule({{ name = \"origami-floating-first\", match = {{ class = \".*\" }}, float = true, center = true }})\n\
+             end\n\
+             hl.config({{\n  \
+               general = {{\n    \
+                 snap = {{\n      \
+                   enabled = {edge_snap},\n      \
+                   monitor_gap = {mon_snap},\n      \
+                   window_gap = {win_snap},\n      \
+                   respect_gaps = true,\n    \
+                 }},\n  \
+               }},\n  \
+               cursor = {{\n    \
+                 no_warps = true,\n  \
+               }},\n\
+             }})\n"
+        ));
+        if titlebars {
+            out.push_str(
+                "-- Smooth snap transitions and double-click titlebar to maximize.\n\
+                 hl.curve(\"origamiSnap\", { type = \"bezier\", points = { { 0.20, 0.90 }, { 0.28, 1.0 } } })\n\
+                 hl.animation({ leaf = \"windowsMove\", enabled = true, speed = 3.8, bezier = \"origamiSnap\" })\n\
+                 hl.config({\n  \
+                   plugin = {\n    \
+                     hyprbars = {\n      \
+                       on_double_click = \"hyprctl dispatch fullscreen 1\",\n    \
+                     },\n  \
+                   },\n\
+                 })\n",
+            );
+        }
+    }
+    out
 }
 
 fn glass(s: &Map<String, Value>, liquid: Option<&Path>, light_theme: bool) -> String {
@@ -431,6 +474,28 @@ mod tests {
         assert!(lua.contains("gaps_out = 60,"));
         assert!(lua.contains("rounding = 0,"));
         assert!(lua.contains("border_size = 2,"));
+        assert!(!lua.contains("origami-floating-first"));
+    }
+
+    #[test]
+    fn frames_floating_mode_emits_windows_like_config() {
+        let lua = Generator::Frames.render(
+            &map(json!({
+                "frames.mode": "floating",
+                "frames.gapsIn": 8,
+                "frames.gapsOut": 14,
+                "frames.edgeSnap": true,
+                "frames.floatingTitlebars": true,
+            })),
+            &Found::default(),
+        );
+        assert!(lua.contains("default = \"floating\""), "{lua}");
+        assert!(lua.contains("enabled = true,"), "{lua}");
+        assert!(lua.contains("monitor_gap = 14,"), "{lua}");
+        assert!(lua.contains("window_gap = 10,"), "{lua}");
+        assert!(lua.contains("no_warps = true,"), "{lua}");
+        assert!(lua.contains("origamiSnap"), "{lua}");
+        assert!(lua.contains("on_double_click"), "{lua}");
     }
 
     #[test]

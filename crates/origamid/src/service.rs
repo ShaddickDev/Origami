@@ -1154,6 +1154,48 @@ impl LiquidService {
     ) -> zbus::Result<()>;
 }
 
+struct AppsService;
+
+#[interface(name = "io.github.shaddickdev.Origami.Apps1")]
+impl AppsService {
+    async fn list(&self) -> fdo::Result<String> {
+        let home = Ctx::from_env()
+            .map_err(|e| fdo::Error::Failed(e.0))?
+            .home;
+        let items = spawn_blocking(move || crate::app_manager::list_apps(&home))
+            .await
+            .map_err(|_| fdo::Error::Failed("app scan cancelled".into()))?;
+        serde_json::to_string(&items).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    async fn bulk_remove(
+        &self,
+        items_json: String,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let requests: Vec<crate::app_manager::RemoveRequest> =
+            serde_json::from_str(&items_json).map_err(|e| fdo::Error::InvalidArgs(e.to_string()))?;
+        let home = Ctx::from_env()
+            .map_err(|e| fdo::Error::Failed(e.0))?
+            .home;
+        let em = emitter.into_owned();
+        thread::spawn(move || {
+            let report = crate::app_manager::bulk_remove(&home, &requests);
+            let detail = serde_json::to_string(&report).unwrap_or_default();
+            let _ = zbus::block_on(Self::apps_removed(&em, report.ok, report.summary, detail));
+        });
+        Ok(())
+    }
+
+    #[zbus(signal)]
+    async fn apps_removed(
+        emitter: &SignalEmitter<'_>,
+        ok: bool,
+        summary: String,
+        detail_json: String,
+    ) -> zbus::Result<()>;
+}
+
 struct UpdatesService {
     active_notify_id: Arc<Mutex<u32>>,
 }
@@ -1230,6 +1272,7 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
                     active_notify_id: update_served_id,
                 },
             )
+            .serve_at(PATH, AppsService)
             .build()
             .await?;
         // Never wait in the queue for the name: a second origamid exits.

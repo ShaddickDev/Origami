@@ -177,7 +177,8 @@ void MainWindow::build() {
         {"bar", tr("Bar"), false, {}},
         {"spotlight", tr("Spotlight"), false, tr("Search & keys")},
         {"shortcuts", tr("Shortcuts"), false, {}},
-        {"lock", tr("Lock & Login"), false, tr("System")},
+        {"apps", tr("Apps"), false, tr("System")},
+        {"lock", tr("Lock & Login"), false, {}},
         {"general", tr("Preferences"), false, {}},
     };
     const auto say = [this](const QString &message, bool problem) { m_toast->say(message, {}, problem); };
@@ -206,6 +207,8 @@ void MainWindow::build() {
             w = Pages::spotlight(m_settings, m_client, [this] { spotlight()->setOpen(true); });
         else if (e.id == "shortcuts")
             w = Pages::shortcuts(m_settings, m_client, say);
+        else if (e.id == "apps")
+            w = Pages::apps(m_client, say);
         else if (e.id == "lock")
             w = Pages::lock(m_settings, m_client);
         else if (e.id == "general")

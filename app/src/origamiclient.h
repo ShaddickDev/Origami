@@ -349,6 +349,15 @@ public:
     Status status() const { return m_status; }
     QString problem() const { return m_problem; }
 
+    // Installed desktop apps, Flatpaks, and webapps managed by origamid.
+    struct ManagedApp {
+        QString id, name, kind, target, detail, icon, desktopPath;
+        bool isProtected = false;
+    };
+    const QList<ManagedApp> &managedApps() const { return m_managedApps; }
+    virtual void refreshManagedApps() {}
+    virtual void bulkRemoveApps(const QList<ManagedApp> &items) { Q_UNUSED(items); }
+
     virtual void focusWindow(const QString &id) = 0;
     virtual void focusWorkspace(const QString &id) = 0;
     virtual void moveWindow(const QString &window, const QString &workspace) = 0;
@@ -420,6 +429,8 @@ signals:
     void wallpaperEngineStatusChanged();
     void matugenRemovableChanged();
     void matugenRemoved(bool ok, const QString &error);
+    void managedAppsChanged();
+    void appsRemoved(bool ok, const QString &summary);
 
 protected:
     void setState(const State &state);
@@ -458,6 +469,11 @@ protected:
     QList<WallpaperSourceInfo> m_sources;
     WallpaperEngineStatus m_weStatus;
     bool m_matugenRemovable = false;
+    QList<ManagedApp> m_managedApps;
+    void setManagedApps(const QList<ManagedApp> &list) {
+        m_managedApps = list;
+        emit managedAppsChanged();
+    }
     void setWallpaperEngineStatus(const WallpaperEngineStatus &s) {
         m_weStatus = s;
         emit wallpaperEngineStatusChanged();
@@ -590,6 +606,8 @@ public:
     void changePackages(const QStringList &packages, bool install) override;
     void setModule(const QString &id, bool on) override;
     void syncModules() override;
+    void refreshManagedApps() override;
+    void bulkRemoveApps(const QList<ManagedApp> &items) override;
 
 private slots:
     void onChanged(const QStringList &topics);
@@ -599,6 +617,7 @@ private slots:
     void onLiquidChanged(bool ok, const QString &error);
     void onColorsChanged(bool ok, const QString &error);
     void onWallpapersDone(uint token, bool ok, const QString &error, const QString &json);
+    void onAppsRemoved(bool ok, const QString &summary, const QString &detailJson);
     void refreshModulesSlot();
 
 private:
@@ -684,6 +703,8 @@ public:
     QList<CatalogTheme> demoCatalog;
     void rebuildLiquid() override;
     void migrateOmagami() override;
+    void refreshManagedApps() override;
+    void bulkRemoveApps(const QList<ManagedApp> &items) override;
     void setDemoOmagami(bool pending) { setOmagamiPending(pending); }
     QString demoFont = QStringLiteral("JetBrainsMono Nerd Font"), demoIcons = QStringLiteral("Papercraft");
     void setDemoLogin(bool offered, bool encrypted) {

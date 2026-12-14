@@ -29,6 +29,7 @@ static const QString kShells = QStringLiteral("io.github.shaddickdev.Origami.She
 static const QString kWallpapers = QStringLiteral("io.github.shaddickdev.Origami.Wallpapers1");
 static const QString kColors = QStringLiteral("io.github.shaddickdev.Origami.Colors1");
 static const QString kLiquid = QStringLiteral("io.github.shaddickdev.Origami.Liquid1");
+static const QString kApps = QStringLiteral("io.github.shaddickdev.Origami.Apps1");
 
 OrigamiClient::State OrigamiClient::parse(const QByteArray &json, bool *ok) {
     State s;
@@ -340,6 +341,7 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     bus.connect(kService, kPath, kWallpapers, "Done", this, SLOT(onWallpapersDone(uint, bool, QString, QString)));
     bus.connect(kService, kPath, kColors, "ColorsChanged", this, SLOT(onColorsChanged(bool, QString)));
     bus.connect(kService, kPath, kLiquid, "LiquidChanged", this, SLOT(onLiquidChanged(bool, QString)));
+    bus.connect(kService, kPath, kApps, "AppsRemoved", this, SLOT(onAppsRemoved(bool, QString, QString)));
     bus.connect(kService, kPath, kModules, "ModulesChanged", this, SLOT(refreshModulesSlot()));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
             [this](const QString &, const QString &, const QString &owner) {
@@ -2457,4 +2459,88 @@ void DBusOrigamiClient::discoverApply(const QString &source, const QString &id, 
         return;
     setSettingWallpaper(source + "-" + id);
     wallpaperCall("DiscoverApply", {source, id, downloadUrl}, "set:" + source + "-" + id);
+}
+
+void DBusOrigamiClient::refreshManagedApps() {
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kApps, "List");
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 15000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        if (reply.isError())
+            return;
+        const QJsonDocument doc = QJsonDocument::fromJson(reply.value().toUtf8());
+        if (!doc.isArray())
+            return;
+        QList<ManagedApp> list;
+        for (const QJsonValue &v : doc.array()) {
+            const QJsonObject o = v.toObject();
+            ManagedApp a;
+            a.id = o.value("id").toString();
+            a.name = o.value("name").toString();
+            a.kind = o.value("kind").toString();
+            a.target = o.value("target").toString();
+            a.detail = o.value("detail").toString();
+            a.icon = o.value("icon").toString();
+            a.desktopPath = o.value("desktop_path").toString();
+            a.isProtected = o.value("protected").toBool();
+            if (!a.id.isEmpty() && !a.name.isEmpty())
+                list.append(a);
+        }
+        setManagedApps(list);
+    });
+}
+
+void DBusOrigamiClient::bulkRemoveApps(const QList<ManagedApp> &items) {
+    QJsonArray arr;
+    for (const ManagedApp &a : items) {
+        QJsonObject o;
+        o["id"] = a.id;
+        o["kind"] = a.kind;
+        o["target"] = a.target;
+        o["desktop_path"] = a.desktopPath;
+        arr.append(o);
+    }
+    QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kApps, "BulkRemove");
+    msg.setArguments({QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact))});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (w->isError())
+            emit appsRemoved(false, w->error().message());
+    });
+}
+
+void DBusOrigamiClient::onAppsRemoved(bool ok, const QString &summary, const QString &) {
+    refreshManagedApps();
+    emit appsRemoved(ok, summary);
+}
+
+void DemoOrigamiClient::refreshManagedApps() {
+    if (m_managedApps.isEmpty()) {
+        setManagedApps({
+            {"webapp:youtube", "YouTube", "webapp", "YouTube", "https://youtube.com", "youtube", "/demo/YouTube.desktop", false},
+            {"webapp:gmail", "Gmail", "webapp", "Gmail", "https://mail.google.com", "gmail", "/demo/Gmail.desktop", false},
+            {"pkg:firefox", "Firefox", "app", "firefox", "firefox", "firefox", "/usr/share/applications/firefox.desktop", false},
+            {"pkg:vlc", "VLC Media Player", "app", "vlc", "vlc", "vlc", "/usr/share/applications/vlc.desktop", false},
+            {"pkg:hyprland", "Hyprland", "app", "hyprland", "hyprland", "wayland", "/usr/share/applications/hyprland.desktop", true},
+        });
+    }
+}
+
+void DemoOrigamiClient::bulkRemoveApps(const QList<ManagedApp> &items) {
+    QSet<QString> ids;
+    for (const ManagedApp &a : items) {
+        if (!a.isProtected) {
+            ids.insert(a.id);
+            calls << QStringLiteral("removeApp %1").arg(a.id);
+        }
+    }
+    QList<ManagedApp> kept;
+    for (const ManagedApp &a : m_managedApps) {
+        if (!ids.contains(a.id))
+            kept.append(a);
+    }
+    setManagedApps(kept);
+    emit appsRemoved(true, QStringLiteral("Removed %1 item(s).").arg(ids.size()));
 }

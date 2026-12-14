@@ -359,6 +359,7 @@ QList<Hit> Search::pages() {
         {"bar", tr("Bar"), tr("Desktop · Origami's bar: style, position, autohide")},
         {"spotlight", tr("Spotlight"), tr("Search & keys · Search key, prefixes and placement")},
         {"shortcuts", tr("Shortcuts"), tr("Search & keys · Remap Origami and desktop shortcuts")},
+        {"apps", tr("Apps"), tr("System · Bulk remove installed apps, Flatpaks and webapps")},
         {"lock", tr("Lock & Login"), tr("System · Lock screen styles and login screen")},
         {"advanced", tr("Advanced"), tr("Preferences · Disable or uninstall Origami")},
         {"general", tr("Preferences"), tr("System · Profiles, custom shells and interface")},

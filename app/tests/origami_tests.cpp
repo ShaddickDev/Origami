@@ -15,6 +15,7 @@
 #include <QtTest>
 
 #include "appcolours.h"
+#include "appspage.h"
 #include "disabled.h"
 #include "barplacer.h"
 #include "chrome.h"
@@ -1923,6 +1924,43 @@ private slots:
         QVERIFY(OrigamiClient::packageManagerArgs(pkgs, true, QStringLiteral("ID=nixos\n"), allTools).isEmpty());
         QVERIFY(OrigamiClient::packageManagerArgs({QStringLiteral("-evil")}, true, QStringLiteral("ID=arch\n"), allTools)
                     .isEmpty());
+    }
+
+    void appsPageSelectsAndBulkRemoves() {
+        DemoOrigamiClient client;
+        AppsPage page(&client);
+        page.resize(760, 560);
+        page.show();
+        QVERIFY(page.visibleIds().size() >= 3);
+
+        // Selecting all visible skips protected system entries.
+        page.selectVisible();
+        QVERIFY(!page.selectedIds().isEmpty());
+        for (const auto &a : client.managedApps())
+            if (a.isProtected)
+                QVERIFY(!page.selectedIds().contains(a.id));
+
+        const int before = client.managedApps().size();
+        const int picked = page.selectedIds().size();
+        QSignalSpy said(&page, &AppsPage::said);
+        page.requestRemoval();
+        page.confirmRemoval();
+        QCOMPARE(client.managedApps().size(), before - picked);
+        QVERIFY(page.selectedIds().isEmpty());
+        QCOMPARE(said.count(), 1);
+    }
+
+    void framesFloatingModeSettingsRoundTrip() {
+        QTemporaryDir dir;
+        Settings s(dir.filePath("settings.json"));
+        QCOMPARE(s.text("frames.mode"), QString("tiling"));
+        QVERIFY(s.set("frames.mode", "floating"));
+        QCOMPARE(s.text("frames.mode"), QString("floating"));
+        QVERIFY(!s.set("frames.mode", "invalid"));
+        QVERIFY(s.boolValue("frames.edgeSnap"));
+        QVERIFY(s.boolValue("frames.floatingTitlebars"));
+        QVERIFY(s.set("frames.edgeSnap", false));
+        QVERIFY(!s.boolValue("frames.edgeSnap"));
     }
 };
 

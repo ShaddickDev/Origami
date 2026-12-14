@@ -52,6 +52,9 @@ const QList<Settings::Spec> &Settings::specs() {
         {"bar.clock24h", true, 0, 0, {}},
         {"bar.islandActivities", true, 0, 0, {}},
         {"bar.showTitle", true, 0, 0, {}},
+        {"frames.mode", "tiling", 0, 0, {"tiling", "floating"}},
+        {"frames.edgeSnap", true, 0, 0, {}},
+        {"frames.floatingTitlebars", true, 0, 0, {}},
         {"frames.gapsIn", 5, 0, 40, {}},
         {"frames.gapsOut", 10, 0, 60, {}},
         {"frames.rounding", 0, 0, 30, {}},
@@ -309,6 +312,12 @@ QString Settings::describe(const QString &key) const {
             return tr("Island action: Hide");
         return tr("Island action: Show on click");
     }
+    if (key == "frames.mode")
+        return v.toString() == "floating" ? tr("Window mode: Floating first") : tr("Window mode: Tiling");
+    if (key == "frames.edgeSnap")
+        return onOff(tr("Magnetic edge snapping on"), tr("Magnetic edge snapping off"));
+    if (key == "frames.floatingTitlebars")
+        return onOff(tr("Floating titlebars and smooth snap on"), tr("Floating titlebars and smooth snap off"));
     if (key == "frames.gapsIn")
         return tr("Gaps between frames: %1 px").arg(v.toInt());
     if (key == "frames.gapsOut")

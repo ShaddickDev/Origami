@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "appcolours.h"
+#include "appspage.h"
 #include "barplacer.h"
 #include "chrome.h"
 #include "dial.h"
@@ -220,6 +221,52 @@ void bindPicker(SpecimenPicker *picker, Settings *s, const QString &key) {
         if (k == key)
             picker->setCurrent(s->text(key));
     });
+}
+
+void paintFramesMode(QPainter &p, const QRectF &area, bool chosen, const QString &mode) {
+    const Style &st = Style::get();
+    const QRectF scr = area.adjusted(10, 8, -10, -8);
+    const qreal rad = qMin<qreal>(6, qMax<qreal>(3, st.radius() * 0.5));
+    p.setPen(QPen(st.line(), 1));
+    p.setBrush(Style::mix(st.ground(), st.ink(), 0.04));
+    p.drawRoundedRect(scr, rad, rad);
+
+    const QColor fill = chosen ? Style::mix(st.paperHi(), st.accent(), 0.16) : st.paperHi();
+    const QColor edge = chosen ? st.accent() : st.line();
+    const QRectF inner = scr.adjusted(7, 7, -7, -7);
+    if (mode == "floating") {
+        // Windows-like overlapping floating windows with titlebars & window buttons.
+        const QRectF back(inner.left() + 2, inner.top() + 2, inner.width() * 0.62, inner.height() * 0.68);
+        const QRectF front(inner.right() - inner.width() * 0.64, inner.bottom() - inner.height() * 0.72,
+                           inner.width() * 0.64, inner.height() * 0.72);
+        for (const auto &[win, lit] : QList<QPair<QRectF, bool>>{{back, false}, {front, true}}) {
+            st.shadow(p, win, 5, lit ? 0.55 : 0.25);
+            p.setPen(QPen(lit ? edge : st.line(), lit ? 1.5 : 1.0));
+            p.setBrush(lit ? fill : st.paper());
+            p.drawRoundedRect(win, 5, 5);
+            // Titlebar strip + 3 tiny window controls on the right.
+            const QRectF tb(win.left() + 1, win.top() + 1, win.width() - 2, 11);
+            p.setPen(Qt::NoPen);
+            p.setBrush(Style::alpha(lit && chosen ? st.accent() : st.ink(), lit ? 0.22 : 0.08));
+            p.drawRoundedRect(tb, 4, 4);
+            p.setBrush(Style::alpha(lit && chosen ? st.accent() : st.inkSoft(), 0.75));
+            for (int i = 0; i < 3; ++i)
+                p.drawEllipse(QPointF(tb.right() - 6 - i * 7, tb.center().y()), 1.8, 1.8);
+        }
+    } else {
+        // Classic tiled grid.
+        const qreal gap = 5;
+        const qreal lw = (inner.width() - gap) * 0.54;
+        const QRectF left(inner.left(), inner.top(), lw, inner.height());
+        const qreal rh = (inner.height() - gap) / 2;
+        const QRectF topRight(inner.left() + lw + gap, inner.top(), inner.width() - lw - gap, rh);
+        const QRectF botRight(inner.left() + lw + gap, inner.top() + rh + gap, inner.width() - lw - gap, rh);
+        for (const QRectF &tile : {left, topRight, botRight}) {
+            p.setPen(QPen(edge, chosen ? 1.4 : 1.0));
+            p.setBrush(fill);
+            p.drawRoundedRect(tile, 4, 4);
+        }
+    }
 }
 
 void paintBarStyle(QPainter &p, const QRectF &area, bool chosen, const QString &style) {
@@ -781,6 +828,45 @@ QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<v
     auto *displays = new DisplayManager(client);
     QObject::connect(displays, &DisplayManager::said, displays, say);
     col->addWidget(displays);
+
+    // Windows-like Floating-First vs Tiling desktop mode (Omagami-inspired)
+    auto *modeWrap = new QWidget;
+    auto *modeCol = new QVBoxLayout(modeWrap);
+    modeCol->setContentsMargins(0, 0, 0, 0);
+    modeCol->setSpacing(10);
+
+    auto *modePicker = new SpecimenPicker;
+    modePicker->setAccessibleName(Pages::tr("Window mode"));
+    modePicker->setMinimumHeight(170);
+    modePicker->setOptions({
+        {"tiling", Pages::tr("Tiling"), [](QPainter &p, const QRectF &r, bool c) { paintFramesMode(p, r, c, "tiling"); }},
+        {"floating", Pages::tr("Floating first"), [](QPainter &p, const QRectF &r, bool c) { paintFramesMode(p, r, c, "floating"); }},
+    });
+    bindPicker(modePicker, s, "frames.mode");
+    modeCol->addWidget(modePicker);
+
+    auto *edgeSnap = new FoldRow(Pages::tr("Magnetic edge & window snapping"),
+                                 Pages::tr("Snap dragged floating windows cleanly to screen edges and neighbouring frames at your Frame gap."));
+    bindFold(edgeSnap->fold(), s, "frames.edgeSnap");
+    modeCol->addWidget(edgeSnap);
+
+    auto *floatBars = new FoldRow(Pages::tr("Titlebar double-click & smooth snap motion"),
+                                  Pages::tr("Double-click floating titlebars to maximize or restore, with smooth Omagami-style snap motion and stable cursor."));
+    bindFold(floatBars->fold(), s, "frames.floatingTitlebars");
+    modeCol->addWidget(floatBars);
+
+    const auto syncFloatOpts = [s, edgeSnap, floatBars] {
+        const bool fl = s->text("frames.mode") == "floating";
+        edgeSnap->setVisible(fl);
+        floatBars->setVisible(fl);
+    };
+    syncFloatOpts();
+    QObject::connect(s, &Settings::changed, modeWrap, [syncFloatOpts](const QString &k) {
+        if (k == "frames.mode")
+            syncFloatOpts();
+    });
+    col->addWidget(section(Pages::tr("Window mode"), modeWrap,
+                           Pages::tr("Float new windows by default like Windows with titlebars and magnetic snapping, or tile them automatically. Pair Floating first with Frame organiser (Super + Z) for snap zones.")));
 
     auto *stageCard = new QWidget;
     auto *row = new QHBoxLayout(stageCard);
@@ -1489,6 +1575,15 @@ QWidget *Pages::shortcuts(Settings *s, OrigamiClient *client, const std::functio
                 tr("Pick any shortcut and press its new keys. Conflicts offer a swap or replace."),
                 body,
                 tr("Origami's shortcuts update live; desktop remaps reload Hyprland and come off cleanly on removal."));
+}
+
+QWidget *Pages::apps(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *view = new AppsPage(client);
+    QObject::connect(view, &AppsPage::said, view, [say](const QString &m, bool p) { say(m, p); });
+    return page(tr("Apps"),
+                tr("Inspect and bulk remove installed apps, Flatpaks and webapps."),
+                view,
+                tr("Removals run through origamid; system packages ask for admin permission when needed."));
 }
 
 QWidget *Pages::soon(const QString &id, const QString &title, const QString &promise) {

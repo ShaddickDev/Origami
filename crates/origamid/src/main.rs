@@ -63,6 +63,7 @@ const USAGE: &str = "usage:
   origamid theme install <slug> [--accept-warnings] | uninstall <slug>   with Omarchy
   origamid theme convert base16 <scheme.yaml>   a base16 scheme into an Omarchy theme
   origamid update status | check [--notify] | apply [--foreground] [--no-notify]   check and apply GitHub updates
+  origamid apps list                 installed apps, Flatpaks and webapps, as JSON
   origamid uninstall [--keep-wallpapers] [--keep-themes] [--dry-run]   remove Origami and everything it changed";
 
 fn json(value: &impl serde::Serialize) -> Result<()> {
@@ -588,6 +589,10 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             } else {
                 println!("{}", u.spawn_apply(notify)?);
             }
+        }
+        ["apps", "list"] => {
+            let ctx = Ctx::from_env()?;
+            json(&origamid::app_manager::list_apps(&ctx.home))?;
         }
         _ => return Ok(false),
     }
