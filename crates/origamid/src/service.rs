@@ -1291,13 +1291,33 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
         _ => Err(Error("another origamid is already running".into())),
     })?;
     let emitter = SignalEmitter::new(&conn, PATH).map_err(dbus)?.into_owned();
-    // Wallpaper colours follow the wallpaper while origamid runs.
+    // Wallpaper colours follow the wallpaper while origamid runs, and
+    // `origami.apps` in Matugen mode follows wallpaper & theme changes live.
     if let Ok(ctx) = Ctx::from_env() {
         let colors = emitter.clone();
         thread::spawn(move || {
-            crate::colors::follow(&ctx.home, &crate::colors::Colors::from_env, &|| {
-                let _ = zbus::block_on(ColorsService::colors_changed(&colors, true, String::new()));
-            })
+            let home = ctx.home.clone();
+            let settings_path = ctx.config.join("settings.json");
+            crate::colors::follow_with_hook(
+                &home,
+                &crate::colors::Colors::from_env,
+                &|| {
+                    let _ =
+                        zbus::block_on(ColorsService::colors_changed(&colors, true, String::new()));
+                },
+                &|| {
+                    let settings = std::fs::read(&settings_path)
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                        .and_then(|v| v.as_object().cloned())
+                        .unwrap_or_default();
+                    if crate::apps::scheme(&settings) == "matugen" {
+                        if let Ok(mut o) = crate::Origami::open_env() {
+                            let _ = o.reapply("origami.apps");
+                        }
+                    }
+                },
+            )
         });
     }
     // The slideshow and the day and night themes.

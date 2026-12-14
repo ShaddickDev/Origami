@@ -94,6 +94,14 @@ pub struct Colors {
     desktop: Desktop,
 }
 
+pub fn available() -> bool {
+    matugen().is_some()
+}
+
+pub fn is_video_path(p: &Path) -> bool {
+    is_video(p)
+}
+
 fn matugen() -> Option<PathBuf> {
     env::var_os("ORIGAMI_MATUGEN")
         .map(PathBuf::from)
@@ -299,15 +307,185 @@ pub fn complete_palette(
     p
 }
 
+fn scheme_flag(scheme: &str) -> &'static str {
+    match scheme {
+        "vibrant" => "scheme-vibrant",
+        "fidelity" => "scheme-fidelity",
+        "neutral" => "scheme-neutral",
+        "content" => "scheme-content",
+        "monochrome" => "scheme-monochrome",
+        "expressive" => "scheme-expressive",
+        "fruit-salad" => "scheme-fruit-salad",
+        "rainbow" => "scheme-rainbow",
+        _ => "scheme-tonal-spot",
+    }
+}
+
+fn read_matugen_role(matugen_json: &Value, name: &str, scheme: &str) -> Option<String> {
+    matugen_json
+        .pointer(&format!("/colors/{name}/{scheme}/color"))
+        .or_else(|| matugen_json.pointer(&format!("/colors/{name}/{scheme}")))
+        .and_then(Value::as_str)
+        .filter(|c| hex(c).is_some())
+        .map(|c| c.to_ascii_lowercase())
+}
+
+/// Extracts all available Material Design 3 roles from Matugen's JSON output.
+pub fn roles_from_json(matugen_json: &Value, light: bool) -> Result<BTreeMap<String, String>> {
+    let scheme = if light { "light" } else { "dark" };
+    let mut roles = BTreeMap::new();
+    const ALL_ROLES: &[&str] = &[
+        "source_color",
+        "primary",
+        "on_primary",
+        "primary_container",
+        "on_primary_container",
+        "secondary",
+        "on_secondary",
+        "secondary_container",
+        "on_secondary_container",
+        "tertiary",
+        "on_tertiary",
+        "tertiary_container",
+        "on_tertiary_container",
+        "background",
+        "on_background",
+        "surface",
+        "surface_dim",
+        "surface_bright",
+        "surface_container_lowest",
+        "surface_container_low",
+        "surface_container",
+        "surface_container_high",
+        "surface_container_highest",
+        "on_surface",
+        "on_surface_variant",
+        "outline",
+        "outline_variant",
+        "error",
+        "on_error",
+        "error_container",
+        "on_error_container",
+    ];
+    for name in ALL_ROLES {
+        if let Some(c) = read_matugen_role(matugen_json, name, scheme) {
+            roles.insert((*name).to_string(), c);
+        }
+    }
+    for required in ["primary", "surface", "on_surface"] {
+        if !roles.contains_key(required) {
+            return fail(format!("Matugen gave no {required} colour"));
+        }
+    }
+    Ok(roles)
+}
+
+fn run_matugen_json(cache: &Path, args: &[std::ffi::OsString]) -> Result<Value> {
+    let matugen = matugen()
+        .ok_or_else(|| Error("wallpaper colours need Matugen, which isn't installed".into()))?;
+    // An empty config with `[templates]` (required by Matugen 4.x), so the user's
+    // own Matugen templates never run.
+    fs::create_dir_all(cache).at(cache)?;
+    let config = cache.join("matugen.toml");
+    crate::fsx::write_atomic(&config, b"[config]\n[templates]\n", 0o644)?;
+    let mut child = Command::new(matugen)
+        .args(args)
+        .arg("--config")
+        .arg(&config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| Error(format!("could not run matugen: {e}")))?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Error("could not read matugen output".into()))?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout, &mut buf);
+        buf
+    });
+    let started = Instant::now();
+    loop {
+        if child.try_wait()?.is_some() {
+            break;
+        }
+        if started.elapsed() > Duration::from_secs(60) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return fail("Matugen took too long with that picture");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.wait()?;
+    let stdout_bytes = reader.join().unwrap_or_default();
+    serde_json::from_slice(&stdout_bytes)
+        .map_err(|_| Error("Matugen couldn't read that picture".into()))
+}
+
+/// Generates full Material Design 3 roles from an image via Matugen.
+pub fn matugen_roles_from_image(
+    cache: &Path,
+    picture: &Path,
+    light: bool,
+    scheme: &str,
+    source_index: u8,
+) -> Result<BTreeMap<String, String>> {
+    let idx = source_index.min(3).to_string();
+    let args: Vec<std::ffi::OsString> = vec![
+        "image".into(),
+        picture.as_os_str().to_os_string(),
+        "--mode".into(),
+        (if light { "light" } else { "dark" }).into(),
+        "--type".into(),
+        scheme_flag(scheme).into(),
+        "--json".into(),
+        "hex".into(),
+        "--dry-run".into(),
+        "--source-color-index".into(),
+        idx.into(),
+    ];
+    let v = run_matugen_json(cache, &args)?;
+    roles_from_json(&v, light)
+}
+
+/// Generates full Material Design 3 roles from a `#rrggbb` seed colour via Matugen.
+pub fn matugen_roles_from_hex(
+    cache: &Path,
+    seed_hex: &str,
+    light: bool,
+    scheme: &str,
+) -> Result<BTreeMap<String, String>> {
+    if hex(seed_hex).is_none() {
+        return fail(format!("invalid seed colour {seed_hex:?}"));
+    }
+    let args: Vec<std::ffi::OsString> = vec![
+        "color".into(),
+        "hex".into(),
+        seed_hex.into(),
+        "--mode".into(),
+        (if light { "light" } else { "dark" }).into(),
+        "--type".into(),
+        scheme_flag(scheme).into(),
+        "--json".into(),
+        "hex".into(),
+        "--dry-run".into(),
+    ];
+    let v = run_matugen_json(cache, &args)?;
+    let mut roles = roles_from_json(&v, light)?;
+    roles
+        .entry("source_color".into())
+        .or_insert_with(|| seed_hex.to_ascii_lowercase());
+    Ok(roles)
+}
+
 /// Matugen's roles → an Omarchy colors.toml palette.
 pub fn palette_from(matugen_json: &Value, light: bool) -> Result<BTreeMap<String, String>> {
     let scheme = if light { "light" } else { "dark" };
     let role = |name: &str| -> Result<String> {
-        matugen_json
-            .pointer(&format!("/colors/{name}/{scheme}/color"))
-            .and_then(Value::as_str)
-            .filter(|c| hex(c).is_some())
-            .map(|c| c.to_ascii_lowercase())
+        read_matugen_role(matugen_json, name, scheme)
             .ok_or_else(|| Error(format!("Matugen gave no {name} colour")))
     };
     let mut p = BTreeMap::new();
@@ -464,72 +642,36 @@ impl Colors {
         scheme: &str,
         source_index: u8,
     ) -> Result<BTreeMap<String, String>> {
-        let matugen = matugen()
-            .ok_or_else(|| Error("wallpaper colours need Matugen, which isn't installed".into()))?;
-        let scheme_flag = match scheme {
-            "vibrant" => "scheme-vibrant",
-            "fidelity" => "scheme-fidelity",
-            "neutral" => "scheme-neutral",
-            "content" => "scheme-content",
-            "monochrome" => "scheme-monochrome",
-            "expressive" => "scheme-expressive",
-            "fruit-salad" => "scheme-fruit-salad",
-            "rainbow" => "scheme-rainbow",
-            _ => "scheme-tonal-spot",
-        };
+        let (palette, _) = self.palette_and_seed(picture, light, scheme, source_index)?;
+        Ok(palette)
+    }
+
+    fn palette_and_seed(
+        &self,
+        picture: &Path,
+        light: bool,
+        scheme: &str,
+        source_index: u8,
+    ) -> Result<(BTreeMap<String, String>, Option<String>)> {
         let idx = source_index.min(3).to_string();
-        // An empty config, so the user's own Matugen templates never run.
-        fs::create_dir_all(&self.ctx.cache).at(&self.ctx.cache)?;
-        let config = self.ctx.cache.join("matugen.toml");
-        crate::fsx::write_atomic(&config, b"[config]\n", 0o644)?;
-        let mut child = Command::new(matugen)
-            .arg("image")
-            .arg(picture)
-            .args([
-                "--mode",
-                if light { "light" } else { "dark" },
-                "--type",
-                scheme_flag,
-                "--json",
-                "hex",
-                "--dry-run",
-                "--source-color-index",
-                &idx,
-                "--config",
-            ])
-            .arg(&config)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| Error(format!("could not run matugen: {e}")))?;
-        let mut stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| Error("could not read matugen output".into()))?;
-        let reader = std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut stdout, &mut buf);
-            buf
-        });
-        let started = Instant::now();
-        loop {
-            if child.try_wait()?.is_some() {
-                break;
-            }
-            if started.elapsed() > Duration::from_secs(60) {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                return fail("Matugen took too long with that picture");
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let _ = child.wait()?;
-        let stdout_bytes = reader.join().unwrap_or_default();
-        let v: Value = serde_json::from_slice(&stdout_bytes)
-            .map_err(|_| Error("Matugen couldn't read that picture".into()))?;
-        palette_from(&v, light)
+        let args: Vec<std::ffi::OsString> = vec![
+            "image".into(),
+            picture.as_os_str().to_os_string(),
+            "--mode".into(),
+            (if light { "light" } else { "dark" }).into(),
+            "--type".into(),
+            scheme_flag(scheme).into(),
+            "--json".into(),
+            "hex".into(),
+            "--dry-run".into(),
+            "--source-color-index".into(),
+            idx.into(),
+        ];
+        let v = run_matugen_json(&self.ctx.cache, &args)?;
+        let scheme_name = if light { "light" } else { "dark" };
+        let seed = read_matugen_role(&v, "source_color", scheme_name);
+        let palette = palette_from(&v, light)?;
+        Ok((palette, seed))
     }
 
     /// Turns wallpaper colours off, or on for Origami or everything. `got`
@@ -634,7 +776,7 @@ impl Colors {
         if is_video(&picture) {
             return Ok(vec!["the background is a video, so the colours stay".into()]);
         }
-        let palette = self.palette(&picture, light)?;
+        let (palette, seed) = self.palette_and_seed(&picture, light, "tonal-spot", 0)?;
         let text = toml_text(&palette);
         match r.mode {
             Mode::Origami => {
@@ -646,6 +788,26 @@ impl Colors {
                 let dir = self.theme_dir();
                 fs::create_dir_all(&dir).at(&dir)?;
                 crate::fsx::write_atomic(&dir.join("colors.toml"), text.as_bytes(), 0o644)?;
+                // Give Chromium-family browsers Matugen's Material You seed colour
+                // (rather than near-black background) so Chrome/Chromium/Brave/Edge
+                // generate a cohesive tonal palette.
+                let browser_hex = seed
+                    .as_deref()
+                    .or_else(|| palette.get("accent").map(String::as_str))
+                    .unwrap_or("#7aa2f7");
+                if let Some((r_f, g_f, b_f)) = hex(browser_hex) {
+                    let rgb_line = format!(
+                        "{},{},{}\n",
+                        (r_f * 255.0).round() as u8,
+                        (g_f * 255.0).round() as u8,
+                        (b_f * 255.0).round() as u8
+                    );
+                    let _ = crate::fsx::write_atomic(
+                        &dir.join("chromium.theme"),
+                        rgb_line.as_bytes(),
+                        0o644,
+                    );
+                }
                 if !r.applied {
                     self.link_backgrounds(r.previous_theme.as_deref(), &picture)?;
                 }
@@ -715,6 +877,19 @@ impl Colors {
 /// told when something was remade. Watches the nearest folder that exists,
 /// so Omarchy coming later is noticed too.
 pub fn follow(home: &Path, colors: &dyn Fn() -> Result<Colors>, changed: &dyn Fn()) {
+    follow_with_hook(home, colors, changed, &|| {});
+}
+
+/// Like [`follow`], and also invokes `desktop_changed` whenever Omarchy's
+/// `current` folder updates (`background`, `theme`, `theme.name`), even when
+/// wallpaper-theme mode is `Off` (e.g. so `origami.apps` in `matugen` mode
+/// tracks wallpaper and theme changes live).
+pub fn follow_with_hook(
+    home: &Path,
+    colors: &dyn Fn() -> Result<Colors>,
+    changed: &dyn Fn(),
+    desktop_changed: &dyn Fn(),
+) {
     use rustix::event::{poll, PollFd, PollFlags};
     use rustix::fs::inotify;
     let current = home.join(".local/state/omarchy/current");
@@ -784,6 +959,7 @@ pub fn follow(home: &Path, colors: &dyn Fn() -> Result<Colors>, changed: &dyn Fn
                         changed();
                     }
                 }
+                desktop_changed();
             }
             if rearm || (!there && current.exists()) {
                 break;

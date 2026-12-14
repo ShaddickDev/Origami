@@ -49,16 +49,22 @@ impl World {
         let colors =
             |c: &str| format!(r##"{{"dark":{{"color":"{c}"}},"light":{{"color":"#fafafa"}}}}"##);
         let roles: Vec<String> = [
+            ("source_color", "#184b7d"),
             ("primary", "#ffb3ae"),
+            ("on_primary", "#561e1a"),
             ("surface", "#1a1111"),
             ("on_surface", "#f1dedd"),
             ("primary_container", "#733330"),
             ("on_primary_container", "#ffdad7"),
             ("outline", "#a08c8a"),
+            ("outline_variant", "#534341"),
             ("surface_container_lowest", "#140c0b"),
+            ("surface_container_low", "#231918"),
+            ("surface_container", "#271d1c"),
             ("surface_container_high", "#322827"),
             ("on_surface_variant", "#d8c2bf"),
             ("error", "#ffb4ab"),
+            ("on_error", "#690005"),
         ]
         .iter()
         .map(|(r, c)| format!(r#""{r}":{}"#, colors(c)))
@@ -159,6 +165,20 @@ fn everything_makes_a_theme_and_gives_it_back() {
     assert!(fs::read_to_string(dir.join("colors.toml"))
         .unwrap()
         .contains("#ffb3ae"));
+    // Chromium browser seed comes from Matugen's source_color (24,75,125),
+    // not near-black background.
+    assert_eq!(
+        fs::read_to_string(dir.join("chromium.theme"))
+            .unwrap()
+            .trim(),
+        "24,75,125"
+    );
+    // Matugen 4.x requires `[templates]` in the config file.
+    assert!(
+        fs::read_to_string(w.home.join(".cache/origami/matugen.toml"))
+            .unwrap()
+            .contains("[templates]")
+    );
     // It cycles through the old theme's backgrounds, and has the one on screen.
     assert!(dir.join("backgrounds/1-night.jpg").exists());
     assert!(dir.join("backgrounds/sea.jpg").exists());
@@ -248,4 +268,90 @@ fn a_new_background_is_followed_at_once() {
     rx.recv_timeout(std::time::Duration::from_secs(5))
         .expect("the new background was followed");
     assert!(w.log("matugen.log").contains("hill.jpg"));
+}
+
+#[test]
+fn matugen_app_colours_drive_gtk_qt_and_browser_policy() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let w = World::new();
+    let current_theme = w.home.join(".local/state/omarchy/current/theme");
+    fs::write(
+        current_theme.join("colors.toml"),
+        "mode = \"dark\"\nbackground = \"#1a1b26\"\nforeground = \"#c0caf5\"\naccent = \"#7aa2f7\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(w.home.join(".config/origami")).unwrap();
+    fs::write(
+        w.home.join(".config/origami/settings.json"),
+        r#"{"apps.scheme": "matugen", "apps.matugenSource": "wallpaper", "apps.matugenType": "vibrant", "apps.browser": true}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(w.home.join(".config/qtengine")).unwrap();
+    fs::write(
+        w.home.join(".config/qtengine/config.json"),
+        "{\n  \"theme\": {\n    \"colorScheme\": \"~/.local/state/omarchy/current/theme/qtengine.colors\"\n  }\n}\n",
+    )
+    .unwrap();
+
+    let browser_log = w.root.join("browser.log");
+    let fake_browser = w.root.join("browser-policy");
+    script(
+        &fake_browser,
+        &format!("echo \"$1\" >> {}\n", browser_log.display()),
+    );
+
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_origamid"))
+            .args(args)
+            .env("HOME", &w.home)
+            .env("ORIGAMI_HOST", "omarchy")
+            .env("ORIGAMI_MATUGEN", w.root.join("matugen"))
+            .env("ORIGAMI_BROWSER_POLICY", &fake_browser)
+            .env("ORIGAMI_RELOAD_LOG", w.root.join("reloads.log"))
+            .env("ORIGAMI_MODULES", format!("{}/../../modules", env!("CARGO_MANIFEST_DIR")))
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CACHE_HOME")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "origamid {:?} failed:\n{}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    run(&["module", "add", "origami.apps"]);
+
+    // GTK 4 receives full Material 3 tonal roles from Matugen.
+    let gtk4 = fs::read_to_string(w.home.join(".config/gtk-4.0/gtk.css")).unwrap();
+    assert!(gtk4.contains("@define-color window_bg_color #1a1111;"), "{gtk4}");
+    assert!(gtk4.contains("@define-color view_bg_color #140c0b;"), "{gtk4}");
+    assert!(gtk4.contains("@define-color headerbar_bg_color #271d1c;"), "{gtk4}");
+    assert!(gtk4.contains("@define-color sidebar_bg_color #231918;"), "{gtk4}");
+    assert!(gtk4.contains("@define-color popover_bg_color #322827;"), "{gtk4}");
+    assert!(gtk4.contains("@define-color accent_bg_color #ffb3ae;"), "{gtk4}");
+    assert!(gtk4.contains("@define-color accent_fg_color #561e1a;"), "{gtk4}");
+
+    // Qt receives the same Material 3 tonal surfaces.
+    let qt = fs::read_to_string(w.home.join(".config/qtengine/origami.colors")).unwrap();
+    assert!(qt.contains("[Colors:Window]\nBackgroundNormal=26,17,17\n"), "{qt}");
+    assert!(qt.contains("[Colors:View]\nBackgroundNormal=20,12,11\n"), "{qt}");
+    assert!(qt.contains("[Colors:Selection]\nBackgroundNormal=255,179,174\n"), "{qt}");
+
+    // Browser policy received Matugen's source_color seed (`184b7d`).
+    let blog = fs::read_to_string(&browser_log).unwrap();
+    assert_eq!(blog.lines().collect::<Vec<_>>(), vec!["184b7d"]);
+
+    // Matugen ran only once (cache reused across gtk3, gtk4, qt, browser reload).
+    let mlog = w.log("matugen.log");
+    assert_eq!(mlog.lines().count(), 1, "expected 1 cached matugen call, got:\n{mlog}");
+    assert!(mlog.contains("--type scheme-vibrant"), "{mlog}");
+
+    // Turning off origami.apps restores the Omarchy theme's browser colour (`1a1b26`).
+    run(&["module", "disable", "origami.apps"]);
+    let blog = fs::read_to_string(&browser_log).unwrap();
+    assert_eq!(blog.lines().collect::<Vec<_>>(), vec!["184b7d", "1a1b26"]);
 }

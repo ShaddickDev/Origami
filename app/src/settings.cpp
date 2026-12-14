@@ -14,6 +14,8 @@
 static const int kGestureMs = 900;
 
 QString Settings::appSchemeName(const QString &scheme) {
+    if (scheme == "matugen")
+        return tr("Matugen");
     if (scheme == "light")
         return tr("Light");
     if (scheme == "dark")
@@ -75,8 +77,13 @@ const QList<Settings::Spec> &Settings::specs() {
         {"glass.solid", "", 0, 0, {}},
         {"interface.motion", "full", 0, 0, {"full", "reduced", "off"}},
         {"lock.style", "glass", 0, 0, {"omarchy", "glass", "paper", "outline", "underline"}},
-        // App colours for GTK and Qt apps: the theme's, light, dark or picked.
-        {"apps.scheme", "system", 0, 0, {"system", "light", "dark", "custom"}},
+        // App colours for GTK, Qt and Chromium-family browsers: the theme's,
+        // Matugen Material You, light, dark or custom.
+        {"apps.scheme", "system", 0, 0, {"system", "matugen", "light", "dark", "custom"}},
+        {"apps.matugenSource", "wallpaper", 0, 0, {"wallpaper", "theme"}},
+        {"apps.matugenType", "tonal-spot", 0, 0,
+         {"tonal-spot", "vibrant", "fidelity", "expressive", "content", "neutral", "monochrome", "fruit-salad", "rainbow"}},
+        {"apps.browser", true, 0, 0, {}},
         {"apps.background", "", 0, 0, {}},
         {"apps.foreground", "", 0, 0, {}},
         {"apps.accent", "", 0, 0, {}},
@@ -363,6 +370,12 @@ QString Settings::describe(const QString &key) const {
         return tr("Lock screen: %1").arg(lockStyleName(v.toString()));
     if (key == "apps.scheme")
         return tr("App colours: %1").arg(appSchemeName(v.toString()));
+    if (key == "apps.matugenSource")
+        return tr("Matugen source: %1").arg(v.toString() == "theme" ? tr("Theme accent") : tr("Wallpaper"));
+    if (key == "apps.matugenType")
+        return tr("Matugen palette: %1").arg(v.toString());
+    if (key == "apps.browser")
+        return onOff(tr("Theme browsers with app colours on"), tr("Theme browsers with app colours off"));
     if (key == "apps.background" || key == "apps.foreground" || key == "apps.accent") {
         const QString what = key == "apps.background" ? tr("App background") : key == "apps.foreground" ? tr("App text")
                                                                                                          : tr("App accent");

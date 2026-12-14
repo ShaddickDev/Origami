@@ -1,9 +1,9 @@
 id = "origami.apps"
 name = "App colours"
-version = "0.1.0"
-description = "GTK and Qt apps in light, dark or your own colours, or following the theme."
+version = "0.2.0"
+description = "GTK, Qt and Chromium-family browsers in Matugen, light, dark or custom colours."
 hosts = ["omarchy"]
-reload = ["gnome-scheme"]
+reload = ["gnome-scheme", "browser-theme"]
 
 # GTK 3 and GTK 4 (libadwaita) read named colours from gtk.css. A marked
 # block at the end of each; turning the module off takes out only that.
@@ -41,3 +41,6 @@ when = "apps.scheme!=system"
 
 [defaults]
 "apps.scheme" = "system"
+"apps.matugenSource" = "wallpaper"
+"apps.matugenType" = "tonal-spot"
+"apps.browser" = true

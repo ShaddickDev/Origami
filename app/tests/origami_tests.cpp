@@ -920,13 +920,29 @@ private slots:
         host.show();
         QVERIFY(QTest::qWaitForWindowExposed(&host));
         auto *scheme = host.findChild<SpecimenPicker *>("appScheme");
+        auto *matugenBox = host.findChild<QWidget *>("appMatugen");
+        auto *browserRow = host.findChild<QWidget *>("appBrowserRow");
         auto *custom = host.findChild<AppColours *>("appCustom");
-        QVERIFY(scheme && custom);
-        // System by default: apps follow the theme, nothing to pick.
+        QVERIFY(scheme && matugenBox && browserRow && custom);
+        // System by default: apps follow the theme, nothing extra to pick.
         QCOMPARE(scheme->current(), QString("system"));
+        QVERIFY(!matugenBox->isVisible());
+        QVERIFY(!browserRow->isVisible());
         QVERIFY(!custom->isVisible());
-        QTest::mouseClick(scheme, Qt::LeftButton, {}, scheme->cardRect(3).center().toPoint());
+        // Matugen (index 1): shows Material You source/style controls and browser toggle.
+        QTest::mouseClick(scheme, Qt::LeftButton, {}, scheme->cardRect(1).center().toPoint());
+        QCOMPARE(s.text("apps.scheme"), QString("matugen"));
+        QVERIFY(matugenBox->isVisible());
+        QVERIFY(browserRow->isVisible());
+        QVERIFY(!custom->isVisible());
+        QCOMPARE(s.text("apps.matugenSource"), QString("wallpaper"));
+        QCOMPARE(s.text("apps.matugenType"), QString("tonal-spot"));
+        QVERIFY(s.boolValue("apps.browser"));
+        // Custom (index 4): shows custom swatches & browser toggle, hides Matugen options.
+        QTest::mouseClick(scheme, Qt::LeftButton, {}, scheme->cardRect(4).center().toPoint());
         QCOMPARE(s.text("apps.scheme"), QString("custom"));
+        QVERIFY(!matugenBox->isVisible());
+        QVERIFY(browserRow->isVisible());
         QVERIFY(custom->isVisible());
         // A swatch picks the theme's colour; the first is the theme's own again.
         QVERIFY(custom->shown() > 2);
