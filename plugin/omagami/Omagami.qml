@@ -17,6 +17,7 @@ Item {
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (home + "/.local/state")) + "/origami-omagami"
   // This file's folder, as a path: <plugin>/plugin/omagami.
   readonly property string here: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, "")).replace(/\/$/, "")
+  readonly property string pluginRoot: here.replace(/\/plugin\/omagami$/, "")
 
   // Start the session service at login even when no helper is installed.
   // Never undo the explicit off switch when the host reloads.
@@ -26,7 +27,14 @@ Item {
   }
   Process {
     id: check
-    command: ["sh", "-c", "command -v origamid >/dev/null || [ -x \"$HOME/.local/bin/origamid\" ]"]
+    command: [
+      "sh",
+      "-c",
+      'state="$1"; root="$2"; if ! command -v origamid >/dev/null && [ ! -x "$HOME/.local/bin/origamid" ]; then exit 1; fi; if [ -f "$state/files" ] && [ -f "$state/commit" ] && [ -d "$root/.git" ]; then want=$(git -C "$root" rev-parse HEAD 2>/dev/null | tr "A-F" "a-f" || true); have=$(tr "A-F" "a-f" <"$state/commit" 2>/dev/null | tr -d "[:space:]" || true); if [ -n "$want" ] && [ "$want" != "$have" ]; then exit 1; fi; fi; exit 0',
+      "_",
+      root.stateDir,
+      root.pluginRoot
+    ]
     onExited: (code) => {
       if (code !== 0)
         Quickshell.execDetached(["xdg-terminal-exec", "--", "bash", root.here + "/install"])

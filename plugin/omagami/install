@@ -1,28 +1,105 @@
 #!/bin/bash
-# Installs Origami into ~/.local, recording every file, so removing the
-# plugin can take exactly those away again. Run by the Omagami service in a
+# Installs or updates Origami in ~/.local, recording every file, so removing
+# the plugin can take exactly those away again. Run by the Omagami service in a
 # terminal.
 #
-# The latest release's prebuilt tarball comes first: quick, and no compiler
-# needed. When there's none to fetch (offline, or no release yet), or its
-# checksum doesn't match, Origami is built from this plugin's own copy of the
-# repo instead. Either way Origami Liquid, the Hyprland plugin, is built here,
-# against this machine's Hyprland.
+# The rolling `main-latest` prebuilt tarball comes first: quick, and no
+# compiler needed — but ONLY when its recorded commit SHA (`origami-x86_64.commit`)
+# matches this plugin checkout's exact `HEAD` commit on `main`. When no matching
+# prebuilt release is ready yet (offline, build still in progress, or checksum
+# mismatch), Origami is built from this plugin's own copy of the repo instead.
+# Either way Origami Liquid, the Hyprland plugin, is built here against this
+# machine's Hyprland.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/origami-omagami"
+origami_state="${XDG_STATE_HOME:-$HOME/.local/state}/origami"
 prefix="$HOME/.local"
-releases="${ORIGAMI_RELEASES:-https://github.com/ShaddickDev/Origami/releases/latest/download}"
+releases="${ORIGAMI_RELEASES:-https://github.com/ShaddickDev/Origami/releases/download/main-latest}"
 mkdir -p "$state"
 work=
 trap '[[ -n $work ]] && rm -rf "$work"' EXIT
+
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$state/install.lock"
+  flock -n 9 || {
+    echo "An Origami install or update is already running."
+    exit 0
+  }
+fi
+
+valid_sha() {
+  [[ $1 =~ ^[0-9a-fA-F]{40}$ ]]
+}
+
+want_sha=""
+if [[ -d "$root/.git" ]]; then
+  raw_sha="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
+  if valid_sha "$raw_sha"; then
+    want_sha="${raw_sha,,}"
+  fi
+fi
+
+was_installed=0
+if [[ -x $prefix/bin/origamid ]]; then
+  was_installed=1
+fi
+installed_sha=""
+used_prebuilt=0
+
+stop_origami() {
+  (( was_installed )) || return 0
+  pkill -x origamid 2>/dev/null || true
+  pkill -x origami-bar 2>/dev/null || true
+  pkill -x origami-flyout 2>/dev/null || true
+  pkill -x origami-spotlight 2>/dev/null || true
+  pkill -x origami-snap 2>/dev/null || true
+  pkill -x origami-prism 2>/dev/null || true
+  sleep 0.3
+}
+
+prune_removed_files() {
+  local new_list="$1"
+  [[ -f $state/files ]] || return 0
+  local old_file
+  while IFS= read -r old_file; do
+    [[ -n $old_file ]] || continue
+    case "$old_file" in
+      "$prefix/"*)
+        if ! grep -Fxq -- "$old_file" "$new_list"; then
+          rm -f -- "$old_file"
+        fi
+        ;;
+    esac
+  done <"$state/files"
+}
 
 prebuilt() {
   [[ $(uname -m) == x86_64 ]] || return 1
   command -v curl >/dev/null && command -v zstd >/dev/null || return 1
   work=$(mktemp -d "$state/work.XXXXXX") || return 1
-  echo "Fetching Origami's latest release"
+  echo "Checking Origami's prebuilt main release"
+  local prebuilt_sha=""
+  if curl -fsSL --retry 2 -o "$work/origami.commit" "$releases/origami-x86_64.commit" 2>/dev/null; then
+    local raw_prebuilt
+    raw_prebuilt="$(tr -d '[:space:]' <"$work/origami.commit")"
+    if valid_sha "$raw_prebuilt"; then
+      prebuilt_sha="${raw_prebuilt,,}"
+    fi
+  fi
+  if [[ -n $want_sha ]]; then
+    if [[ -z $prebuilt_sha ]]; then
+      echo "The prebuilt release has no commit metadata; building ${want_sha:0:7} from source instead."
+      return 1
+    fi
+    if [[ $prebuilt_sha != "$want_sha" ]]; then
+      echo "The prebuilt release (${prebuilt_sha:0:7}) is behind this checkout (${want_sha:0:7}); building latest from source instead."
+      return 1
+    fi
+  fi
+
+  echo "Fetching Origami's prebuilt release${prebuilt_sha:+ (${prebuilt_sha:0:7})}"
   curl -fsSL --retry 2 -o "$work/origami.tar.zst" "$releases/origami-x86_64.tar.zst" || return 1
   curl -fsSL --retry 2 -o "$work/origami.sha256" "$releases/origami-x86_64.tar.zst.sha256" || return 1
   local want got
@@ -44,29 +121,47 @@ prebuilt() {
     echo "The download holds something unexpected; building instead."
     return 1
   fi
+  if [[ -z $prebuilt_sha && -f $work/root/usr/share/origami/build.commit ]]; then
+    local embedded
+    embedded="$(tr -d '[:space:]' <"$work/root/usr/share/origami/build.commit")"
+    if valid_sha "$embedded"; then
+      prebuilt_sha="${embedded,,}"
+    fi
+  fi
   # Built for /usr: D-Bus starts origamid from where it lands here.
   local service="$work/root/usr/share/dbus-1/services/io.github.shaddickdev.Origami.service"
   if [[ -f $service ]]; then
     sed -i "s|^Exec=/usr/bin/|Exec=$prefix/bin/|" "$service" || return 1
   fi
-  : >"$state/files"
+
+  stop_origami
+
+  : >"$work/files"
   while IFS= read -r f; do
     f=${f#./}
     install -Dm "$(stat -c %a "$work/root/usr/$f")" "$work/root/usr/$f" "$prefix/$f" || return 1
-    printf '%s\n' "$prefix/$f" >>"$state/files"
+    printf '%s\n' "$prefix/$f" >>"$work/files"
   done < <(cd "$work/root/usr" && find . -type f)
-  echo "Installed the prebuilt Origami."
+  prune_removed_files "$work/files"
+  mv "$work/files" "$state/files"
+  installed_sha="$prebuilt_sha"
+  used_prebuilt=1
+  echo "Installed the prebuilt Origami${installed_sha:+ (${installed_sha:0:7})}."
 }
 
 built() {
-  echo "Building Origami from $root"
+  echo "Building Origami${want_sha:+ (${want_sha:0:7})} from $root"
   echo "into $prefix. This takes a few minutes the first time."
   echo
-  cmake -S "$root" -B "$state/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" >/dev/null
+  cmake -S "$root" -B "$state/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DORIGAMI_SHIP_LIQUID_SOURCE=ON >/dev/null
   cmake --build "$state/build" -j"$(nproc)"
+  stop_origami
   cmake --install "$state/build" >/dev/null
+  prune_removed_files "$state/build/install_manifest.txt"
   cp "$state/build/install_manifest.txt" "$state/files"
   rm -rf "$state/build"
+  installed_sha="$want_sha"
+  used_prebuilt=0
 }
 
 if [[ ${ORIGAMI_BUILD:-} == 1 ]] || ! prebuilt; then
@@ -75,22 +170,34 @@ fi
 
 # Liquid for this Hyprland, when its headers are here; origamid keeps it in
 # its own data folder, which `origamid uninstall` clears.
-if pkg-config --exists hyprland 2>/dev/null && [[ ! -e $prefix/lib/origami/origami-liquid.so ]]; then
+if [[ ${ORIGAMI_SKIP_LIQUID:-} != 1 ]] && pkg-config --exists hyprland 2>/dev/null && { (( used_prebuilt )) || [[ ! -e $prefix/lib/origami/origami-liquid.so ]]; }; then
   echo "Building Origami Liquid for this Hyprland"
   "$prefix/bin/origamid" liquid rebuild >/dev/null || echo "Origami Liquid couldn't be built; liquid glass falls back to a bright frost."
 fi
 
 install -m 0755 "$root/plugin/omagami/leave" "$state/leave"
 printf '%s\n' "$root" >"$state/plugin"
-if [[ -d "$root/.git" ]]; then
-  sha="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
-  if [[ -n $sha ]]; then
-    origami_state="${XDG_STATE_HOME:-$HOME/.local/state}/origami"
-    mkdir -p "$origami_state"
-    printf '%s\n' "$sha" >"$origami_state/installed.commit"
+if valid_sha "$installed_sha"; then
+  mkdir -p "$origami_state"
+  printf '%s\n' "$installed_sha" >"$origami_state/installed.commit"
+  printf '%s\n' "$installed_sha" >"$state/commit"
+fi
+
+if (( was_installed )); then
+  if command -v busctl >/dev/null 2>&1; then
+    busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su io.github.shaddickdev.Origami 0 >/dev/null 2>&1 || true
+  fi
+  if [[ -x $prefix/bin/origamid ]]; then
+    "$prefix/bin/origamid" module sync >/dev/null 2>&1 || true
   fi
 fi
 
 echo
-echo "Origami is installed. Open it from the app launcher."
-read -rsn1 -t 30 -p "Press any key to close." || true
+if (( was_installed )); then
+  echo "Origami is up to date${installed_sha:+ (${installed_sha:0:7})}."
+else
+  echo "Origami is installed. Open it from the app launcher."
+fi
+if [[ ${ORIGAMI_NONINTERACTIVE:-} != 1 && -t 0 ]]; then
+  read -rsn1 -t 30 -p "Press any key to close." || true
+fi
