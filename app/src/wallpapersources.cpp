@@ -683,10 +683,22 @@ void UnifiedDiscoverView::openPreview(const OrigamiClient::DiscoverItem &item) {
     imgLabel->setAlignment(Qt::AlignCenter);
     imgLabel->setMinimumHeight(280);
     const QImage pic = item.thumb.isEmpty() ? QImage() : Thumbs::get().image(item.thumb);
-    if (!pic.isNull())
+    if (!pic.isNull()) {
         imgLabel->setPixmap(QPixmap::fromImage(pic).scaled(580, 320, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    else
+    } else if (!item.thumb.isEmpty()) {
+        imgLabel->setText(tr("Loading preview…"));
+        connect(&Thumbs::get(), &Thumbs::loaded, &dlg, [imgLabel, thumb = item.thumb](const QString &path) {
+            if (path != thumb)
+                return;
+            const QImage loaded = Thumbs::get().image(thumb);
+            if (!loaded.isNull())
+                imgLabel->setPixmap(QPixmap::fromImage(loaded).scaled(580, 320, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            else
+                imgLabel->setText(tr("Preview unavailable"));
+        });
+    } else {
         imgLabel->setText(tr("Preview unavailable"));
+    }
     col->addWidget(imgLabel, 1);
 
     QString meta = item.sourceName;

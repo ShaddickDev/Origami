@@ -234,7 +234,7 @@ QList<OrigamiClient::SavedWallpaper> OrigamiClient::parseSavedWallpapers(const Q
     for (const QJsonValue &v : QJsonDocument::fromJson(json).array()) {
         const QJsonObject o = v.toObject();
         SavedWallpaper s{o.value("id").toString(), o.value("file").toString(), o.value("page").toString(),
-                         o.value("current").toBool()};
+                         o.value("current").toBool(), o.value("thumb").toString()};
         if (!s.id.isEmpty())
             out << s;
     }
@@ -1781,7 +1781,7 @@ void DemoOrigamiClient::saveWallpaper(const QString &id) {
     for (const auto &wall : saved)
         if (wall.id == id) return;
     for (const auto &wall : demoWallpapers(id.mid(4, 1).toInt()))
-        if (wall.id == id) saved << SavedWallpaper{id, wall.thumb, wall.page, false};
+        if (wall.id == id) saved << SavedWallpaper{id, wall.thumb, wall.page, false, {}};
     setSavedWallpapers(saved);
     emit wallpaperSaved();
 }
@@ -1800,7 +1800,7 @@ void DemoOrigamiClient::setWallpaper(const QString &id) {
         if (s.id == id)
             have = s.current = true;
     if (!have)
-        saved << SavedWallpaper{id, file, "https://wallhaven.cc/w/" + id, true};
+        saved << SavedWallpaper{id, file, "https://wallhaven.cc/w/" + id, true, {}};
     setSavedWallpapers(saved);
     emit wallpaperSet(id, true, {});
 }
@@ -2615,12 +2615,15 @@ void DBusOrigamiClient::refreshAiContext(bool includeDesktop, bool includeCodeba
 
 void DBusOrigamiClient::sendAiPrompt(const QString &requestId, const QString &provider, const QString &model,
                                      const QString &prompt, const QList<AiTurn> &history,
-                                     bool includeDesktop, bool includeCodebase) {
+                                     bool includeDesktop, bool includeCodebase,
+                                     const QStringList &images) {
     QJsonArray hist;
     for (const auto &t : history) {
         QJsonObject o;
         o["role"] = t.role;
         o["content"] = t.content;
+        if (!t.images.isEmpty())
+            o["images"] = QJsonArray::fromStringList(t.images);
         hist.append(o);
     }
     QJsonObject req;
@@ -2631,6 +2634,8 @@ void DBusOrigamiClient::sendAiPrompt(const QString &requestId, const QString &pr
     req["history"] = hist;
     req["include_desktop"] = includeDesktop;
     req["include_codebase"] = includeCodebase;
+    if (!images.isEmpty())
+        req["images"] = QJsonArray::fromStringList(images);
 
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "Prompt");
     msg.setArguments({QString::fromUtf8(QJsonDocument(req).toJson(QJsonDocument::Compact))});
@@ -2665,7 +2670,7 @@ void DBusOrigamiClient::applyAiActions(const QList<AiAction> &actions,
     }
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kAi, "ApplyActions");
     msg.setArguments({QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact))});
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 60000), this);
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 300000), this);
     connect(watch, &QDBusPendingCallWatcher::finished, this, [this, done](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         QDBusPendingReply<QString> reply = *w;
@@ -2834,9 +2839,10 @@ void DemoOrigamiClient::refreshAiContext(bool includeDesktop, bool includeCodeba
 
 void DemoOrigamiClient::sendAiPrompt(const QString &requestId, const QString &provider, const QString &model,
                                      const QString &prompt, const QList<AiTurn> &,
-                                     bool, bool) {
+                                     bool, bool, const QStringList &images) {
     calls << QStringLiteral("aiPrompt %1:%2 %3").arg(provider, model, prompt);
     lastAiRequestId = requestId;
+    lastAiImages = images;
     if (!aiAutoComplete)
         return;
     AiReply r;

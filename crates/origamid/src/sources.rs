@@ -1071,6 +1071,22 @@ impl Sources {
                 if !dst.is_file() {
                     fs::copy(&proj.entry_file, &dst).at(&dst)?;
                 }
+                if let Some(preview) = proj.preview.as_ref().filter(|p| p.is_file()) {
+                    if let Some(pext) = preview
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(str::to_ascii_lowercase)
+                        .filter(|e| matches!(e.as_str(), "jpg" | "jpeg" | "png" | "webp"))
+                    {
+                        let thumb_dir = self.ctx.cache.join("moving");
+                        if fs::create_dir_all(&thumb_dir).is_ok() {
+                            let thumb_dst = thumb_dir.join(format!("steamwe-{safe_id}.{pext}"));
+                            if !thumb_dst.is_file() {
+                                let _ = fs::copy(preview, &thumb_dst);
+                            }
+                        }
+                    }
+                }
                 Ok(dst)
             }
             "reddit" => {

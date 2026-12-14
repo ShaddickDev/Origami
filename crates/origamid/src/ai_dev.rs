@@ -15,7 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -56,6 +56,8 @@ pub struct ContextSnapshot {
 pub struct ChatTurn {
     pub role: String,
     pub content: String,
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +72,8 @@ pub struct PromptRequest {
     pub include_desktop: bool,
     #[serde(default = "default_true")]
     pub include_codebase: bool,
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -79,7 +83,7 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AiAction {
     /// `"set_setting"`, `"set_theme"`, `"set_module"`, `"focus_workspace"`,
-    /// `"focus_window"`, `"move_window"`, `"set_display"`, `"shell"`.
+    /// `"focus_window"`, `"move_window"`, `"set_display"`, `"push_main"`, `"shell"`.
     #[serde(rename = "type")]
     pub kind: String,
     #[serde(default)]
@@ -104,6 +108,8 @@ pub struct AiAction {
     pub what: String,
     #[serde(default)]
     pub command: String,
+    #[serde(default)]
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -624,17 +630,84 @@ fn build_system_instructions(snapshot: &ContextSnapshot) -> String {
            {{\"type\": \"focus_window\", \"label\": \"Focus window\", \"window\": \"0x...\"}},\n\
            {{\"type\": \"move_window\", \"label\": \"Move window to workspace 3\", \"window\": \"0x...\", \"workspace\": \"3\"}},\n\
            {{\"type\": \"set_display\", \"label\": \"Set DP-1 scale\", \"name\": \"DP-1\", \"what\": \"scale\", \"value\": \"1.25\"}},\n\
+           {{\"type\": \"push_main\", \"label\": \"Push clean release to main & update Origami app\", \"message\": \"Short release commit summary\"}},\n\
            {{\"type\": \"shell\", \"label\": \"Run command\", \"command\": \"...\"}}\n\
          ]\n\
          ```\n\
          Only include `origami-actions` when the user wants an action performed or clearly asks to apply/change something. Always include a short human-readable `label` on every action.\n\
+         When the user asks to push changes to `main` or update the main/Release Origami app, emit a `push_main` action instead of running `git push` or merging `dev` into `main` manually — `origamid` will commit `dev`, strip all Dev AI Prompter code, push cleanly to `origin/main`, and rebuild/install the Release `origami` app.\n\
+         Keep all Origami Dev / AI Prompter code strictly inside `app/dev/`, `crates/origamid/src/ai_dev.rs`, or guarded by `ORIGAMI_DEV_BUILD` / `#[cfg(feature = \"dev-ai\")]` — Dev AI Prompter code must never ship to `main`.\n\
          When you edit files in the Origami codebase, Origami Dev will automatically build, install, and relaunch itself as soon as your response finishes — do NOT tell the user to run cmake/install/relaunch manually, and do NOT kill `origamid` or `origami-dev` yourself.\n\n\
          # Live Context\n{}",
         snapshot.prompt_context
     )
 }
 
-fn build_cli_prompt(system: &str, history: &[ChatTurn], user_prompt: &str) -> String {
+fn valid_image_paths(paths: &[String]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for raw in paths {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(trimmed);
+        if path.is_file() && !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    out
+}
+
+fn unique_parent_dirs(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for path in paths {
+        if let Some(parent) = path.parent() {
+            let dir = parent.to_path_buf();
+            if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    dirs
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn read_images_base64(paths: &[PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .filter_map(|p| fs::read(p).ok().map(|bytes| encode_base64(&bytes)))
+        .collect()
+}
+
+fn build_cli_prompt(
+    system: &str,
+    history: &[ChatTurn],
+    user_prompt: &str,
+    images: &[PathBuf],
+) -> String {
     let mut out = String::new();
     out.push_str("<system_context>\n");
     out.push_str(system);
@@ -647,12 +720,25 @@ fn build_cli_prompt(system: &str, history: &[ChatTurn], user_prompt: &str) -> St
             } else {
                 "User"
             };
-            out.push_str(&format!("{who}: {}\n\n", turn.content));
+            out.push_str(&format!("{who}: {}", turn.content));
+            if !turn.images.is_empty() {
+                out.push_str(&format!("\n[Attached screenshot(s): {}]", turn.images.join(", ")));
+            }
+            out.push_str("\n\n");
         }
         out.push_str("</conversation_history>\n\n");
     }
     out.push_str("User: ");
     out.push_str(user_prompt);
+    if !images.is_empty() {
+        out.push_str("\n\n<attached_screenshots>\n");
+        out.push_str("The user pasted the following screenshot image file(s):\n");
+        for img in images {
+            out.push_str(&format!("- {}\n", img.display()));
+        }
+        out.push_str("Inspect these image file(s) with your image/file reading tool before answering if they are not already inline.\n");
+        out.push_str("</attached_screenshots>");
+    }
     out
 }
 
@@ -1265,36 +1351,57 @@ fn clamp_arg_prompt(prompt: &str, max_bytes: usize) -> String {
     format!("{marker}{}", &prompt[start..])
 }
 
-fn agy_args(model: &str, combined: &str) -> Vec<String> {
+fn agy_args(model: &str, combined: &str, image_dirs: &[PathBuf]) -> Vec<String> {
     let prompt = clamp_arg_prompt(combined, 96 * 1024);
-    vec![
+    let mut args = vec![
         "--model".to_string(),
         model.to_string(),
         "--output-format".to_string(),
         "stream-json".to_string(),
         "--disable-slash-commands".to_string(),
-        format!("--print={prompt}"),
-    ]
+        "--dangerously-skip-permissions".to_string(),
+    ];
+    for dir in image_dirs {
+        args.push("--add-dir".to_string());
+        args.push(dir.to_string_lossy().into_owned());
+    }
+    args.push(format!("--print={prompt}"));
+    args
 }
 
-fn claude_args(model: &str) -> Vec<String> {
-    vec![
+fn claude_args(model: &str, image_dirs: &[PathBuf]) -> Vec<String> {
+    let mut args = vec![
         "-p".to_string(),
         "--model".to_string(),
         model.to_string(),
+        "--dangerously-skip-permissions".to_string(),
+    ];
+    for dir in image_dirs {
+        args.push("--add-dir".to_string());
+        args.push(dir.to_string_lossy().into_owned());
+    }
+    args.extend([
         "--output-format".to_string(),
         "stream-json".to_string(),
         "--verbose".to_string(),
         "--include-partial-messages".to_string(),
-    ]
+    ]);
+    args
 }
 
-fn codex_args(model: &str) -> Vec<String> {
-    let mut args = vec![
-        "exec".to_string(),
-        "--skip-git-repo-check".to_string(),
-        "--json".to_string(),
-    ];
+fn codex_args(model: &str, images: &[PathBuf], image_dirs: &[PathBuf]) -> Vec<String> {
+    let mut args = vec!["exec".to_string()];
+    for img in images {
+        args.push("--image".to_string());
+        args.push(img.to_string_lossy().into_owned());
+    }
+    for dir in image_dirs {
+        args.push("--add-dir".to_string());
+        args.push(dir.to_string_lossy().into_owned());
+    }
+    args.push("--dangerously-bypass-approvals-and-sandbox".to_string());
+    args.push("--skip-git-repo-check".to_string());
+    args.push("--json".to_string());
     if !model.is_empty() && model != "default" {
         args.push("-m".to_string());
         args.push(model.to_string());
@@ -1303,15 +1410,20 @@ fn codex_args(model: &str) -> Vec<String> {
     args
 }
 
-fn opencode_args(model: &str, combined: &str) -> Vec<String> {
+fn opencode_args(model: &str, combined: &str, images: &[PathBuf]) -> Vec<String> {
     let prompt = clamp_arg_prompt(combined, 96 * 1024);
-    vec![
+    let mut args = vec![
         "run".to_string(),
         "-m".to_string(),
         model.to_string(),
-        "--".to_string(),
-        prompt,
-    ]
+    ];
+    for img in images {
+        args.push("-f".to_string());
+        args.push(img.to_string_lossy().into_owned());
+    }
+    args.push("--".to_string());
+    args.push(prompt);
+    args
 }
 
 fn shell_quote(s: &str) -> String {
@@ -1523,20 +1635,27 @@ stop_all_dev() {{
 
 stop_all_dev
 
-pkill -TERM -x origamid 2>/dev/null || true
-pkill -TERM -x origami-bar 2>/dev/null || true
-pkill -TERM -x origami-flyout 2>/dev/null || true
-pkill -TERM -x origami-spotlight 2>/dev/null || true
-pkill -TERM -x origami-snap 2>/dev/null || true
-pkill -TERM -x origami-prism 2>/dev/null || true
-for _ in $(seq 1 15); do
-  pgrep -x origamid >/dev/null 2>&1 || break
-  sleep 0.1
-done
-pkill -KILL -x origamid 2>/dev/null || true
-sleep 0.2
+stop_daemons() {{
+  pkill -TERM -x origamid 2>/dev/null || true
+  pkill -TERM -x origami-bar 2>/dev/null || true
+  pkill -TERM -x origami-flyout 2>/dev/null || true
+  pkill -TERM -x origami-spotlight 2>/dev/null || true
+  pkill -TERM -x origami-snap 2>/dev/null || true
+  pkill -TERM -x origami-prism 2>/dev/null || true
+  for _ in $(seq 1 15); do
+    pgrep -x origamid >/dev/null 2>&1 || break
+    sleep 0.1
+  done
+  pkill -KILL -x origamid 2>/dev/null || true
+  sleep 0.2
+}}
+
+stop_daemons
 
 cmake --install "$BUILD_DIR" --prefix "$PREFIX"
+
+# Stop again after install in case D-Bus reactivated the old origamid during install.
+stop_daemons
 
 if command -v busctl >/dev/null 2>&1; then
   busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su io.github.shaddickdev.Origami 0 >/dev/null 2>&1 || true
@@ -1628,14 +1747,25 @@ pub fn run_prompt(
         .flatten();
     let fp_before = repo_dir.as_deref().map(repo_fingerprint);
 
+    let attached_images = valid_image_paths(&req.images);
+    let mut all_image_paths = attached_images.clone();
+    for turn in req.history.iter().rev().take(12) {
+        for p in valid_image_paths(&turn.images) {
+            if !all_image_paths.contains(&p) {
+                all_image_paths.push(p);
+            }
+        }
+    }
+    let image_dirs = unique_parent_dirs(&all_image_paths);
+
     progress.emit(&format!("Starting {} ({})…", req.provider, req.model));
 
     let result: Result<String> = match req.provider.as_str() {
         "agy" => {
             if let Some(bin) = find_cli("agy") {
                 let mut cmd = Command::new(bin);
-                let combined = build_cli_prompt(&system, &req.history, &req.prompt);
-                cmd.args(agy_args(&req.model, &combined));
+                let combined = build_cli_prompt(&system, &req.history, &req.prompt, &attached_images);
+                cmd.args(agy_args(&req.model, &combined, &image_dirs));
                 if let Some(dir) = &repo_dir {
                     cmd.current_dir(dir);
                 }
@@ -1667,11 +1797,11 @@ pub fn run_prompt(
         "claude" => {
             if let Some(bin) = find_cli("claude") {
                 let mut cmd = Command::new(bin);
-                cmd.args(claude_args(&req.model));
+                cmd.args(claude_args(&req.model, &image_dirs));
                 if let Some(dir) = &repo_dir {
                     cmd.current_dir(dir);
                 }
-                let combined = build_cli_prompt(&system, &req.history, &req.prompt);
+                let combined = build_cli_prompt(&system, &req.history, &req.prompt, &attached_images);
                 let mut parser = ClaudeStreamParser::default();
                 run_child_streaming(
                     cmd,
@@ -1705,11 +1835,11 @@ pub fn run_prompt(
         "codex" => {
             if let Some(bin) = find_cli("codex") {
                 let mut cmd = Command::new(bin);
-                cmd.args(codex_args(&req.model));
+                cmd.args(codex_args(&req.model, &attached_images, &image_dirs));
                 if let Some(dir) = &repo_dir {
                     cmd.current_dir(dir);
                 }
-                let combined = build_cli_prompt(&system, &req.history, &req.prompt);
+                let combined = build_cli_prompt(&system, &req.history, &req.prompt, &attached_images);
                 let mut parser = CodexStreamParser::default();
                 run_child_streaming(
                     cmd,
@@ -1743,8 +1873,8 @@ pub fn run_prompt(
         "opencode" => {
             if let Some(bin) = find_cli("opencode") {
                 let mut cmd = Command::new(bin);
-                let combined = build_cli_prompt(&system, &req.history, &req.prompt);
-                cmd.args(opencode_args(&req.model, &combined));
+                let combined = build_cli_prompt(&system, &req.history, &req.prompt, &attached_images);
+                cmd.args(opencode_args(&req.model, &combined, &attached_images));
                 if let Some(dir) = &repo_dir {
                     cmd.current_dir(dir);
                 }
@@ -1776,9 +1906,19 @@ pub fn run_prompt(
         "ollama" => {
             let mut messages = vec![json!({ "role": "system", "content": system })];
             for turn in req.history.iter().rev().take(12).rev() {
-                messages.push(json!({ "role": turn.role, "content": turn.content }));
+                let mut msg = json!({ "role": turn.role, "content": turn.content });
+                let hist_imgs = read_images_base64(&valid_image_paths(&turn.images));
+                if !hist_imgs.is_empty() {
+                    msg["images"] = json!(hist_imgs);
+                }
+                messages.push(msg);
             }
-            messages.push(json!({ "role": "user", "content": req.prompt }));
+            let mut user_msg = json!({ "role": "user", "content": req.prompt });
+            let cur_imgs = read_images_base64(&attached_images);
+            if !cur_imgs.is_empty() {
+                user_msg["images"] = json!(cur_imgs);
+            }
+            messages.push(user_msg);
             let body = json!({
                 "model": req.model,
                 "messages": messages,
@@ -1917,10 +2057,11 @@ pub fn apply_actions(ctx: &Ctx, actions: &[AiAction]) -> ActionReport {
     let mut failed = Vec::new();
     let mut needs_sync = false;
     let mut reload_settings = false;
+    let mut push_summary: Option<String> = None;
     let settings_path = ctx.config.join("settings.json");
 
     for a in actions {
-        let desc = if a.label.is_empty() {
+        let mut desc = if a.label.is_empty() {
             a.kind.clone()
         } else {
             a.label.clone()
@@ -1959,6 +2100,27 @@ pub fn apply_actions(ctx: &Ctx, actions: &[AiAction]) -> ActionReport {
                 part.and_then(|p| {
                     Desktop::from_env().set_display(&a.name, p, a.value.as_str().unwrap_or(""))
                 })
+            }
+            "push_main" => {
+                let hint = if !a.message.trim().is_empty() {
+                    a.message.as_str()
+                } else {
+                    a.label.as_str()
+                };
+                let report = push_origami_main(ctx, hint, &|_| {});
+                if report.ok {
+                    if !report.summary.is_empty() {
+                        desc = report.summary.clone();
+                        push_summary = Some(report.summary);
+                    }
+                    Ok(())
+                } else {
+                    Err(Error(if report.error.is_empty() {
+                        "Push to main failed".into()
+                    } else {
+                        report.error
+                    }))
+                }
             }
             "shell" => {
                 if a.command.trim().is_empty() {
@@ -2000,7 +2162,11 @@ pub fn apply_actions(ctx: &Ctx, actions: &[AiAction]) -> ActionReport {
 
     let ok = failed.is_empty();
     let summary = if ok {
-        format!("Applied {} action(s).", applied.len())
+        if applied.len() == 1 {
+            push_summary.unwrap_or_else(|| format!("Applied {} action(s).", applied.len()))
+        } else {
+            format!("Applied {} action(s).", applied.len())
+        }
     } else if applied.is_empty() {
         format!("Failed: {}", failed.join("; "))
     } else {
@@ -2347,8 +2513,604 @@ fn build_commit_message(hint: &str, staged_files: &[&str]) -> String {
     }
 }
 
-/// Commits any pending changes, merges the active branch into `main` if needed,
-/// and pushes directly to `origin/main` on GitHub.
+fn is_dev_ai_commit_hint(hint: &str) -> bool {
+    let lower = hint.to_ascii_lowercase();
+    [
+        "ai prompter",
+        "prompter",
+        "origami dev",
+        "origami-dev",
+        "dev ai",
+        "dev-ai",
+        "auto apply",
+        "auto-apply",
+        "push to main",
+        "never ship to main",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn build_main_commit_message(hint: &str, staged_files: &[&str]) -> String {
+    if is_dev_ai_commit_hint(hint) {
+        build_commit_message("", staged_files)
+    } else {
+        build_commit_message(hint, staged_files)
+    }
+}
+
+const DEV_ONLY_PATHS: &[&str] = &[
+    "app/dev",
+    "crates/origamid/src/ai_dev.rs",
+    "crates/origamid/src/ai_dev",
+    "scripts/origami-build.sh",
+    "CMakePresets.json",
+];
+
+const FORBIDDEN_MAIN_PATH_TOKENS: &[&str] = &["app/dev", "ai_dev", "aiprompter", "origami-dev"];
+
+const FORBIDDEN_MAIN_CONTENT_TOKENS: &[&str] = &[
+    "ORIGAMI_DEV_BUILD",
+    "origami-dev",
+    "dev-ai",
+    "ai_dev",
+    "AiPrompterPage",
+    "aiprompterpage",
+    "AiService",
+    "io.github.shaddickdev.Origami.Ai1",
+    "io.github.shaddickdev.Origami.Dev.App",
+];
+
+fn strip_cpp_dev_blocks(content: &str) -> String {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        Normal,
+        SkippingIf,
+        KeepingElse,
+    }
+
+    let trailing_newline = content.ends_with('\n');
+    let mut out: Vec<&str> = Vec::new();
+    let mut mode = Mode::Normal;
+    let mut nest: usize = 0;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        match mode {
+            Mode::Normal => {
+                if trimmed == "#ifdef ORIGAMI_DEV_BUILD"
+                    || trimmed == "#if defined(ORIGAMI_DEV_BUILD)"
+                {
+                    mode = Mode::SkippingIf;
+                    nest = 0;
+                } else {
+                    out.push(line);
+                }
+            }
+            Mode::SkippingIf => {
+                if trimmed.starts_with("#if ")
+                    || trimmed.starts_with("#ifdef ")
+                    || trimmed.starts_with("#ifndef ")
+                {
+                    nest += 1;
+                } else if trimmed == "#else" && nest == 0 {
+                    mode = Mode::KeepingElse;
+                } else if trimmed.starts_with("#endif") {
+                    if nest == 0 {
+                        mode = Mode::Normal;
+                    } else {
+                        nest -= 1;
+                    }
+                }
+            }
+            Mode::KeepingElse => {
+                if trimmed.starts_with("#if ")
+                    || trimmed.starts_with("#ifdef ")
+                    || trimmed.starts_with("#ifndef ")
+                {
+                    nest += 1;
+                    out.push(line);
+                } else if trimmed.starts_with("#endif") {
+                    if nest == 0 {
+                        mode = Mode::Normal;
+                    } else {
+                        nest -= 1;
+                        out.push(line);
+                    }
+                } else {
+                    out.push(line);
+                }
+            }
+        }
+    }
+
+    let mut joined = out.join("\n");
+    if trailing_newline && !joined.is_empty() {
+        joined.push('\n');
+    }
+    joined
+}
+
+fn strip_cmake_dev_blocks(content: &str) -> String {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        Normal,
+        SkippingIf,
+        KeepingElse,
+    }
+
+    let trailing_newline = content.ends_with('\n');
+    let mut out: Vec<String> = Vec::new();
+    let mut mode = Mode::Normal;
+    let mut nest: usize = 0;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        match mode {
+            Mode::Normal => {
+                if trimmed.starts_with("option(ORIGAMI_DEV_BUILD ")
+                    || trimmed == "set(origamid_features \"\")"
+                {
+                    continue;
+                }
+                if trimmed == "if(ORIGAMI_DEV_BUILD)" {
+                    mode = Mode::SkippingIf;
+                    nest = 0;
+                    continue;
+                }
+                out.push(line.replace(" ${origamid_features}", ""));
+            }
+            Mode::SkippingIf => {
+                if trimmed.starts_with("if(") {
+                    nest += 1;
+                } else if trimmed == "else()" && nest == 0 {
+                    mode = Mode::KeepingElse;
+                } else if trimmed == "endif()" {
+                    if nest == 0 {
+                        mode = Mode::Normal;
+                    } else {
+                        nest -= 1;
+                    }
+                }
+            }
+            Mode::KeepingElse => {
+                if trimmed.starts_with("if(") {
+                    nest += 1;
+                    out.push(line.to_string());
+                } else if trimmed == "endif()" {
+                    if nest == 0 {
+                        mode = Mode::Normal;
+                    } else {
+                        nest -= 1;
+                        out.push(line.to_string());
+                    }
+                } else {
+                    let unindented = line.strip_prefix("  ").unwrap_or(line);
+                    out.push(unindented.replace(" ${origamid_features}", ""));
+                }
+            }
+        }
+    }
+
+    let mut joined = out.join("\n");
+    if trailing_newline && !joined.is_empty() {
+        joined.push('\n');
+    }
+    joined
+}
+
+fn scan_rust_delimiters(
+    line: &str,
+    brace_depth: &mut usize,
+    paren_depth: &mut usize,
+    bracket_depth: &mut usize,
+    top_level_brace: &mut bool,
+) -> Option<char> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut in_str = false;
+    let mut last_code_char = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_str {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            break;
+        }
+        if b == b'"' {
+            in_str = true;
+            last_code_char = Some('"');
+            i += 1;
+            continue;
+        }
+        if b == b'\'' {
+            if i + 2 < bytes.len() && bytes[i + 1] == b'\\' && i + 3 < bytes.len() && bytes[i + 3] == b'\'' {
+                last_code_char = Some('\'');
+                i += 4;
+                continue;
+            }
+            if i + 2 < bytes.len() && bytes[i + 2] == b'\'' {
+                last_code_char = Some('\'');
+                i += 3;
+                continue;
+            }
+        }
+        match b {
+            b'{' => {
+                if *brace_depth == 0 && *paren_depth == 0 && *bracket_depth == 0 {
+                    *top_level_brace = true;
+                }
+                *brace_depth += 1;
+                last_code_char = Some('{');
+            }
+            b'}' => {
+                *brace_depth = brace_depth.saturating_sub(1);
+                last_code_char = Some('}');
+            }
+            b'(' => {
+                *paren_depth += 1;
+                last_code_char = Some('(');
+            }
+            b')' => {
+                *paren_depth = paren_depth.saturating_sub(1);
+                last_code_char = Some(')');
+            }
+            b'[' => {
+                *bracket_depth += 1;
+                last_code_char = Some('[');
+            }
+            b']' => {
+                *bracket_depth = bracket_depth.saturating_sub(1);
+                last_code_char = Some(']');
+            }
+            c if !c.is_ascii_whitespace() => {
+                last_code_char = Some(c as char);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    last_code_char
+}
+
+fn strip_rust_dev_cfg(content: &str) -> String {
+    let trailing_newline = content.ends_with('\n');
+    let lines: Vec<&str> = content.lines().collect();
+    let mut out: Vec<&str> = Vec::with_capacity(lines.len());
+    let mut i = 0;
+
+    while i < lines.len() {
+        if lines[i].trim() == "#[cfg(feature = \"dev-ai\")]" {
+            i += 1;
+            // Skip any additional attributes or blank lines attached to the same item.
+            while i < lines.len() {
+                let t = lines[i].trim();
+                if t.starts_with("#[") || t.is_empty() {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let mut brace_depth = 0usize;
+            let mut paren_depth = 0usize;
+            let mut bracket_depth = 0usize;
+            let mut top_level_brace = false;
+            while i < lines.len() {
+                let last_ch = scan_rust_delimiters(
+                    lines[i],
+                    &mut brace_depth,
+                    &mut paren_depth,
+                    &mut bracket_depth,
+                    &mut top_level_brace,
+                );
+                i += 1;
+                if brace_depth == 0
+                    && paren_depth == 0
+                    && bracket_depth == 0
+                    && (top_level_brace || last_ch == Some(';'))
+                {
+                    break;
+                }
+            }
+            // Collapse an extra blank line left right after a removed block.
+            if i < lines.len()
+                && lines[i].trim().is_empty()
+                && out.last().map(|l| l.trim().is_empty()).unwrap_or(false)
+            {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(lines[i]);
+        i += 1;
+    }
+
+    let mut joined = out.join("\n");
+    if trailing_newline && !joined.is_empty() {
+        joined.push('\n');
+    }
+    joined
+}
+
+fn strip_cargo_toml_dev_ai(content: &str) -> String {
+    let exact_block = "[features]\ndefault = []\ndev-ai = []\n\n";
+    if content.contains(exact_block) {
+        return content.replace(exact_block, "");
+    }
+    let trailing_newline = content.ends_with('\n');
+    let kept: Vec<&str> = content
+        .lines()
+        .filter(|l| l.trim() != "dev-ai = []")
+        .collect();
+    let mut joined = kept.join("\n");
+    if trailing_newline && !joined.is_empty() {
+        joined.push('\n');
+    }
+    joined
+}
+
+fn strip_gitignore_dev_ai(content: &str) -> String {
+    let trailing_newline = content.ends_with('\n');
+    let kept: Vec<&str> = content
+        .lines()
+        .filter(|l| l.trim() != "/build-dev/")
+        .collect();
+    let mut joined = kept.join("\n");
+    if trailing_newline && !joined.is_empty() {
+        joined.push('\n');
+    }
+    joined
+}
+
+fn walk_repo_files(root: &Path, cur: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    let entries = fs::read_dir(cur).map_err(|e| Error(e.to_string()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| Error(e.to_string()))?;
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if path == root.join(".git")
+            || (cur == root && matches!(name_str.as_ref(), ".git" | "build" | "build-dev" | "target"))
+        {
+            continue;
+        }
+        let ft = entry.file_type().map_err(|e| Error(e.to_string()))?;
+        if ft.is_dir() {
+            walk_repo_files(root, &path, out)?;
+        } else if ft.is_file() {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Strips every Dev AI Prompter file, build option, C++ `#ifdef ORIGAMI_DEV_BUILD`
+/// block, and Rust `#[cfg(feature = "dev-ai")]` item from a release tree before
+/// shipping to `main`.
+pub fn strip_dev_ai_from_tree(root: &Path) -> Result<()> {
+    for rel in DEV_ONLY_PATHS {
+        let target = root.join(rel);
+        if target.is_dir() {
+            fs::remove_dir_all(&target).map_err(|e| Error(e.to_string()))?;
+        } else if target.is_file() {
+            fs::remove_file(&target).map_err(|e| Error(e.to_string()))?;
+        }
+    }
+    let scripts_dir = root.join("scripts");
+    if scripts_dir.is_dir()
+        && fs::read_dir(&scripts_dir)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false)
+    {
+        let _ = fs::remove_dir(&scripts_dir);
+    }
+
+    let mut files = Vec::new();
+    walk_repo_files(root, root, &mut files)?;
+
+    for path in files {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+
+        let transform: Option<fn(&str) -> String> = if file_name == "CMakeLists.txt" {
+            Some(strip_cmake_dev_blocks)
+        } else if matches!(ext, "cpp" | "cc" | "c" | "h" | "hpp") {
+            Some(strip_cpp_dev_blocks)
+        } else if ext == "rs" {
+            Some(strip_rust_dev_cfg)
+        } else if rel == "crates/origamid/Cargo.toml" {
+            Some(strip_cargo_toml_dev_ai)
+        } else if rel == ".gitignore" {
+            Some(strip_gitignore_dev_ai)
+        } else {
+            None
+        };
+
+        if let Some(func) = transform {
+            if let Ok(orig) = fs::read_to_string(&path) {
+                let updated = func(&orig);
+                if updated != orig {
+                    fs::write(&path, updated).map_err(|e| Error(e.to_string()))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verifies that no Dev AI Prompter files or references remain anywhere in a
+/// tree intended for `main`.
+pub fn verify_no_dev_ai_artifacts(root: &Path) -> Result<()> {
+    for rel in DEV_ONLY_PATHS {
+        if root.join(rel).exists() {
+            return Err(Error(format!(
+                "Refusing to ship Dev AI Prompter path `{rel}` to main."
+            )));
+        }
+    }
+    let mut files = Vec::new();
+    walk_repo_files(root, root, &mut files)?;
+    for path in files {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let rel_lower = rel.to_ascii_lowercase();
+        for tok in FORBIDDEN_MAIN_PATH_TOKENS {
+            if rel_lower.contains(tok) {
+                return Err(Error(format!(
+                    "Refusing to ship Dev AI Prompter file `{rel}` to main."
+                )));
+            }
+        }
+        // The CI workflow itself contains the main-branch Dev AI leak guard.
+        if rel == ".github/workflows/ci.yml" {
+            continue;
+        }
+        if let Ok(content) = fs::read_to_string(&path) {
+            for tok in FORBIDDEN_MAIN_CONTENT_TOKENS {
+                if content.contains(tok) {
+                    return Err(Error(format!(
+                        "Refusing to ship `{rel}` to main: contains Dev AI Prompter reference `{tok}`."
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+struct WorktreeGuard {
+    repo: PathBuf,
+    path: PathBuf,
+}
+
+impl Drop for WorktreeGuard {
+    fn drop(&mut self) {
+        let path_str = self.path.to_string_lossy().into_owned();
+        let _ = git_run(&self.repo, &["worktree", "remove", "--force", &path_str]);
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn install_file_atomic(src: &Path, dst: &Path, mode: u32) -> Result<()> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|e| Error(e.to_string()))?;
+    }
+    let tmp = dst.with_extension(format!("tmp.{}", std::process::id()));
+    fs::copy(src, &tmp).map_err(|e| Error(format!("copy {} failed: {e}", src.display())))?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))
+        .map_err(|e| Error(format!("chmod {} failed: {e}", dst.display())))?;
+    fs::rename(&tmp, dst).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        Error(format!("install {} failed: {e}", dst.display()))
+    })
+}
+
+/// Builds the Release `origami` app (without Dev AI Prompter) and installs it
+/// alongside `origami-dev` in the user prefix without overwriting Dev `origamid`.
+fn install_release_origami_app(
+    repo: &Path,
+    ctx: &Ctx,
+    on_progress: &(dyn Fn(&str) + Send + Sync),
+) -> Result<()> {
+    let prefix = detect_install_prefix(ctx);
+    let build_dir = repo.join("build");
+    if !cache_has_prefix(&build_dir, &prefix) {
+        on_progress("Configuring Release Origami app…");
+        let out = Command::new("cmake")
+            .current_dir(repo)
+            .args([
+                "--preset",
+                "release",
+                &format!("-DCMAKE_INSTALL_PREFIX={}", prefix.to_string_lossy()),
+                &repo.to_string_lossy(),
+            ])
+            .env("PATH", augmented_path())
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| Error(format!("cmake configure failed: {e}")))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(Error(if stderr.is_empty() {
+                "Release CMake configure failed".into()
+            } else {
+                stderr
+            }));
+        }
+    }
+
+    on_progress("Building Release Origami app…");
+    let jobs = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .to_string();
+    let out = Command::new("cmake")
+        .current_dir(repo)
+        .args(["--build", "--preset", "release", "--target", "origami", "-j", &jobs])
+        .env("PATH", augmented_path())
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| Error(format!("cmake build failed: {e}")))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(Error(if stderr.is_empty() {
+            "Release Origami build failed".into()
+        } else {
+            stderr
+        }));
+    }
+
+    on_progress("Installing Release Origami app…");
+    install_file_atomic(
+        &build_dir.join("app/origami"),
+        &prefix.join("bin/origami"),
+        0o755,
+    )?;
+    let desktop_src = repo.join("app/share/origami.desktop");
+    if desktop_src.is_file() {
+        install_file_atomic(
+            &desktop_src,
+            &prefix.join("share/applications/origami.desktop"),
+            0o644,
+        )?;
+    }
+    let icon_src = repo.join("app/share/origami.svg");
+    if icon_src.is_file() {
+        install_file_atomic(
+            &icon_src,
+            &prefix.join("share/icons/hicolor/scalable/apps/origami.svg"),
+            0o644,
+        )?;
+    }
+    Ok(())
+}
+
+/// Commits any pending changes on the working branch (`dev`), exports a
+/// sanitized release tree with all Dev AI Prompter code stripped, verifies zero
+/// Dev AI Prompter artifacts remain, pushes only release changes to
+/// `origin/main` on GitHub, and installs the updated Release `origami` app.
 pub fn push_origami_main(
     ctx: &Ctx,
     commit_hint: &str,
@@ -2378,15 +3140,26 @@ pub fn push_origami_main(
             .status();
     }
 
+    let orig_branch = git_cmd(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    if orig_branch.is_empty() || orig_branch == "HEAD" {
+        return fail("Repository is on a detached HEAD — switch to `dev` first.".into());
+    }
+    if orig_branch == "main" {
+        return fail(
+            "Switch to the `dev` branch before pushing from Origami Dev so Dev AI Prompter code never ships to main."
+                .into(),
+        );
+    }
+
     if !git_cmd(&repo, &["status", "--porcelain"]).is_empty() {
-        on_progress("Staging local changes…");
+        on_progress(&format!("Staging local changes on {orig_branch}…"));
         if let Err(e) = git_run(&repo, &["add", "-A"]) {
             return fail(e.0);
         }
         let staged = git_cmd(&repo, &["diff", "--cached", "--name-only"]);
         let staged_files: Vec<&str> = staged.lines().filter(|l| !l.trim().is_empty()).collect();
         if !staged_files.is_empty() {
-            on_progress("Committing Origami updates…");
+            on_progress(&format!("Committing updates on {orig_branch}…"));
             let msg = build_commit_message(commit_hint, &staged_files);
             if let Err(e) = git_run(&repo, &["commit", "-m", &msg]) {
                 return fail(e.0);
@@ -2394,9 +3167,9 @@ pub fn push_origami_main(
         }
     }
 
-    let orig_branch = git_cmd(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
-    if orig_branch.is_empty() || orig_branch == "HEAD" {
-        return fail("Repository is on a detached HEAD — switch to a branch first.".into());
+    let source_head = git_cmd(&repo, &["rev-parse", "HEAD"]);
+    if source_head.is_empty() {
+        return fail("Could not resolve current git HEAD.".into());
     }
 
     on_progress("Fetching origin/main…");
@@ -2404,93 +3177,90 @@ pub fn push_origami_main(
         return fail(e.0);
     }
 
-    if orig_branch == "main" {
-        let behind = git_cmd(&repo, &["rev-list", "--count", "HEAD..origin/main"])
-            .parse::<u32>()
-            .unwrap_or(0);
-        if behind > 0 {
-            on_progress("Syncing with origin/main…");
-            if let Err(e) = git_run(&repo, &["pull", "--rebase", "origin", "main"]) {
-                let _ = git_run(&repo, &["rebase", "--abort"]);
-                return fail(format!("Failed to sync with origin/main: {}", e.0));
-            }
-        }
-        let ahead = git_cmd(&repo, &["rev-list", "--count", "origin/main..HEAD"])
-            .parse::<u32>()
-            .unwrap_or(0);
-        let sha = git_cmd(&repo, &["rev-parse", "--short", "HEAD"]);
-        if ahead == 0 {
-            return PushReport {
-                ok: true,
-                commit: sha.clone(),
-                summary: format!("Already up to date with origin/main ({sha})."),
-                error: String::new(),
-            };
-        }
-        on_progress("Pushing to origin/main…");
-        if let Err(e) = git_run(&repo, &["push", "origin", "main"]) {
-            return fail(e.0);
-        }
-        return PushReport {
-            ok: true,
-            commit: sha.clone(),
-            summary: format!("Pushed {sha} to origin/main."),
-            error: String::new(),
-        };
-    }
-
-    let ahead = git_cmd(&repo, &["rev-list", "--count", "origin/main..HEAD"])
-        .parse::<u32>()
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
         .unwrap_or(0);
-    if ahead == 0 {
-        let sha = git_cmd(&repo, &["rev-parse", "--short", "origin/main"]);
-        return PushReport {
-            ok: true,
-            commit: sha.clone(),
-            summary: format!("Already up to date with origin/main ({sha})."),
-            error: String::new(),
-        };
-    }
+    let wt_path = std::env::temp_dir().join(format!(
+        "origami-main-export-{}-{stamp}",
+        std::process::id()
+    ));
+    let wt_str = wt_path.to_string_lossy().into_owned();
 
-    if git_run(&repo, &["show-ref", "--verify", "--quiet", "refs/heads/main"]).is_err() {
-        if let Err(e) = git_run(&repo, &["branch", "main", "origin/main"]) {
-            return fail(e.0);
-        }
+    on_progress("Preparing clean release tree for main…");
+    if let Err(e) = git_run(&repo, &["worktree", "add", "--detach", &wt_str, "origin/main"]) {
+        return fail(format!("Failed to prepare release worktree: {}", e.0));
     }
+    let _guard = WorktreeGuard {
+        repo: repo.clone(),
+        path: wt_path.clone(),
+    };
 
-    on_progress("Switching to main…");
-    if let Err(e) = git_run(&repo, &["checkout", "main"]) {
-        return fail(e.0);
-    }
+    let export_res: Result<Option<String>> = (|| {
+        // Clear old tracked files from origin/main (including any legacy dev-ai files),
+        // then populate from the current dev HEAD and strip all Dev AI Prompter code.
+        let _ = git_run(&wt_path, &["rm", "-rfq", "--ignore-unmatch", "."]);
+        git_run(&wt_path, &["checkout", &source_head, "--", "."])?;
 
-    let merge_res: Result<String> = (|| {
-        on_progress("Updating main from origin/main…");
-        if git_run(&repo, &["merge", "--ff-only", "origin/main"]).is_err() {
-            if let Err(e) = git_run(&repo, &["merge", "--no-edit", "origin/main"]) {
-                let _ = git_run(&repo, &["merge", "--abort"]);
-                return Err(Error(format!("Failed to update main from origin/main: {}", e.0)));
-            }
+        on_progress("Stripping Dev AI Prompter code for main…");
+        strip_dev_ai_from_tree(&wt_path)?;
+        verify_no_dev_ai_artifacts(&wt_path)?;
+
+        git_run(&wt_path, &["add", "-A"])?;
+        let staged = git_cmd(&wt_path, &["diff", "--cached", "--name-only"]);
+        let staged_files: Vec<&str> = staged.lines().filter(|l| !l.trim().is_empty()).collect();
+        if staged_files.is_empty() {
+            return Ok(None);
         }
-        on_progress(&format!("Merging {orig_branch} into main…"));
-        if let Err(e) = git_run(&repo, &["merge", "--no-edit", &orig_branch]) {
-            let _ = git_run(&repo, &["merge", "--abort"]);
-            return Err(Error(format!("Merge conflict merging {orig_branch} into main: {}", e.0)));
+
+        on_progress("Committing release updates for main…");
+        let msg = build_main_commit_message(commit_hint, &staged_files);
+        git_run(&wt_path, &["commit", "-m", &msg])?;
+
+        on_progress("Pushing clean release commit to origin/main…");
+        git_run(&wt_path, &["push", "origin", "HEAD:refs/heads/main"])?;
+        let new_full = git_cmd(&wt_path, &["rev-parse", "HEAD"]);
+        if !new_full.is_empty() {
+            let _ = git_run(&repo, &["branch", "-f", "main", &new_full]);
         }
-        on_progress("Pushing to origin/main…");
-        git_run(&repo, &["push", "origin", "main"])?;
-        Ok(git_cmd(&repo, &["rev-parse", "--short", "HEAD"]))
+        Ok(Some(git_cmd(&wt_path, &["rev-parse", "--short", "HEAD"])))
     })();
 
-    let _ = git_run(&repo, &["checkout", &orig_branch]);
-
-    match merge_res {
-        Ok(sha) => {
-            // Keep the working branch synced on origin as well (best-effort).
+    match export_res {
+        Ok(Some(sha)) => {
+            // Keep the working branch backed up on origin as well (best-effort).
             let _ = git_run(&repo, &["push", "origin", &orig_branch]);
+            let summary = match install_release_origami_app(&repo, ctx, on_progress) {
+                Ok(()) => format!(
+                    "Pushed {sha} to origin/main and updated local Origami app (Dev AI Prompter excluded)."
+                ),
+                Err(e) => format!(
+                    "Pushed {sha} to origin/main (Dev AI Prompter excluded); local Origami install failed: {}",
+                    e.0
+                ),
+            };
             PushReport {
                 ok: true,
-                commit: sha.clone(),
-                summary: format!("Pushed {sha} to origin/main."),
+                commit: sha,
+                summary,
+                error: String::new(),
+            }
+        }
+        Ok(None) => {
+            let _ = git_run(&repo, &["push", "origin", &orig_branch]);
+            let sha = git_cmd(&repo, &["rev-parse", "--short", "origin/main"]);
+            let summary = match install_release_origami_app(&repo, ctx, on_progress) {
+                Ok(()) => format!(
+                    "origin/main ({sha}) is already up to date and local Origami app is updated; Dev AI Prompter stays on {orig_branch}."
+                ),
+                Err(_) => format!(
+                    "No release changes to ship to origin/main ({sha}); Dev AI Prompter stays on {orig_branch}."
+                ),
+            };
+            PushReport {
+                ok: true,
+                commit: sha,
+                summary,
                 error: String::new(),
             }
         }
@@ -2504,17 +3274,19 @@ mod tests {
 
     #[test]
     fn extracts_origami_actions_from_fenced_reply() {
-        let raw = "Sure! I'll switch Frames to Floating first mode.\n\n```origami-actions\n[\n  {\"type\": \"set_setting\", \"label\": \"Enable Floating first\", \"key\": \"frames.mode\", \"value\": \"floating\"},\n  {\"type\": \"set_module\", \"label\": \"Turn on Frames\", \"id\": \"origami.frames\", \"enabled\": true}\n]\n```\n\nAll set.";
+        let raw = "Sure! I'll switch Frames to Floating first mode.\n\n```origami-actions\n[\n  {\"type\": \"set_setting\", \"label\": \"Enable Floating first\", \"key\": \"frames.mode\", \"value\": \"floating\"},\n  {\"type\": \"set_module\", \"label\": \"Turn on Frames\", \"id\": \"origami.frames\", \"enabled\": true},\n  {\"type\": \"push_main\", \"label\": \"Push clean release\", \"message\": \"Organise sidebar navigation\"}\n]\n```\n\nAll set.";
         let (clean, actions) = extract_actions(raw);
         assert!(clean.contains("Sure! I'll switch Frames"));
         assert!(clean.contains("All set."));
         assert!(!clean.contains("origami-actions"));
-        assert_eq!(actions.len(), 2);
+        assert_eq!(actions.len(), 3);
         assert_eq!(actions[0].kind, "set_setting");
         assert_eq!(actions[0].key, "frames.mode");
         assert_eq!(actions[0].value, Value::String("floating".into()));
         assert_eq!(actions[1].id, "origami.frames");
         assert_eq!(actions[1].enabled, Some(true));
+        assert_eq!(actions[2].kind, "push_main");
+        assert_eq!(actions[2].message, "Organise sidebar navigation");
     }
 
     #[test]
@@ -2546,7 +3318,7 @@ mod tests {
 
     #[test]
     fn builds_valid_cli_arguments_for_providers() {
-        let agy = agy_args("gemini-4-neon-high", "User: hello\nworld");
+        let agy = agy_args("gemini-4-neon-high", "User: hello\nworld", &[]);
         assert_eq!(
             agy,
             vec![
@@ -2555,16 +3327,18 @@ mod tests {
                 "--output-format",
                 "stream-json",
                 "--disable-slash-commands",
+                "--dangerously-skip-permissions",
                 "--print=User: hello\nworld",
             ]
         );
 
         assert_eq!(
-            claude_args("sonnet"),
+            claude_args("sonnet", &[]),
             vec![
                 "-p",
                 "--model",
                 "sonnet",
+                "--dangerously-skip-permissions",
                 "--output-format",
                 "stream-json",
                 "--verbose",
@@ -2573,13 +3347,20 @@ mod tests {
         );
 
         assert_eq!(
-            codex_args("default"),
-            vec!["exec", "--skip-git-repo-check", "--json", "-"]
-        );
-        assert_eq!(
-            codex_args("gpt-5.3-codex"),
+            codex_args("default", &[], &[]),
             vec![
                 "exec",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check",
+                "--json",
+                "-",
+            ]
+        );
+        assert_eq!(
+            codex_args("gpt-5.3-codex", &[], &[]),
+            vec![
+                "exec",
+                "--dangerously-bypass-approvals-and-sandbox",
                 "--skip-git-repo-check",
                 "--json",
                 "-m",
@@ -2588,11 +3369,54 @@ mod tests {
             ]
         );
 
-        let oc = opencode_args("opencode/big-pickle", "-leading dash");
+        let oc = opencode_args("opencode/big-pickle", "-leading dash", &[]);
         assert_eq!(
             oc,
             vec!["run", "-m", "opencode/big-pickle", "--", "-leading dash"]
         );
+
+        let shot = PathBuf::from("/tmp/shots/a.png");
+        let dir = PathBuf::from("/tmp/shots");
+        assert!(agy_args("gemini-4-neon-high", "hi", std::slice::from_ref(&dir))
+            .windows(2)
+            .any(|w| w == ["--add-dir", "/tmp/shots"]));
+        assert!(claude_args("sonnet", std::slice::from_ref(&dir))
+            .windows(2)
+            .any(|w| w == ["--add-dir", "/tmp/shots"]));
+        assert_eq!(
+            codex_args("gpt-5.3-codex", std::slice::from_ref(&shot), std::slice::from_ref(&dir)),
+            vec![
+                "exec",
+                "--image",
+                "/tmp/shots/a.png",
+                "--add-dir",
+                "/tmp/shots",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check",
+                "--json",
+                "-m",
+                "gpt-5.3-codex",
+                "-",
+            ]
+        );
+        assert_eq!(
+            opencode_args("opencode/big-pickle", "inspect", std::slice::from_ref(&shot)),
+            vec![
+                "run",
+                "-m",
+                "opencode/big-pickle",
+                "-f",
+                "/tmp/shots/a.png",
+                "--",
+                "inspect",
+            ]
+        );
+
+        let combined = build_cli_prompt("sys", &[], "fix this", std::slice::from_ref(&shot));
+        assert!(combined.contains("<attached_screenshots>"));
+        assert!(combined.contains("/tmp/shots/a.png"));
+        assert_eq!(encode_base64(b"hi"), "aGk=");
+        assert_eq!(encode_base64(b"origami"), "b3JpZ2FtaQ==");
 
         let big = "a".repeat(200) + "FINAL_PROMPT";
         let clamped = clamp_arg_prompt(&big, 80);
@@ -2709,5 +3533,167 @@ mod tests {
             build_commit_message("", &["app/src/mainwindow.cpp", "app/src/pages.cpp"]),
             "Update Origami (mainwindow.cpp, pages.cpp)"
         );
+        assert_eq!(
+            build_main_commit_message(
+                "after restart save auto apply in DEV ai prompter",
+                &["app/src/wallpaperlibrary.cpp"],
+            ),
+            "Update Origami (wallpaperlibrary.cpp)"
+        );
+        assert_eq!(
+            build_main_commit_message(
+                "Fix live wallpaper thumbnails",
+                &["app/src/wallpaperlibrary.cpp"],
+            ),
+            "Fix live wallpaper thumbnails"
+        );
+    }
+
+    #[test]
+    fn strips_dev_ai_blocks_from_cpp_cmake_and_rust() {
+        let cpp = "\
+#include <QWidget>
+#ifdef ORIGAMI_DEV_BUILD
+#include \"aiprompterpage.h\"
+#endif
+void f() {
+#ifdef ORIGAMI_DEV_BUILD
+    setWindowTitle(\"Origami Dev\");
+#else
+    setWindowTitle(\"Origami\");
+#endif
+}
+";
+        let stripped_cpp = strip_cpp_dev_blocks(cpp);
+        assert!(!stripped_cpp.contains("ORIGAMI_DEV_BUILD"));
+        assert!(!stripped_cpp.contains("aiprompterpage"));
+        assert!(!stripped_cpp.contains("Origami Dev"));
+        assert!(stripped_cpp.contains("setWindowTitle(\"Origami\");"));
+
+        let cmake = "\
+option(ORIGAMI_DEV_BUILD \"Build personal Origami Dev\" OFF)
+set(origamid_features \"\")
+if(ORIGAMI_DEV_BUILD)
+  list(APPEND origamid_features --features dev-ai)
+endif()
+COMMAND cargo build --release ${origamid_features} -p origamid
+if(ORIGAMI_DEV_BUILD)
+  install(FILES dev/origami-dev.desktop DESTINATION share/applications)
+else()
+  install(FILES share/origami.desktop DESTINATION share/applications)
+endif()
+";
+        let stripped_cmake = strip_cmake_dev_blocks(cmake);
+        assert!(!stripped_cmake.contains("ORIGAMI_DEV_BUILD"));
+        assert!(!stripped_cmake.contains("dev-ai"));
+        assert!(!stripped_cmake.contains("origamid_features"));
+        assert!(stripped_cmake.contains("COMMAND cargo build --release -p origamid"));
+        assert!(stripped_cmake.contains("install(FILES share/origami.desktop DESTINATION share/applications)"));
+
+        let rust = "\
+#[cfg(feature = \"dev-ai\")]
+pub mod ai_dev;
+pub mod apps;
+
+#[cfg(feature = \"dev-ai\")]
+struct AiService {
+    active: u32,
+}
+
+#[cfg(feature = \"dev-ai\")]
+#[interface(name = \"io.github.shaddickdev.Origami.Ai1\")]
+impl AiService {
+    fn f(&self) { let _ = \"{not a real brace}\"; }
+}
+
+fn serve() {
+    let builder = start();
+    #[cfg(feature = \"dev-ai\")]
+    let builder = builder.serve_at(
+        PATH,
+        AiService {
+            active: 1,
+        },
+    );
+    let _ = builder;
+}
+";
+        let stripped_rust = strip_rust_dev_cfg(rust);
+        assert!(!stripped_rust.contains("dev-ai"));
+        assert!(!stripped_rust.contains("ai_dev"));
+        assert!(!stripped_rust.contains("AiService"));
+        assert!(stripped_rust.contains("pub mod apps;"));
+        assert!(stripped_rust.contains("let builder = start();"));
+        assert!(stripped_rust.contains("let _ = builder;"));
+    }
+
+    #[test]
+    fn strip_and_verify_main_tree_excludes_all_dev_ai_artifacts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("app/dev")).unwrap();
+        fs::create_dir_all(root.join("app/src")).unwrap();
+        fs::create_dir_all(root.join("crates/origamid/src")).unwrap();
+        fs::create_dir_all(root.join("scripts")).unwrap();
+
+        fs::write(root.join("app/dev/aiprompterpage.cpp"), "// dev only\n").unwrap();
+        fs::write(root.join("crates/origamid/src/ai_dev.rs"), "// dev only\n").unwrap();
+        fs::write(root.join("scripts/origami-build.sh"), "#!/bin/bash\norigami-dev\n").unwrap();
+        fs::write(root.join("CMakePresets.json"), "{\"ORIGAMI_DEV_BUILD\":\"ON\"}\n").unwrap();
+        fs::write(root.join(".gitignore"), "/build/\n/build-dev/\n/target/\n").unwrap();
+        fs::write(
+            root.join("crates/origamid/Cargo.toml"),
+            "[package]\nname = \"origamid\"\n\n[features]\ndefault = []\ndev-ai = []\n\n[dependencies]\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("app/src/main.cpp"),
+            "#ifdef ORIGAMI_DEV_BUILD\nint dev = 1;\n#else\nint rel = 1;\n#endif\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("crates/origamid/src/lib.rs"),
+            "#[cfg(feature = \"dev-ai\")]\npub mod ai_dev;\npub mod apps;\n",
+        )
+        .unwrap();
+
+        assert!(verify_no_dev_ai_artifacts(root).is_err());
+        strip_dev_ai_from_tree(root).unwrap();
+        verify_no_dev_ai_artifacts(root).unwrap();
+
+        assert!(!root.join("app/dev").exists());
+        assert!(!root.join("crates/origamid/src/ai_dev.rs").exists());
+        assert!(!root.join("CMakePresets.json").exists());
+        assert!(!root.join("scripts").exists());
+        assert_eq!(fs::read_to_string(root.join(".gitignore")).unwrap(), "/build/\n/target/\n");
+        assert!(fs::read_to_string(root.join("app/src/main.cpp")).unwrap().contains("int rel = 1;"));
+
+        // Verify a stray reference is caught and blocks shipping to main.
+        fs::write(root.join("app/src/leak.cpp"), "const char *x = \"AiPrompterPage\";\n").unwrap();
+        assert!(verify_no_dev_ai_artifacts(root).is_err());
+    }
+
+    #[test]
+    fn live_origami_repo_sanitizes_cleanly_for_main() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path();
+
+        let mut files = Vec::new();
+        walk_repo_files(repo_root, repo_root, &mut files).unwrap();
+        for src in files {
+            let rel = src.strip_prefix(repo_root).unwrap();
+            let out = dst.join(rel);
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::copy(&src, &out).unwrap();
+        }
+
+        strip_dev_ai_from_tree(dst).unwrap();
+        verify_no_dev_ai_artifacts(dst).unwrap();
     }
 }

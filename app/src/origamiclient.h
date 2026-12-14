@@ -78,6 +78,8 @@ public:
     struct SavedWallpaper {
         QString id, file, page;
         bool current = false;
+        QString thumb;
+        QString previewPath() const { return thumb.isEmpty() ? file : thumb; }
     };
     // Fonts or icon sets Omarchy has, and the one in use.
     struct Choice {
@@ -369,6 +371,7 @@ public:
     };
     struct AiTurn {
         QString role, content;
+        QStringList images;
     };
     struct AiAction {
         QString kind, label, rawJson;
@@ -399,7 +402,8 @@ public:
     }
     virtual void sendAiPrompt(const QString &requestId, const QString &provider, const QString &model,
                               const QString &prompt, const QList<AiTurn> &history,
-                              bool includeDesktop, bool includeCodebase) {
+                              bool includeDesktop, bool includeCodebase,
+                              const QStringList &images = {}) {
         Q_UNUSED(requestId);
         Q_UNUSED(provider);
         Q_UNUSED(model);
@@ -407,6 +411,7 @@ public:
         Q_UNUSED(history);
         Q_UNUSED(includeDesktop);
         Q_UNUSED(includeCodebase);
+        Q_UNUSED(images);
     }
     virtual void cancelAiPrompt(const QString &requestId) { Q_UNUSED(requestId); }
     virtual void applyAiActions(const QList<AiAction> &actions,
@@ -711,7 +716,8 @@ public:
     void refreshAiContext(bool includeDesktop, bool includeCodebase) override;
     void sendAiPrompt(const QString &requestId, const QString &provider, const QString &model,
                       const QString &prompt, const QList<AiTurn> &history,
-                      bool includeDesktop, bool includeCodebase) override;
+                      bool includeDesktop, bool includeCodebase,
+                      const QStringList &images = {}) override;
     void cancelAiPrompt(const QString &requestId) override;
     void applyAiActions(const QList<AiAction> &actions,
                         std::function<void(bool ok, const QString &summary, bool reloadSettings)> done) override;
@@ -833,7 +839,8 @@ public:
     void refreshAiContext(bool includeDesktop, bool includeCodebase) override;
     void sendAiPrompt(const QString &requestId, const QString &provider, const QString &model,
                       const QString &prompt, const QList<AiTurn> &history,
-                      bool includeDesktop, bool includeCodebase) override;
+                      bool includeDesktop, bool includeCodebase,
+                      const QStringList &images = {}) override;
     void cancelAiPrompt(const QString &requestId) override;
     void applyAiActions(const QList<AiAction> &actions,
                         std::function<void(bool ok, const QString &summary, bool reloadSettings)> done) override;
@@ -848,6 +855,7 @@ public:
     bool demoGithubLoggedIn = false;
     QString demoGithubAccount = QStringLiteral("ShaddickDev");
     QString lastAiRequestId;
+    QStringList lastAiImages;
 #endif
     void setDemoOmagami(bool pending) { setOmagamiPending(pending); }
     QString demoFont = QStringLiteral("JetBrainsMono Nerd Font"), demoIcons = QStringLiteral("Papercraft");

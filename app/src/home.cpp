@@ -1,5 +1,10 @@
 #include "home.h"
 
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QImageReader>
 #include <QKeyEvent>
@@ -7,7 +12,10 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QProcess>
 #include <QRandomGenerator>
+#include <QStandardPaths>
+#include <QThread>
 #include <QThreadPool>
 #include <QtMath>
 #include <QVBoxLayout>
@@ -25,6 +33,119 @@ Thumbs &Thumbs::get() {
     return thumbs;
 }
 
+bool Thumbs::isVideoFile(const QString &path) {
+    static const QStringList kVideoExts = {"mp4", "mkv", "webm", "mov", "m4v", "avi"};
+    return kVideoExts.contains(QFileInfo(path).suffix().toLower());
+}
+
+static bool extractVideoFrame(const QString &videoPath, const QString &outPath) {
+    const QFileInfo outInfo(outPath);
+    if (!QDir().mkpath(outInfo.absolutePath()))
+        return false;
+    const QString partPath = outInfo.dir().filePath(
+        QStringLiteral(".%1-%2.part.jpg")
+            .arg(outInfo.completeBaseName())
+            .arg(reinterpret_cast<quintptr>(QThread::currentThreadId()), 0, 16));
+    QFile::remove(partPath);
+
+    auto runTool = [&](const QString &exe, const QStringList &args) {
+        if (exe.isEmpty())
+            return false;
+        QProcess proc;
+        proc.setStandardInputFile(QProcess::nullDevice());
+        proc.setProcessChannelMode(QProcess::MergedChannels);
+        proc.start(exe, args);
+        if (!proc.waitForStarted(2000))
+            return false;
+        if (!proc.waitForFinished(10000)) {
+            proc.kill();
+            proc.waitForFinished(1000);
+            return false;
+        }
+        return proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0
+               && QFileInfo(partPath).size() > 0;
+    };
+
+    bool ok = false;
+    const QString thumbnailer = QStandardPaths::findExecutable(QStringLiteral("ffmpegthumbnailer"));
+    if (!thumbnailer.isEmpty())
+        ok = runTool(thumbnailer, {"-i", videoPath, "-o", partPath, "-s", "640", "-q", "8", "-c", "jpeg"});
+
+    if (!ok) {
+        const QString ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+        if (!ffmpeg.isEmpty()) {
+            ok = runTool(ffmpeg, {"-nostdin", "-y", "-loglevel", "error", "-ss", "00:00:01",
+                                  "-i", videoPath, "-frames:v", "1", "-vf", "scale=640:-1", partPath});
+            if (!ok)
+                ok = runTool(ffmpeg, {"-nostdin", "-y", "-loglevel", "error",
+                                      "-i", videoPath, "-frames:v", "1", "-vf", "scale=640:-1", partPath});
+        }
+    }
+
+    if (ok) {
+        QImageReader check(partPath);
+        check.setDecideFormatFromContent(true);
+        if (check.canRead()) {
+            QFile::remove(outPath);
+            if (QFile::rename(partPath, outPath))
+                return true;
+        }
+    }
+    QFile::remove(partPath);
+    return QFileInfo::exists(outPath) && QFileInfo(outPath).size() > 0;
+}
+
+QString Thumbs::resolveVideoThumb(const QString &videoPath, bool extractIfMissing) {
+    const QFileInfo info(videoPath);
+    if (!info.isFile() || !isVideoFile(videoPath))
+        return {};
+
+    const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/origami";
+    const QString stem = info.completeBaseName();
+    static const char *const kSubdirs[] = {"moving", "sources", "video-thumbs"};
+    static const char *const kExts[] = {"jpg", "jpeg", "png", "webp"};
+
+    // Look for an already-cached poster (provider thumbs from moving/ or sources/, or extracted video-thumbs/).
+    const QString libraryDir = QDir::cleanPath(
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/origami/wallpapers");
+    const bool inLibrary = QDir::cleanPath(info.absolutePath()) == libraryDir;
+    if (inLibrary) {
+        for (const char *sub : kSubdirs) {
+            for (const char *ext : kExts) {
+                const QString candidate = QStringLiteral("%1/%2/%3.%4").arg(cacheRoot, QLatin1String(sub), stem, QLatin1String(ext));
+                if (QFileInfo::exists(candidate))
+                    return candidate;
+            }
+        }
+    } else {
+        for (const char *sub : {"moving", "sources"}) {
+            for (const char *ext : kExts) {
+                const QString candidate = QStringLiteral("%1/%2/%3.%4").arg(cacheRoot, QLatin1String(sub), stem, QLatin1String(ext));
+                if (QFileInfo::exists(candidate))
+                    return candidate;
+            }
+        }
+    }
+
+    QString key = stem;
+    if (!inLibrary) {
+        const QByteArray sig = QStringLiteral("%1|%2|%3")
+                                   .arg(info.canonicalFilePath().isEmpty() ? info.absoluteFilePath() : info.canonicalFilePath())
+                                   .arg(info.size())
+                                   .arg(info.lastModified().toMSecsSinceEpoch())
+                                   .toUtf8();
+        const QString hash = QString::fromLatin1(QCryptographicHash::hash(sig, QCryptographicHash::Sha256).toHex().left(16));
+        key = stem + "-" + hash;
+    }
+    const QString target = cacheRoot + "/video-thumbs/" + key + ".jpg";
+    if (QFileInfo::exists(target) && QFileInfo(target).size() > 0)
+        return target;
+
+    if (!extractIfMissing)
+        return {};
+    return extractVideoFrame(videoPath, target) ? target : QString();
+}
+
 QImage Thumbs::image(const QString &path) {
     if (path.isEmpty())
         return {};
@@ -34,13 +155,17 @@ QImage Thumbs::image(const QString &path) {
         return {};
     m_loading.insert(path);
     QThreadPool::globalInstance()->start([this, path] {
-        QImageReader reader(path);
-        reader.setDecideFormatFromContent(true);
-        // Decode straight to card size: far cheaper than loading it whole.
-        const QSize full = reader.size();
-        if (full.isValid())
-            reader.setScaledSize(full.scaled(kThumb, Qt::KeepAspectRatioByExpanding));
-        const QImage image = reader.read();
+        const QString source = isVideoFile(path) ? resolveVideoThumb(path, true) : path;
+        QImage image;
+        if (!source.isEmpty()) {
+            QImageReader reader(source);
+            reader.setDecideFormatFromContent(true);
+            // Decode straight to card size: far cheaper than loading it whole.
+            const QSize full = reader.size();
+            if (full.isValid())
+                reader.setScaledSize(full.scaled(kThumb, Qt::KeepAspectRatioByExpanding));
+            image = reader.read();
+        }
         QMetaObject::invokeMethod(this, [this, path, image] {
             m_loading.remove(path);
             m_images.insert(path, image);

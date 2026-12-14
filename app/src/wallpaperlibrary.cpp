@@ -1,6 +1,7 @@
 #include "wallpaperlibrary.h"
 #include "wallpaperpage.h"
 #include "displaymanager.h"
+#include "home.h"
 #include "prismmark.h"
 #include "style.h"
 #include <QCryptographicHash>
@@ -27,7 +28,7 @@
 namespace {
 QString key(const OrigamiClient::SavedWallpaper &wall) { return QFileInfo(wall.file).fileName(); }
 bool moving(const QString &file) {
-    return QStringList{"mp4", "mkv", "webm", "mov"}.contains(QFileInfo(file).suffix().toLower());
+    return Thumbs::isVideoFile(file);
 }
 QString folder() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/origami/wallpapers";
@@ -151,7 +152,7 @@ void WallpaperLibrary::refresh() {
             (scope == "downloads" && local) || (scope == "motion" && !moving(file)) ||
             !(label(wall) + " " + file + " " + wall.page).contains(query, Qt::CaseInsensitive))
             continue;
-        auto *tile = new WallTile(wall.id, wall.file);
+        auto *tile = new WallTile(wall.id, wall.previewPath());
         tile->setCaption((favourite ? QStringLiteral("★  ") : QString()) + (moving(file) ? QStringLiteral("▶  ") : QString()) + label(wall));
         tile->setCurrent(wall.current);
         tile->setBusy(m_client->settingWallpaper() == wall.id);
@@ -234,6 +235,47 @@ void WallpaperLibrary::preview(const Saved &wall) {
     const auto file = key(wall);
     const bool video = moving(file);
     if (video) {
+        auto *image = new QLabel(dialog);
+        image->setAlignment(Qt::AlignCenter);
+        const QString thumbSrc = wall.previewPath();
+        const auto bounds = window()->size().boundedTo(QSize(1100, 850));
+        const int maxW = qMax(420, bounds.width() - 110);
+        const int maxH = qMax(240, bounds.height() - 260);
+        auto showPoster = [image, maxW, maxH](const QString &posterPath, const QImage &fallback) {
+            if (!posterPath.isEmpty() && !Thumbs::isVideoFile(posterPath)) {
+                QImageReader reader(posterPath);
+                reader.setAutoTransform(true);
+                const auto size = reader.size();
+                if (size.isValid())
+                    reader.setScaledSize(size.scaled(maxW, maxH, Qt::KeepAspectRatio));
+                const auto pic = reader.read();
+                if (!pic.isNull()) {
+                    image->setPixmap(QPixmap::fromImage(pic));
+                    image->show();
+                    return;
+                }
+            }
+            if (!fallback.isNull()) {
+                image->setPixmap(QPixmap::fromImage(fallback).scaled(maxW, maxH, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                image->show();
+            } else {
+                image->hide();
+            }
+        };
+        const QString cached = Thumbs::isVideoFile(thumbSrc) ? Thumbs::resolveVideoThumb(thumbSrc, false) : thumbSrc;
+        if (!cached.isEmpty()) {
+            showPoster(cached, {});
+        } else {
+            const QImage pic = Thumbs::get().image(thumbSrc);
+            showPoster({}, pic);
+            if (pic.isNull()) {
+                connect(&Thumbs::get(), &Thumbs::loaded, dialog, [thumbSrc, showPoster](const QString &path) {
+                    if (path == thumbSrc)
+                        showPoster(Thumbs::resolveVideoThumb(thumbSrc, false), Thumbs::get().image(thumbSrc));
+                });
+            }
+        }
+        layout->addWidget(image);
         auto *play = new PaperButton(tr("Preview in video player"));
         layout->addWidget(play, 0, Qt::AlignCenter);
         connect(play, &PaperButton::clicked, dialog, [wall] { QDesktopServices::openUrl(QUrl::fromLocalFile(wall.file)); });

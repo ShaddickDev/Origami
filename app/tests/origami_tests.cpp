@@ -8,15 +8,23 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMouseEvent>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QShortcut>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "appcolours.h"
 #include "appspage.h"
 #ifdef ORIGAMI_DEV_BUILD
+#include <QBuffer>
+#include <QClipboard>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
 #include <QPlainTextEdit>
 #include "aiprompterpage.h"
 #endif
@@ -1985,6 +1993,68 @@ private slots:
         QVERIFY(!s.boolValue("frames.edgeSnap"));
     }
 
+    void downloadedLiveWallpapersDisplayThumbnails() {
+        QTemporaryDir dir;
+        QImage poster(160, 90, QImage::Format_RGB32);
+        poster.fill(QColor(0x33, 0x77, 0xbb));
+        const QString thumbPath = dir.filePath("motionbgs-1041.jpg");
+        QVERIFY(poster.save(thumbPath, "JPEG"));
+        const QString videoPath = dir.filePath("motionbgs-1041.mp4");
+        {
+            QFile f(videoPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("not-a-jpeg");
+        }
+
+        // parseSavedWallpapers preserves thumb and previewPath() prefers it over the video path.
+        const QByteArray payload = QJsonDocument(QJsonArray{
+            QJsonObject{{"id", "1041"}, {"file", videoPath}, {"page", "https://motionbgs.com/dl/hd/1041/"},
+                        {"current", true}, {"thumb", thumbPath}},
+        }).toJson();
+        const auto parsed = OrigamiClient::parseSavedWallpapers(payload);
+        QCOMPARE(parsed.size(), 1);
+        QCOMPARE(parsed.first().thumb, thumbPath);
+        QCOMPARE(parsed.first().previewPath(), thumbPath);
+
+        // WallpaperLibrary loads the video tile thumbnail and shows a poster in preview().
+        struct LiveClient : DemoOrigamiClient {
+            using OrigamiClient::setSavedWallpapers;
+        } client;
+        client.setSavedWallpapers(parsed);
+        QTemporaryDir config;
+        WallpaperLibrary library(&client, nullptr, config.path());
+        QCOMPARE(library.grid()->tiles().size(), 1);
+        WallTile *tile = library.grid()->tiles().first();
+        QCOMPARE(tile->thumbPath(), thumbPath);
+        QTRY_VERIFY(tile->hasThumb());
+
+        emit tile->picked();
+        auto *preview = library.findChild<QDialog *>("wallpaperPreview");
+        QVERIFY(preview != nullptr);
+        bool sawPoster = false;
+        for (auto *lbl : preview->findChildren<QLabel *>()) {
+            if (!lbl->pixmap().isNull())
+                sawPoster = true;
+        }
+        QVERIFY(sawPoster);
+        preview->reject();
+
+        // Fallback frame extraction for a raw .mp4 with no pre-cached thumbnail.
+        const QString ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+        if (!ffmpeg.isEmpty()) {
+            const QString rawMp4 = dir.filePath("generated-live-test.mp4");
+            const int rc = QProcess::execute(
+                ffmpeg, {"-nostdin", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=orange:s=160x90:d=0.4",
+                         "-pix_fmt", "yuv420p", rawMp4});
+            if (rc == 0 && QFileInfo::exists(rawMp4)) {
+                QSignalSpy loaded(&Thumbs::get(), &Thumbs::loaded);
+                if (Thumbs::get().image(rawMp4).isNull())
+                    QTRY_VERIFY_WITH_TIMEOUT(!Thumbs::get().image(rawMp4).isNull(), 10000);
+                QVERIFY(!Thumbs::get().image(rawMp4).isNull());
+            }
+        }
+    }
+
 #ifdef ORIGAMI_DEV_BUILD
     void aiPrompterListsModelsAndAppliesActions() {
         DemoOrigamiClient client;
@@ -2084,6 +2154,182 @@ private slots:
         QVERIFY(client.calls.contains(QStringLiteral("ghLogin")));
         QCOMPARE(page.githubButtonText(), QStringLiteral("GH: @ShaddickDev"));
         QVERIFY(client.calls.contains(QStringLiteral("ghPushMain Polish glass sidebar")));
+    }
+
+    void aiPrompterAcceptsClipboardScreenshotsAndSendsThem() {
+        DemoOrigamiClient client;
+        AiPrompterPage page(&client);
+        page.resize(820, 620);
+        page.show();
+        page.selectModel(QStringLiteral("agy:gemini-4-neon-medium"));
+
+        auto *input = page.inputField();
+        QVERIFY(input != nullptr);
+        input->setFocus();
+        QApplication::processEvents();
+
+        auto *cb = QGuiApplication::clipboard();
+        QVERIFY(cb != nullptr);
+
+        // 1. Standard QImage clipboard paste via Ctrl+V.
+        QImage shot1(64, 48, QImage::Format_ARGB32);
+        shot1.fill(QColor(0x28, 0x56, 0x9a));
+        cb->setImage(shot1);
+        QTest::keyClick(input, Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(page.pendingImageCount(), 1);
+        QVERIFY(input->toPlainText().isEmpty());
+        const QString firstPath = page.pendingImagePaths().first();
+        QVERIFY(QFileInfo::exists(firstPath));
+
+        // 2. Raw image/png MIME payload (as produced by Wayland screenshot tools) via Ctrl+Shift+V.
+        QImage shot2(32, 32, QImage::Format_ARGB32);
+        shot2.fill(QColor(0xd0, 0x45, 0x62));
+        QByteArray pngBytes;
+        QBuffer buf(&pngBytes);
+        QVERIFY(buf.open(QIODevice::WriteOnly));
+        QVERIFY(shot2.save(&buf, "PNG"));
+        auto *rawMime = new QMimeData;
+        rawMime->setData(QStringLiteral("image/png"), pngBytes);
+        cb->setMimeData(rawMime);
+        QTest::keyClick(input, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(page.pendingImageCount(), 2);
+
+        // Removing the first attachment deletes its temporary PNG and keeps the second.
+        page.removePendingImage(0);
+        QCOMPARE(page.pendingImageCount(), 1);
+        QVERIFY(!QFileInfo::exists(firstPath));
+        const QString keptPath = page.pendingImagePaths().first();
+        QVERIFY(QFileInfo::exists(keptPath));
+
+        // Sending with empty text still submits the attached screenshot.
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(page.pendingImageCount(), 0);
+        QCOMPARE(page.messageCount(), 2);
+        QCOMPARE(client.lastAiImages, QStringList{keptPath});
+
+        // Plain text paste via Ctrl+V continues to work normally.
+        cb->setText(QStringLiteral("check bar padding"));
+        QTest::keyClick(input, Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(input->toPlainText(), QStringLiteral("check bar padding"));
+        QCOMPARE(page.pendingImageCount(), 0);
+
+        // Clearing chat removes owned attachment files cleanly.
+        page.clearChat();
+        QVERIFY(!QFileInfo::exists(keptPath));
+        cb->clear();
+    }
+
+    void aiPrompterHidesPreviousPromptsOnNewPrompt() {
+        DemoOrigamiClient client;
+        AiPrompterPage page(&client);
+        page.resize(820, 620);
+        page.show();
+        page.selectModel(QStringLiteral("agy:gemini-4-neon-medium"));
+
+        auto feedTexts = [&page]() {
+            QStringList out;
+            for (const auto *card : page.findChildren<QWidget *>(QStringLiteral("aiMessageCard"))) {
+                for (const auto *label : card->findChildren<QLabel *>())
+                    out.append(label->text());
+            }
+            return out.join(QLatin1Char('\n'));
+        };
+
+        // First prompt: current turn visible, no previous prompts hidden.
+        QVERIFY(page.sendText(QStringLiteral("First prompt unique alpha")));
+        QCOMPARE(page.messageCount(), 2);
+        QCOMPARE(page.visibleMessageCount(), 2);
+        QCOMPARE(page.previousPromptCount(), 0);
+        QVERIFY(!page.isHistoryExpanded());
+        QCOMPARE(page.findChildren<QWidget *>(QStringLiteral("aiMessageCard")).size(), 2);
+        QVERIFY(page.findChild<QWidget *>(QStringLiteral("aiHistoryBar")) == nullptr);
+        QVERIFY(feedTexts().contains(QStringLiteral("First prompt unique alpha")));
+
+        // Second prompt: first prompt & reply are automatically hidden behind the compact history bar.
+        QVERIFY(page.sendText(QStringLiteral("Second prompt unique beta")));
+        QCOMPARE(page.messageCount(), 4);
+        QCOMPARE(page.visibleMessageCount(), 2);
+        QCOMPARE(page.previousPromptCount(), 1);
+        QVERIFY(!page.isHistoryExpanded());
+        QCOMPARE(page.findChildren<QWidget *>(QStringLiteral("aiMessageCard")).size(), 2);
+        QVERIFY(page.findChild<QWidget *>(QStringLiteral("aiHistoryBar")) != nullptr);
+        QVERIFY(!feedTexts().contains(QStringLiteral("First prompt unique alpha")));
+        QVERIFY(feedTexts().contains(QStringLiteral("Second prompt unique beta")));
+
+        // Expanding history reveals earlier prompts on demand.
+        page.setHistoryExpanded(true);
+        QVERIFY(page.isHistoryExpanded());
+        QCOMPARE(page.visibleMessageCount(), 4);
+        QCOMPARE(page.findChildren<QWidget *>(QStringLiteral("aiMessageCard")).size(), 4);
+        QVERIFY(feedTexts().contains(QStringLiteral("First prompt unique alpha")));
+        QVERIFY(feedTexts().contains(QStringLiteral("Second prompt unique beta")));
+
+        // Starting another prompt automatically re-hides all previous prompts.
+        QVERIFY(page.sendText(QStringLiteral("Third prompt unique gamma")));
+        QCOMPARE(page.messageCount(), 6);
+        QCOMPARE(page.visibleMessageCount(), 2);
+        QCOMPARE(page.previousPromptCount(), 2);
+        QVERIFY(!page.isHistoryExpanded());
+        QCOMPARE(page.findChildren<QWidget *>(QStringLiteral("aiMessageCard")).size(), 2);
+        QVERIFY(!feedTexts().contains(QStringLiteral("First prompt unique alpha")));
+        QVERIFY(!feedTexts().contains(QStringLiteral("Second prompt unique beta")));
+        QVERIFY(feedTexts().contains(QStringLiteral("Third prompt unique gamma")));
+
+        // New chat resets everything cleanly.
+        page.clearChat();
+        QCOMPARE(page.messageCount(), 0);
+        QCOMPARE(page.visibleMessageCount(), 0);
+        QCOMPARE(page.previousPromptCount(), 0);
+        QVERIFY(!page.isHistoryExpanded());
+        QVERIFY(page.findChild<QWidget *>(QStringLiteral("aiHistoryBar")) == nullptr);
+    }
+
+    void aiPrompterPersistsAutoApplyAcrossRestart() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString sessionPath = dir.filePath(QStringLiteral("dev-ai-chat.json"));
+
+        {
+            DemoOrigamiClient client;
+            AiPrompterPage page(&client, nullptr, sessionPath);
+            page.resize(820, 620);
+            page.show();
+            QVERIFY(!page.isAutoApply());
+            page.setAutoApply(true);
+            QVERIFY(page.isAutoApply());
+            page.selectModel(QStringLiteral("claude:sonnet"));
+            QVERIFY(page.sendText(QStringLiteral("Switch to floating frames")));
+            // Auto-apply immediately applies proposed actions on reply.
+            QVERIFY(client.calls.contains(QStringLiteral("aiAction set_setting")));
+        }
+
+        // Simulate Origami Dev restart: Auto-apply stays ON and persists across New chat.
+        {
+            DemoOrigamiClient client;
+            AiPrompterPage page(&client, nullptr, sessionPath);
+            QVERIFY(page.isAutoApply());
+            QCOMPARE(page.messageCount(), 2);
+            page.clearChat();
+            QCOMPARE(page.messageCount(), 0);
+            QVERIFY(page.isAutoApply());
+        }
+
+        // Restarting after New chat still keeps Auto-apply ON.
+        {
+            DemoOrigamiClient client;
+            AiPrompterPage page(&client, nullptr, sessionPath);
+            QVERIFY(page.isAutoApply());
+            QCOMPARE(page.messageCount(), 0);
+            page.setAutoApply(false);
+            QVERIFY(!page.isAutoApply());
+        }
+
+        // Turning Auto-apply OFF persists across the next restart too.
+        {
+            DemoOrigamiClient client;
+            AiPrompterPage page(&client, nullptr, sessionPath);
+            QVERIFY(!page.isAutoApply());
+        }
     }
 #endif
 };

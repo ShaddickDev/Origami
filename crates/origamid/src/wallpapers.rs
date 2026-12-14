@@ -111,13 +111,15 @@ pub struct Collection {
     pub count: u64,
 }
 
-/// A downloaded picture.
+/// A downloaded picture or video.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Saved {
     pub id: String,
     pub file: PathBuf,
     pub page: String,
     pub current: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<PathBuf>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -642,6 +644,35 @@ impl Wallpapers {
         self.desktop.set_background(&file)
     }
 
+    fn is_video(file: &Path) -> bool {
+        file.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "mp4" | "mkv" | "webm" | "mov" | "m4v" | "avi"
+                )
+            })
+    }
+
+    /// Finds an already-cached poster thumbnail for a saved video wallpaper.
+    fn saved_thumb(&self, file: &Path) -> Option<PathBuf> {
+        if !Self::is_video(file) {
+            return None;
+        }
+        let stem = file.file_stem()?.to_str()?;
+        for subdir in ["moving", "sources", "video-thumbs"] {
+            let dir = self.ctx.cache.join(subdir);
+            for ext in ["jpg", "jpeg", "png", "webp"] {
+                let candidate = dir.join(format!("{stem}.{ext}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+
     pub fn saved(&self) -> Vec<Saved> {
         let current = self.desktop.current_background();
         let mut out: Vec<Saved> = fs::read_dir(self.folder())
@@ -698,11 +729,13 @@ impl Wallpapers {
                     _ => return None,
                 };
                 let full = fs::canonicalize(&file).unwrap_or(file.clone());
+                let thumb = self.saved_thumb(&file);
                 Some(Saved {
                     page,
                     current: current.as_ref() == Some(&full),
                     id,
                     file,
+                    thumb,
                 })
             })
             .collect();
@@ -817,5 +850,46 @@ mod tests {
         assert_eq!(picture_kind(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
         assert_eq!(picture_kind(b"<html>"), None);
         assert!(Sort::parse("nsfw").is_err());
+    }
+
+    #[test]
+    fn saved_videos_resolve_cached_thumbnails() {
+        let root = std::env::temp_dir().join(format!(
+            "origami-saved-video-thumbs-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let ctx = Ctx::for_home(&root);
+        let walls_dir = ctx.data.join("wallpapers");
+        let moving_cache = ctx.cache.join("moving");
+        let sources_cache = ctx.cache.join("sources");
+        fs::create_dir_all(&walls_dir).unwrap();
+        fs::create_dir_all(&moving_cache).unwrap();
+        fs::create_dir_all(&sources_cache).unwrap();
+
+        fs::write(walls_dir.join("motionbgs-1041.mp4"), b"fake-mp4").unwrap();
+        let motion_thumb = moving_cache.join("motionbgs-1041.jpg");
+        fs::write(&motion_thumb, [0xFF, 0xD8, 0xFF, 0xE0]).unwrap();
+
+        fs::write(walls_dir.join("steamwe-77.mp4"), b"fake-mp4").unwrap();
+        let steam_thumb = sources_cache.join("steamwe-77.png");
+        fs::write(&steam_thumb, b"\x89PNG\r\n\x1a\n").unwrap();
+
+        fs::write(walls_dir.join("wallhaven-abc123.jpg"), [0xFF, 0xD8, 0xFF, 0xE0]).unwrap();
+
+        let desktop = Desktop::at(
+            root.clone(),
+            root.join("omarchy"),
+            None,
+            root.join("uptime"),
+        );
+        let saved = Wallpapers::new(ctx, desktop).saved();
+        let by_id = |id: &str| saved.iter().find(|s| s.id == id).cloned().unwrap();
+
+        assert_eq!(by_id("1041").thumb.as_deref(), Some(motion_thumb.as_path()));
+        assert_eq!(by_id("77").thumb.as_deref(), Some(steam_thumb.as_path()));
+        assert_eq!(by_id("abc123").thumb, None);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

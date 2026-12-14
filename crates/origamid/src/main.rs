@@ -603,6 +603,22 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
             let ctx = Ctx::from_env()?;
             json(&origamid::ai_dev::build_context(&ctx, true, true))?;
         }
+        #[cfg(feature = "dev-ai")]
+        ["ai", "push-main", rest @ ..] => {
+            let ctx = Ctx::from_env()?;
+            let hint = rest.join(" ");
+            let report = origamid::ai_dev::push_origami_main(&ctx, &hint, &|line| {
+                eprintln!("{line}");
+            });
+            if !report.ok {
+                return Err(Error(if report.error.is_empty() {
+                    "Push to main failed".into()
+                } else {
+                    report.error
+                }));
+            }
+            println!("{}", report.summary);
+        }
         _ => return Ok(false),
     }
     Ok(true)
