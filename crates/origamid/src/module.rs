@@ -1294,7 +1294,16 @@ pub fn shipped() -> Vec<(Manifest, PathBuf)> {
             continue;
         };
         let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        paths.sort();
+        // Shipped modules live alongside installed copies (`origami.<name>`) in
+        // `~/.local/share/origami/modules/`. Scan short shipped folder names
+        // before dotted installed copies so `spotlight` / `shortcuts` win over
+        // `origami.spotlight` / `origami.shortcuts`.
+        paths.sort_by_key(|p| {
+            let dotted = p
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().contains('.'));
+            (dotted, p.clone())
+        });
         for p in paths {
             if let Ok(m) = Manifest::load(&p) {
                 if seen.insert(m.id.clone()) {
@@ -1342,12 +1351,48 @@ impl Origami {
         out
     }
 
-    /// Installs a module Origami ships, by id.
+    /// Installs a module Origami ships, by id. If the module is already
+    /// installed (for example after a profile switch or `module disable`),
+    /// refreshes its shipped copy when available and turns it back on.
     pub fn add(&mut self, id: &str) -> Result<Vec<String>> {
-        let dir = shipped()
+        let shipped_dir = shipped()
             .into_iter()
             .find(|(m, _)| m.id == id)
-            .map(|(_, d)| d)
+            .map(|(_, d)| d);
+        if shipped_dir.is_none() && self.find(id).is_err() {
+            return fail(format!("Origami doesn't ship a module called {id}"));
+        }
+        self.begin()?;
+        if let Ok(i) = self.find(id) {
+            if self.reg.modules[i].enabled {
+                return Ok(vec![format!("{id} is already on")]);
+            }
+            if let Some(dir) = shipped_dir {
+                let m = Manifest::load(&dir)?;
+                m.validate(&dir, &self.ctx)?;
+                if !self.session.allows(&m.hosts) {
+                    return fail(format!(
+                        "{} doesn't run here (it needs {})",
+                        m.id,
+                        m.hosts.join(" or ")
+                    ));
+                }
+                let dest = self.module_dir(&m.id);
+                let same =
+                    dest.exists() && fs::canonicalize(&dir).ok() == fs::canonicalize(&dest).ok();
+                if !same {
+                    if dest.exists() {
+                        fs::remove_dir_all(&dest).at(&dest)?;
+                    }
+                    fsx::copy_dir(&dir, &dest)?;
+                }
+                self.reg.modules[i].name = m.name.clone();
+                self.reg.modules[i].version = m.version.clone();
+                self.save_reg()?;
+            }
+            return self.enable(id);
+        }
+        let dir = shipped_dir
             .ok_or_else(|| Error(format!("Origami doesn't ship a module called {id}")))?;
         self.install(&dir)
     }
