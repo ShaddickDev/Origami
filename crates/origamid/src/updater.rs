@@ -573,6 +573,16 @@ BUILD_DIR="$WORK/build"
 JOBS=$(( ($(nproc 2>/dev/null || echo 4) + 1) / 2 ))
 (( JOBS < 1 )) && JOBS=1
 
+# D-Bus activation can omit rustup's bin directory from PATH.
+if ! command -v cargo >/dev/null 2>&1; then
+  cargo_bin="${{CARGO_HOME:-$HOME/.cargo}}/bin"
+  if [[ ! -x "$cargo_bin/cargo" ]]; then
+    echo "Cargo is required for source updates. Install Rust or add cargo to PATH."
+    exit 1
+  fi
+  export PATH="$cargo_bin:$PATH"
+fi
+
 cmake -S "$SRC" -B "$BUILD_DIR" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX" \
