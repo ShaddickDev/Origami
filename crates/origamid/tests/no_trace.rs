@@ -301,3 +301,87 @@ fn the_command_line_end_to_end() {
     assert!(out.contains("deleted ~/.local/state/origami"), "{out}");
     assert_same(&before, &snapshot(home.path()));
 }
+
+#[test]
+fn add_reenables_disabled_module_and_prefers_shipped_folder() {
+    let home = fake_home();
+    // Put the shipped module inside ~/.local/share/origami/modules/spotlight
+    // alongside the installed copy ~/.local/share/origami/modules/origami.spotlight
+    // (where "origami.spotlight" sorts alphabetically before "spotlight").
+    let modules_dir = home.path().join(".local/share/origami/modules");
+    let shipped = modules_dir.join("spotlight");
+    fs::create_dir_all(shipped.join("files")).unwrap();
+    fs::write(
+        shipped.join("module.toml"),
+        r#"
+id = "origami.spotlight"
+name = "Spotlight"
+version = "0.1.0"
+description = "Test spotlight."
+
+[[file]]
+source = "files/note.txt"
+target = "~/.config/origami-spotlight/note.txt"
+"#,
+    )
+    .unwrap();
+    fs::write(shipped.join("files/note.txt"), "v1\n").unwrap();
+
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_origamid"))
+            .args(args)
+            .env("HOME", home.path())
+            .env("ORIGAMI_MODULES", &modules_dir)
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    run(&["module", "add", "origami.spotlight"]);
+    assert_eq!(
+        fs::read_to_string(home.path().join(".config/origami-spotlight/note.txt")).unwrap(),
+        "v1\n"
+    );
+
+    // Disable (as profile switching or `module disable` does), leaving it installed & off.
+    run(&["module", "disable", "origami.spotlight"]);
+    assert!(!home.path().join(".config/origami-spotlight/note.txt").exists());
+
+    // Update the shipped copy while disabled, then toggle back on via `module add`.
+    fs::write(
+        shipped.join("module.toml"),
+        r#"
+id = "origami.spotlight"
+name = "Spotlight"
+version = "0.2.0"
+description = "Test spotlight."
+
+[[file]]
+source = "files/note.txt"
+target = "~/.config/origami-spotlight/note.txt"
+"#,
+    )
+    .unwrap();
+    fs::write(shipped.join("files/note.txt"), "v2\n").unwrap();
+
+    run(&["module", "add", "origami.spotlight"]);
+    assert_eq!(
+        fs::read_to_string(home.path().join(".config/origami-spotlight/note.txt")).unwrap(),
+        "v2\n"
+    );
+    let list = run(&["module", "list"]);
+    assert!(list.contains("0.2.0") && list.contains("on"), "{list}");
+
+    // Adding an already-enabled module succeeds idempotently.
+    let again = run(&["module", "add", "origami.spotlight"]);
+    assert!(again.contains("already on"), "{again}");
+}
