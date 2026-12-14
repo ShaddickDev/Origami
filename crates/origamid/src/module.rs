@@ -71,6 +71,10 @@ pub enum Reload {
     /// GNOME's light or dark preference, which GTK apps follow, matches
     /// Origami's app colours while they're on, and the theme's when off.
     GnomeScheme,
+    /// Chromium-family browsers' managed `BrowserThemeColor` policy matches
+    /// Origami's app colours (e.g. Matugen's Material You seed) while they're
+    /// on, and returns to Omarchy's theme colour when off.
+    BrowserTheme,
     /// Mango reads its config again (`mmsg dispatch reload_config`), when
     /// it's running. niri needs nothing: it watches its config itself.
     Mango,
@@ -475,6 +479,26 @@ fn reload_with(
                 };
                 if done {
                     report.push("told GTK apps light or dark".into());
+                }
+            }
+            Reload::BrowserTheme => {
+                let settings = read_settings(ctx);
+                let hex = if on {
+                    crate::apps::browser_hex(&settings, &ctx.home)
+                } else {
+                    None
+                };
+                match hex {
+                    Some(h) => {
+                        if crate::desktop::apply_browser_theme_color(&h) {
+                            report.push(format!("themed browsers with #{h}"));
+                        }
+                    }
+                    None => {
+                        if crate::desktop::restore_browser_theme_color(&ctx.home) {
+                            report.push("restored browsers to the theme's colour".into());
+                        }
+                    }
                 }
             }
             Reload::OrigamiBar | Reload::OrigamiSpotlight | Reload::OrigamiFlyout => {

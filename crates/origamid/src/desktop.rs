@@ -365,40 +365,7 @@ impl Desktop {
     /// Chromium-family policy pre-application.
     fn theme_background_hex(&self, id: &str) -> Option<String> {
         let dir = self.theme_dir(id)?;
-        if let Ok(text) = fs::read_to_string(dir.join("chromium.theme")) {
-            let parts: Vec<u8> = text
-                .trim()
-                .split(',')
-                .filter_map(|p| p.trim().parse::<u8>().ok())
-                .collect();
-            if parts.len() == 3 {
-                return Some(format!("{:02x}{:02x}{:02x}", parts[0], parts[1], parts[2]));
-            }
-        }
-        let text = fs::read_to_string(dir.join("colors.toml")).ok()?;
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-            let Some((k, raw_v)) = trimmed.split_once('=') else {
-                continue;
-            };
-            if k.trim() != "background" {
-                continue;
-            }
-            let raw_v = raw_v.trim();
-            let val = if let Some(q) = raw_v.chars().next().filter(|&c| c == '"' || c == '\'') {
-                raw_v[1..].split(q).next().unwrap_or("").trim()
-            } else {
-                raw_v.split_whitespace().next().unwrap_or("").trim()
-            };
-            let hex = val.trim_start_matches('#').to_ascii_lowercase();
-            if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Some(hex);
-            }
-        }
-        None
+        read_dir_browser_hex(&dir)
     }
 
     /// Pre-applies Omarchy's browser colour policy in parallel with
@@ -406,6 +373,7 @@ impl Desktop {
     /// (including Helium, which upstream `omarchy-theme-set-browser` skips).
     fn fast_theme_browser(&self, id: &str) {
         if std::env::var_os("ORIGAMI_OMARCHY_LOG").is_some()
+            || std::env::var_os("ORIGAMI_RELOAD_LOG").is_some()
             || !Path::new("/usr/bin/omarchy-theme-set-browser-policy").is_file()
         {
             return;
@@ -414,17 +382,7 @@ impl Desktop {
             return;
         };
         std::thread::spawn(move || {
-            let ok = Command::new("sudo")
-                .args(["-n", "/usr/bin/omarchy-theme-set-browser-policy", &hex])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
-            if !ok {
-                return;
-            }
-            refresh_running_browsers();
+            let _ = apply_browser_theme_color(&hex);
         });
     }
 
@@ -972,6 +930,92 @@ pub fn process_running(target: &str) -> bool {
     false
 }
 
+/// Reads a theme directory's browser colour (`rrggbb`, no `#`) from
+/// `chromium.theme` (`R,G,B`) or `colors.toml` (`background`).
+fn read_dir_browser_hex(dir: &Path) -> Option<String> {
+    if let Ok(text) = fs::read_to_string(dir.join("chromium.theme")) {
+        let parts: Vec<u8> = text
+            .trim()
+            .split(',')
+            .filter_map(|p| p.trim().parse::<u8>().ok())
+            .collect();
+        if parts.len() == 3 {
+            return Some(format!("{:02x}{:02x}{:02x}", parts[0], parts[1], parts[2]));
+        }
+    }
+    let text = fs::read_to_string(dir.join("colors.toml")).ok()?;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((k, raw_v)) = trimmed.split_once('=') else {
+            continue;
+        };
+        if k.trim() != "background" {
+            continue;
+        }
+        let raw_v = raw_v.trim();
+        let val = if let Some(q) = raw_v.chars().next().filter(|&c| c == '"' || c == '\'') {
+            raw_v[1..].split(q).next().unwrap_or("").trim()
+        } else {
+            raw_v.split_whitespace().next().unwrap_or("").trim()
+        };
+        let hex = val.trim_start_matches('#').to_ascii_lowercase();
+        if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(hex);
+        }
+    }
+    None
+}
+
+/// Applies a 6-digit lowercase hex colour (`rrggbb`, no `#`) to Chromium-family
+/// browsers' managed `BrowserThemeColor` policy and refreshes running browsers.
+///
+/// Respects `ORIGAMI_RELOAD_LOG` / `ORIGAMI_OMARCHY_LOG` so tests never touch
+/// the live desktop; tests can set `ORIGAMI_BROWSER_POLICY` to capture calls.
+pub fn apply_browser_theme_color(hex: &str) -> bool {
+    let hex = hex.trim().trim_start_matches('#').to_ascii_lowercase();
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    if let Some(custom) = env::var_os("ORIGAMI_BROWSER_POLICY") {
+        return Command::new(custom)
+            .arg(&hex)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+    }
+    if env::var_os("ORIGAMI_OMARCHY_LOG").is_some()
+        || env::var_os("ORIGAMI_RELOAD_LOG").is_some()
+        || !Path::new("/usr/bin/omarchy-theme-set-browser-policy").is_file()
+    {
+        return false;
+    }
+    let ok = Command::new("sudo")
+        .args(["-n", "/usr/bin/omarchy-theme-set-browser-policy", &hex])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok {
+        refresh_running_browsers();
+    }
+    ok
+}
+
+/// Restores Chromium-family browsers to the active Omarchy theme's own colour.
+pub fn restore_browser_theme_color(home: &Path) -> bool {
+    let dir = home.join(".local/state/omarchy/current/theme");
+    let Some(hex) = read_dir_browser_hex(&dir) else {
+        return false;
+    };
+    apply_browser_theme_color(&hex)
+}
+
 /// Sends `--refresh-platform-policy --no-startup-window` to every running
 /// Chromium-family browser (including Helium, Chromium, Chrome, Brave, Edge,
 /// and Vivaldi) so browser chrome follows theme changes in ~150 ms.
@@ -1006,17 +1050,17 @@ fn refresh_running_browsers() {
         let Some(bin) = bins.iter().find_map(|b| find_in_path(b)) else {
             continue;
         };
-        std::thread::spawn(move || {
-            if let Ok(mut child) = Command::new(bin)
-                .args(["--refresh-platform-policy", "--no-startup-window"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
+        if let Ok(mut child) = Command::new(bin)
+            .args(["--refresh-platform-policy", "--no-startup-window"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            std::thread::spawn(move || {
                 let _ = child.wait();
-            }
-        });
+            });
+        }
     }
 }
 

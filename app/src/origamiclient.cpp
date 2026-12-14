@@ -1502,7 +1502,7 @@ DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
                 {"origami.flyout", "Flyout picker", "Themes and wallpapers from Super + P.", true, false, false},
                 {"origami.organiser", "Frame organiser", "Snap frames from Super + Ctrl + Alt + arrows.", true, false, false},
                 {"origami.lock", "Lock screen style", "How Omarchy's lock screen looks.", true, false, false},
-                {"origami.apps", "App colours", "GTK and Qt apps in light, dark or your own colours.", true, false, false},
+                {"origami.apps", "App colours", "GTK, Qt and Chromium-family browsers in Matugen, light, dark or custom colours.", true, false, false},
                 {"origami.motion", "Moving wallpapers", "Play moving wallpapers lightly.", true, false, false},
                 {"origami.shortcuts", "Shortcuts", "Remap any shortcut on your desktop.", true, false, false}});
     setShortcuts({

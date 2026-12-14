@@ -1355,8 +1355,8 @@ QWidget *Pages::appColours(Settings *s, OrigamiClient *client) {
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(12);
     col->addWidget(moduleRow(client, "origami.apps", tr("Origami's app colours"),
-                             tr("GTK and Qt apps, such as Files and settings windows, in the colours picked here. "
-                                "Turning it off gives them back to the theme.")));
+                             tr("GTK, Qt and Chromium-family browsers (Chrome, Chromium, Brave, Edge, Vivaldi and Helium) "
+                                "in the colours picked here. Turning it off gives them back to the theme.")));
     auto *scheme = new SpecimenPicker;
     scheme->setObjectName("appScheme");
     scheme->setAccessibleName(tr("App colours"));
@@ -1371,6 +1371,16 @@ QWidget *Pages::appColours(Settings *s, OrigamiClient *client) {
     options.append({"system", Settings::appSchemeName("system"), [](QPainter &p, const QRectF &r, bool c) {
                         const Style &st = Style::get();
                         paintAppScheme(p, r, c, st.paper(), st.paperHi(), st.ink(), st.accent());
+                    }});
+    options.append({"matugen", Settings::appSchemeName("matugen"), [themeOwn](QPainter &p, const QRectF &r, bool c) {
+                        const Style &st = Style::get();
+                        const QColor accent = themeOwn("accent", st.accent());
+                        const QColor bg = themeOwn("background", st.paper());
+                        const QColor fg = themeOwn("foreground", st.ink());
+                        // Material You tonal elevation preview: surface tinted subtly by the seed.
+                        const QColor surface = Style::mix(bg, accent, 0.10);
+                        const QColor container = Style::mix(bg, accent, 0.20);
+                        paintAppScheme(p, r, c, container, surface, fg, accent);
                     }});
     options.append({"light", Settings::appSchemeName("light"), [](QPainter &p, const QRectF &r, bool c) {
                         paintAppScheme(p, r, c, QColor("#f6f6f7"), Qt::white, QColor("#1e1e22"), Style::get().accent());
@@ -1391,20 +1401,84 @@ QWidget *Pages::appColours(Settings *s, OrigamiClient *client) {
     scheme->setOptions(options);
     bindPicker(scheme, s, "apps.scheme");
     col->addWidget(scheme);
+
+    // Matugen Material You options (shown when apps.scheme == "matugen").
+    auto *matugenBox = new QWidget;
+    matugenBox->setObjectName("appMatugen");
+    auto *matugenCol = new QVBoxLayout(matugenBox);
+    matugenCol->setContentsMargins(0, 4, 0, 0);
+    matugenCol->setSpacing(10);
+
+    auto *srcRow = new QHBoxLayout;
+    srcRow->setSpacing(12);
+    auto *srcWords = new QVBoxLayout;
+    srcWords->setSpacing(2);
+    srcWords->addWidget(new Ink(tr("Matugen seed source"), 13, QFont::DemiBold));
+    srcWords->addWidget(new Ink(tr("Sample the active wallpaper (falls back to theme accent for videos) or seed from the theme's accent."),
+                                12, QFont::Normal, Ink::Soft));
+    srcRow->addLayout(srcWords, 1);
+    auto *srcChips = new ChipRow(matugenBox);
+    srcChips->setObjectName("appMatugenSource");
+    srcChips->setAccessibleName(tr("Matugen seed source"));
+    srcChips->setChips({{"wallpaper", tr("Wallpaper")}, {"theme", tr("Theme accent")}});
+    srcChips->setCurrent(s->text("apps.matugenSource"));
+    QObject::connect(srcChips, &ChipRow::picked, s, [s](const QString &v) { s->set("apps.matugenSource", v); });
+    QObject::connect(s, &Settings::changed, srcChips, [srcChips, s](const QString &k) {
+        if (k == "apps.matugenSource")
+            srcChips->setCurrent(s->text(k));
+    });
+    srcRow->addWidget(srcChips);
+    matugenCol->addLayout(srcRow);
+
+    auto *typeRow = new QVBoxLayout;
+    typeRow->setSpacing(6);
+    typeRow->addWidget(new Ink(tr("Matugen palette style"), 13, QFont::DemiBold));
+    auto *typeChips = new ChipRow(matugenBox);
+    typeChips->setObjectName("appMatugenType");
+    typeChips->setAccessibleName(tr("Matugen palette style"));
+    typeChips->setChips({
+        {"tonal-spot", tr("Tonal Spot")},
+        {"vibrant", tr("Vibrant")},
+        {"expressive", tr("Expressive")},
+        {"fidelity", tr("Fidelity")},
+        {"content", tr("Content")},
+        {"neutral", tr("Neutral")},
+        {"monochrome", tr("Mono")},
+    });
+    typeChips->setCurrent(s->text("apps.matugenType"));
+    QObject::connect(typeChips, &ChipRow::picked, s, [s](const QString &v) { s->set("apps.matugenType", v); });
+    QObject::connect(s, &Settings::changed, typeChips, [typeChips, s](const QString &k) {
+        if (k == "apps.matugenType")
+            typeChips->setCurrent(s->text(k));
+    });
+    typeRow->addWidget(typeChips);
+    matugenCol->addLayout(typeRow);
+    col->addWidget(matugenBox);
+
+    auto *browserRow = new FoldRow(tr("Theme Chromium browsers"),
+                                   tr("Apply the palette's Material You seed colour to Chrome, Chromium, Brave, Edge, Vivaldi and Helium immediately."));
+    browserRow->setObjectName("appBrowserRow");
+    bindFold(browserRow->fold(), s, "apps.browser");
+    col->addWidget(browserRow);
+
     auto *custom = new AppColours(s, client);
     custom->setObjectName("appCustom");
     col->addWidget(custom);
-    const auto showCustom = [s, custom, scheme] {
-        custom->setVisible(s->text("apps.scheme") == "custom");
+    const auto syncPanels = [s, custom, matugenBox, browserRow, scheme] {
+        const QString sc = s->text("apps.scheme");
+        matugenBox->setVisible(sc == "matugen");
+        custom->setVisible(sc == "custom");
+        browserRow->setVisible(sc != "system");
         scheme->update();
     };
-    showCustom();
-    QObject::connect(s, &Settings::changed, custom, [showCustom](const QString &k) {
+    syncPanels();
+    QObject::connect(s, &Settings::changed, custom, [syncPanels](const QString &k) {
         if (k.startsWith("apps."))
-            showCustom();
+            syncPanels();
     });
     return section(tr("App colours"), box,
-                   tr("System follows the theme, as Omarchy sets apps up. Light and Dark keep the theme's accent; "
+                   tr("System follows the theme, as Omarchy sets apps up. Matugen builds a full Material You palette "
+                      "for GTK, Qt and browsers from your wallpaper or accent. Light and Dark keep the theme's accent; "
                       "Custom takes yours."));
 }
 
