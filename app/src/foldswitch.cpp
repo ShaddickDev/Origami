@@ -1,28 +1,21 @@
 #include "foldswitch.h"
 
 #include <QKeyEvent>
-#include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QtMath>
 
 #include "style.h"
 
-// Off is a dog-ear that invites a pull; hovering lifts it a little more.
-static const qreal kRest = 0.14, kPeek = 0.24;
-
 FoldSwitch::FoldSwitch(QWidget *parent) : Tactile(parent) {
     follow(&m_fold);
-    m_fold.snap(kRest);
+    m_fold.snap(0.0);
     setCursor(Qt::PointingHandCursor);
-    setAccessibleName(tr("Fold switch"));
+    setAccessibleName(tr("Toggle switch"));
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 }
 
-qreal FoldSwitch::rest() const {
-    if (m_checked)
-        return 1.0;
-    return m_hover.target() > 0.5 ? kPeek : kRest;
-}
+qreal FoldSwitch::rest() const { return m_checked ? 1.0 : 0.0; }
 
 void FoldSwitch::setChecked(bool checked) {
     if (checked == m_checked)
@@ -43,102 +36,70 @@ void FoldSwitch::commit(bool checked) {
     m_fold.fling(rest(), m_flick);
     if (was != checked) {
         if (checked)
-            Burst::from(this, square().center());
+            Burst::from(this, pillRect().center());
         emit toggled(checked);
     }
 }
 
-QRectF FoldSwitch::square() const {
-    const qreal side = qMin(width(), height()) - 14;
-    return QRectF((width() - side) / 2, (height() - side) / 2, side, side);
-}
-
-void FoldSwitch::geometry(qreal s, qreal t, QPolygonF *front, QPolygonF *flap) {
-    // The top-right corner C folds along a line across the diagonal. With
-    // a = t·s, the line meets the top edge at A = (s−a, 0) and the right edge
-    // at B = (s, a), and C reflects to C' = (s−a, a). At t = 1 the line is the
-    // diagonal and the paper is folded in half.
-    const qreal a = qBound<qreal>(0, t, 1) * s;
-    *front = QPolygonF({{0, 0}, {s - a, 0}, {s, a}, {s, s}, {0, s}});
-    *flap = QPolygonF({{s - a, 0}, {s, a}, {s - a, a}});
+QRectF FoldSwitch::pillRect() const {
+    const qreal w = qMin<qreal>(44.0, qMax<qreal>(28.0, width() - 6.0));
+    const qreal h = qMin<qreal>(24.0, qMax<qreal>(18.0, height() - 6.0));
+    return QRectF((width() - w) / 2.0, (height() - h) / 2.0, w, h);
 }
 
 void FoldSwitch::paintEvent(QPaintEvent *) {
     const Style &st = Style::get();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    // Faded while it can't be folded (waiting on origamid).
-    p.setOpacity(isEnabled() ? 1 : 0.4);
-    const QRectF sq = square();
-    const qreal s = sq.width();
-    const qreal t = m_fold.value();
-    const qreal squash = 1 - 0.06 * m_press.value();
+    p.setOpacity(isEnabled() ? 1.0 : 0.42);
 
-    p.translate(sq.center());
-    p.scale(squash, squash);
-    p.translate(-s / 2, -s / 2);
+    const QRectF track = pillRect();
+    const qreal r = track.height() / 2.0;
+    const qreal t = qBound<qreal>(0.0, m_fold.value(), 1.0);
+    const qreal hover = qBound<qreal>(0.0, m_hover.value(), 1.0);
+    const qreal press = qBound<qreal>(0.0, m_press.value(), 1.0);
 
-    QPolygonF front, flap;
-    geometry(s, t, &front, &flap);
+    // Track: soft neutral pill when off, smooth transition into theme accent when on.
+    const QColor offBg = Style::mix(st.paperHi(), st.ink(), (st.light() ? 0.14 : 0.16) + 0.05 * hover);
+    const QColor onBg = Style::mix(st.accent(), Qt::white, 0.08 * hover);
+    const QColor trackBg = Style::mix(offBg, onBg, t);
+    const QColor trackBorder = Style::mix(Style::alpha(st.ink(), st.light() ? 0.22 : 0.20),
+                                          Style::alpha(st.accent(), 0.75), t);
 
-    // The paper's shadow, then the paper.
-    st.shadow(p, QRectF(0, 0, s, s), st.smallRadius(), 0.2 + 0.4 * m_hover.value());
+    p.setPen(QPen(trackBorder, 1.0));
+    p.setBrush(trackBg);
+    p.drawRoundedRect(track, r, r);
+
+    // Thumb: smooth circular pill knob with subtle tactile stretch while pressed.
+    const qreal pad = 3.0;
+    const qreal thumbH = track.height() - pad * 2.0;
+    const qreal thumbW = thumbH + press * 3.0;
+    const qreal minX = track.left() + pad;
+    const qreal maxX = track.right() - pad - thumbW;
+    const qreal thumbX = minX + (maxX - minX) * t;
+    const QRectF thumb(thumbX, track.top() + pad, thumbW, thumbH);
+    const qreal thumbR = thumbH / 2.0;
+
+    // Subtle elevation shadow under the thumb.
     p.setPen(Qt::NoPen);
-    QLinearGradient paper(0, 0, s, s);
-    paper.setColorAt(0, Style::mix(st.paperHi(), st.ink(), st.light() ? 0.02 : 0.12));
-    paper.setColorAt(1, Style::mix(st.paperHi(), st.ink(), st.light() ? 0.0 : 0.05));
-    p.setBrush(paper);
-    p.drawPolygon(front);
-    p.setPen(QPen(st.line(), 1));
-    p.setBrush(Qt::NoBrush);
-    p.drawPolygon(front);
+    p.setBrush(QColor(0, 0, 0, st.light() ? 36 : 75));
+    p.drawRoundedRect(thumb.translated(0, 1.0), thumbR, thumbR);
 
-    const qreal a = t * s;
-    if (a > 0.5) {
-        // The shade the flap casts on the paper, along the crease.
-        const QPointF mid((s - a + s) / 2, a / 2);
-        const QPointF inward = QPointF(-1, 1) / M_SQRT2;
-        QLinearGradient shade(mid, mid + inward * (a * 0.5 + 6));
-        shade.setColorAt(0, QColor(0, 0, 0, st.light() ? 40 : 90));
-        shade.setColorAt(1, QColor(0, 0, 0, 0));
-        p.setPen(Qt::NoPen);
-        p.setBrush(shade);
-        p.drawPolygon(front);
+    const QColor offThumb = st.light() ? QColor(255, 255, 255) : Style::mix(st.ink(), Qt::white, 0.55);
+    const QColor onThumb = st.onAccent();
+    const QColor thumbFill = Style::mix(offThumb, onThumb, t);
+    p.setBrush(thumbFill);
+    p.setPen(QPen(Style::alpha(Qt::black, st.light() ? 0.08 : 0.16), 0.75));
+    p.drawRoundedRect(thumb, thumbR, thumbR);
 
-        // The back of the paper: the accent, lit along the crease.
-        QLinearGradient back(mid, flap[2]);
-        back.setColorAt(0, Style::mix(st.accent(), Qt::white, 0.28));
-        back.setColorAt(1, st.accent());
-        p.setBrush(back);
-        p.drawPolygon(flap);
-        p.setPen(QPen(Style::alpha(Qt::white, 0.5), 1));
-        p.drawLine(flap[0], flap[1]);
-
-        // A tick drawn on the back once it's mostly over.
-        const qreal tick = qBound<qreal>(0, (t - 0.7) / 0.3, 1);
-        if (tick > 0) {
-            QPen pen(Style::alpha(st.onAccent(), tick), qMax<qreal>(2, s * 0.06), Qt::SolidLine, Qt::RoundCap,
-                     Qt::RoundJoin);
-            p.setPen(pen);
-            const QPointF c(s * 0.27, s * 0.73);
-            const qreal k = s * 0.11;
-            p.drawPolyline(QPolygonF({c + QPointF(-k, -k * 0.1), c + QPointF(-k * 0.25, k * 0.65),
-                                      c + QPointF(k * 1.1, -k * 0.9)}));
-        }
-    }
-    if (hasFocus() && keyboardFocus()) {
-        p.resetTransform();
-        st.focusRing(p, sq, st.smallRadius());
-    }
+    if (hasFocus() && keyboardFocus())
+        st.focusRing(p, track, r);
 }
 
 qreal FoldSwitch::foldAt(QPointF pos) const {
-    // The corner follows the pointer: how far it has travelled from the
-    // top-right corner toward the bottom-left one.
-    const QRectF sq = square();
-    const QPointF local = pos - sq.topLeft();
-    const qreal s = sq.width();
-    return qBound<qreal>(0, ((s - local.x()) + local.y()) / (2 * s), 1);
+    const QRectF track = pillRect();
+    const qreal span = qMax<qreal>(1.0, track.width() - track.height());
+    return qBound<qreal>(0.0, (pos.x() - (track.left() + track.height() / 2.0)) / span, 1.0);
 }
 
 void FoldSwitch::mousePressEvent(QMouseEvent *event) {
@@ -176,7 +137,6 @@ void FoldSwitch::mouseReleaseEvent(QMouseEvent *event) {
         return;
     }
     m_dragging = false;
-    // A flick decides; otherwise wherever it was let go.
     const qreal t = m_fold.value();
     const bool on = qAbs(m_flick) > 2.5 ? m_flick > 0 : t > 0.5;
     commit(on);
@@ -193,12 +153,10 @@ void FoldSwitch::keyPressEvent(QKeyEvent *event) {
 
 void FoldSwitch::enterEvent(QEnterEvent *event) {
     Tactile::enterEvent(event);
-    if (!m_dragging)
-        m_fold.setTarget(rest());
+    update();
 }
 
 void FoldSwitch::leaveEvent(QEvent *event) {
     Tactile::leaveEvent(event);
-    if (!m_dragging)
-        m_fold.setTarget(rest());
+    update();
 }

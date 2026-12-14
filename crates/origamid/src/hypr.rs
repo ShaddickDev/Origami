@@ -260,6 +260,15 @@ fn frames(s: &Map<String, Value>) -> String {
     out
 }
 
+fn self_glass_class() -> &'static str {
+    #[cfg(feature = "dev-ai")]
+    {
+        return "^(origami|origami-dev)$";
+    }
+    #[allow(unreachable_code)]
+    "^origami$"
+}
+
 fn glass(s: &Map<String, Value>, liquid: Option<&Path>, light_theme: bool) -> String {
     if !flag(s, "glass.enabled", true) {
         return format!("{HEAD}-- Glass is paused on the Glass page.\n");
@@ -277,24 +286,32 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>, light_theme: bool) -> St
     });
     let drawn_by_liquid = style == "liquid" && liquid.is_some();
     if let (true, Some(path)) = (drawn_by_liquid, liquid) {
-        // Real Apple-style liquid glass via Origami Liquid: physical C2 meniscus
-        // refraction over sharp backdrop, 5-tap spectral dispersion, grazing rim
-        // reflections, dual-lobe 3D specular catchlights, crisp inner bevel,
-        // adaptive frost over overlapping windows, and theme-aware vibrancy.
-        let blur = frost as f64 / 8.0;
-        let bend = int(s, "glass.refraction", 65, 0, 100) as f64 / 100.0;
-        let shine = int(s, "glass.highlights", 85, 0, 100) as f64 / 100.0;
-        let disp = int(s, "glass.dispersion", 45, 0, 100) as f64 / 100.0;
-        let depth = int(s, "glass.depth", 16, 8, 32) as f64;
-        let edge_height = (depth * 1.25).clamp(12.0, 42.0);
-        let lens_mag = (bend * 0.55).clamp(0.0, 0.75);
-        let tint_pct = int(s, "glass.tint", 18, 0, 100) as f64 / 100.0;
-        let dark_tint_a = ((0.03 + 0.24 * tint_pct) * 255.0).round().clamp(0.0, 255.0) as u8;
-        let light_tint_a = ((0.08 + 0.34 * tint_pct) * 255.0).round().clamp(0.0, 255.0) as u8;
-        let bevel = (shine * 0.78).clamp(0.0, 1.0);
-        let refl = (shine * 0.48).clamp(0.0, 0.85);
-        let fresnel = (shine * 0.38).clamp(0.0, 0.8);
-        let focus = (shine * 0.40).clamp(0.0, 0.75);
+        // Liquid glass via Origami Liquid: smooth frosted body with a subtle
+        // curved meniscus rim, light spectral dispersion, crisp specular
+        // highlight, adaptive frost over overlapping windows, and balanced
+        // dark/light tone mapping so text stays sharp and readable.
+        let blur = if frost == 0 {
+            0.0
+        } else {
+            0.80 + (frost as f64) * 0.14
+        };
+        let blur_iters = if frost <= 8 { 2 } else { 3 };
+        let bend = int(s, "glass.refraction", 45, 0, 100) as f64 / 100.0;
+        let shine = int(s, "glass.highlights", 60, 0, 100) as f64 / 100.0;
+        let disp = int(s, "glass.dispersion", 15, 0, 100) as f64 / 100.0;
+        let depth = int(s, "glass.depth", 12, 8, 32) as f64;
+        let edge_px = (depth * 0.65).clamp(6.0, 22.0);
+        let edge_height = (edge_px * 0.95).clamp(6.0, 22.0);
+        let refract = (bend * 0.55).clamp(0.0, 0.75);
+        let chroma = (disp * 0.45).clamp(0.0, 0.45);
+        let tint_pct = int(s, "glass.tint", 28, 0, 100) as f64 / 100.0;
+        let dark_tint_a = ((0.12 + 0.36 * tint_pct) * 255.0).round().clamp(0.0, 255.0) as u8;
+        let light_tint_a = ((0.16 + 0.38 * tint_pct) * 255.0).round().clamp(0.0, 255.0) as u8;
+        let spec = (shine * 0.55).clamp(0.0, 0.75);
+        let bevel = (shine * 0.45).clamp(0.0, 0.65);
+        let refl = (shine * 0.22).clamp(0.0, 0.40);
+        let fresnel = (shine * 0.22).clamp(0.0, 0.40);
+        let focus = (shine * 0.24).clamp(0.0, 0.45);
         let adaptive_frost = if flag(s, "glass.adaptiveFrost", true) {
             0.65
         } else {
@@ -308,44 +325,44 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>, light_theme: bool) -> St
              liquid.config({{\n    \
                default_theme = \"{theme_name}\",\n    \
                blur_strength = {blur:.2},\n    \
-               blur_iterations = 3,\n    \
-               refraction_strength = {bend:.2},\n    \
+               blur_iterations = {blur_iters},\n    \
+               refraction_strength = {refract:.2},\n    \
                refraction_flow = 1.0,\n    \
                refraction_spread = 0.0,\n    \
-               lens_distortion = {lens_mag:.2},\n    \
-               edge_thickness_px = {depth:.1},\n    \
+               lens_distortion = 0.00,\n    \
+               edge_thickness_px = {edge_px:.1},\n    \
                edge_height = {edge_height:.1},\n    \
-               chromatic_aberration = {disp:.2},\n    \
+               chromatic_aberration = {chroma:.2},\n    \
                fresnel_strength = {fresnel:.2},\n    \
-               fresnel_tint = 0.42,\n    \
+               fresnel_tint = 0.20,\n    \
                fresnel_reflection = {refl:.2},\n    \
-               specular_strength = {shine:.2},\n    \
+               specular_strength = {spec:.2},\n    \
                specular_angle = 315.0,\n    \
                bevel_strength = {bevel:.2},\n    \
-               bevel_size = 2.0,\n    \
-               bevel_tint = 0.48,\n    \
+               bevel_size = 1.5,\n    \
+               bevel_tint = 0.25,\n    \
                bevel_angle = 315.0,\n    \
-               bevel_shadow = 0.22,\n    \
+               bevel_shadow = 0.14,\n    \
                frost = {adaptive_frost:.2},\n    \
                frost_blur = 2.4,\n    \
                focus_light = {focus:.2},\n    \
                dark = {{\n      \
-                 brightness = 0.86,\n      \
-                 contrast = 1.06,\n      \
-                 saturation = 1.24,\n      \
-                 vibrancy = 0.36,\n      \
-                 adaptive_dim = 0.56,\n      \
-                 adaptive_boost = 0.04,\n      \
-                 tint_color = 0x10131a{dark_tint_a:02x},\n    \
+                 brightness = 0.78,\n      \
+                 contrast = 0.98,\n      \
+                 saturation = 0.95,\n      \
+                 vibrancy = 0.14,\n      \
+                 adaptive_dim = 0.45,\n      \
+                 adaptive_boost = 0.00,\n      \
+                 tint_color = 0x0d1017{dark_tint_a:02x},\n    \
                }},\n    \
                light = {{\n      \
-                 brightness = 1.08,\n      \
-                 contrast = 1.04,\n      \
-                 saturation = 1.20,\n      \
-                 vibrancy = 0.28,\n      \
-                 adaptive_dim = 0.04,\n      \
-                 adaptive_boost = 0.62,\n      \
-                 tint_color = 0xf8fafc{light_tint_a:02x},\n    \
+                 brightness = 1.06,\n      \
+                 contrast = 0.96,\n      \
+                 saturation = 0.95,\n      \
+                 vibrancy = 0.12,\n      \
+                 adaptive_dim = 0.00,\n      \
+                 adaptive_boost = 0.38,\n      \
+                 tint_color = 0xf5f7fa{light_tint_a:02x},\n    \
                }},\n    \
                layers = {{\n      \
                  enabled = true,\n      \
@@ -397,9 +414,13 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>, light_theme: bool) -> St
     }
     if clarity < 100 {
         // Frames stay see-through while in use too, so the glass is there to see.
+        // Origami's own window paints its translucent glass surface per-pixel so
+        // controls and text stay 100% sharp while the backdrop blurs live.
         let a = clarity as f64 / 100.0;
+        let self_class = self_glass_class();
         out += &format!(
-            "hl.window_rule({{ name = \"origami-glass\", match = {{ class = \".*\" }}, opacity = \"{a:.2} {a:.2}\" }})\n"
+            "hl.window_rule({{ name = \"origami-glass\", match = {{ class = \".*\" }}, opacity = \"{a:.2} {a:.2}\" }})\n\
+             hl.window_rule({{ name = \"origami-self-glass\", match = {{ class = \"{self_class}\" }}, opacity = \"1.0 override 1.0 override\" }})\n"
         );
     }
     if clarity < 100 || drawn_by_liquid {
@@ -559,16 +580,22 @@ mod tests {
             lua.contains("hl.plugin.load(\"/usr/lib/origami/origami-liquid.so\")"),
             "{lua}"
         );
-        assert!(lua.contains("blur_strength = 2.00"), "{lua}");
-        assert!(lua.contains("refraction_strength = 0.65"), "{lua}");
-        assert!(lua.contains("specular_strength = 0.85"), "{lua}");
-        assert!(lua.contains("edge_thickness_px = 16.0"), "{lua}");
-        assert!(lua.contains("edge_height = 20.0"), "{lua}");
-        assert!(lua.contains("lens_distortion = 0.36"), "{lua}");
-        assert!(lua.contains("bevel_strength = 0.66"), "{lua}");
-        assert!(lua.contains("fresnel_reflection = 0.41"), "{lua}");
+        assert!(lua.contains("blur_strength = 3.04"), "{lua}");
+        assert!(lua.contains("blur_iterations = 3"), "{lua}");
+        assert!(lua.contains("refraction_strength = 0.25"), "{lua}");
+        assert!(lua.contains("specular_strength = 0.33"), "{lua}");
+        assert!(lua.contains("edge_thickness_px = 7.8"), "{lua}");
+        assert!(lua.contains("edge_height = 7.4"), "{lua}");
+        assert!(lua.contains("lens_distortion = 0.00"), "{lua}");
+        assert!(lua.contains("bevel_strength = 0.27"), "{lua}");
+        assert!(lua.contains("fresnel_reflection = 0.13"), "{lua}");
         assert!(lua.contains("frost = 0.65"), "{lua}");
         assert!(lua.contains("default_theme = \"dark\""), "{lua}");
+        let expected_self = format!(
+            "hl.window_rule({{ name = \"origami-self-glass\", match = {{ class = \"{}\" }}, opacity = \"1.0 override 1.0 override\" }})",
+            self_glass_class()
+        );
+        assert!(lua.contains(&expected_self), "{lua}");
         assert!(
             lua.contains("liquid.layer(\"omarchy-bar\", { mask_mode = \"contour\", live_resample = true, popups = { enabled = true, mask_mode = \"contour\" } })"),
             "{lua}"
@@ -580,10 +607,11 @@ mod tests {
         let tuned = Generator::Glass.render(
             &map(json!({
                 "glass.style": "liquid",
-                "glass.refraction": 32,
+                "glass.blur": 6,
+                "glass.refraction": 40,
                 "glass.highlights": 0,
-                "glass.dispersion": 15,
-                "glass.depth": 24,
+                "glass.dispersion": 20,
+                "glass.depth": 20,
                 "glass.adaptiveFrost": false
             })),
             &Found {
@@ -591,10 +619,12 @@ mod tests {
                 light_theme: true,
             },
         );
-        assert!(tuned.contains("refraction_strength = 0.32"), "{tuned}");
+        assert!(tuned.contains("blur_strength = 1.64"), "{tuned}");
+        assert!(tuned.contains("blur_iterations = 2"), "{tuned}");
+        assert!(tuned.contains("refraction_strength = 0.22"), "{tuned}");
         assert!(tuned.contains("specular_strength = 0.00"), "{tuned}");
-        assert!(tuned.contains("chromatic_aberration = 0.15"), "{tuned}");
-        assert!(tuned.contains("edge_thickness_px = 24.0"), "{tuned}");
+        assert!(tuned.contains("chromatic_aberration = 0.09"), "{tuned}");
+        assert!(tuned.contains("edge_thickness_px = 13.0"), "{tuned}");
         assert!(tuned.contains("frost = 0.00"), "{tuned}");
         assert!(tuned.contains("default_theme = \"light\""), "{tuned}");
         // Paused glass emits no rules.

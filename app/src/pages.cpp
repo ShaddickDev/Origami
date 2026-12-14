@@ -675,7 +675,7 @@ QWidget *barTabBody(Settings *s, OrigamiClient *client) {
     tuneCol->setSpacing(10);
 
     auto *dials = new QHBoxLayout;
-    dials->setSpacing(14);
+    dials->setSpacing(20);
     auto *widthDial = new DialCard(Pages::tr("Bar length"));
     bindDial(widthDial->dial(), s, "bar.width", QStringLiteral("%"));
     auto *thickDial = new DialCard(Pages::tr("Bar size"));
@@ -690,7 +690,7 @@ QWidget *barTabBody(Settings *s, OrigamiClient *client) {
     auto *dials2Row = new QWidget;
     auto *dials2 = new QHBoxLayout(dials2Row);
     dials2->setContentsMargins(0, 0, 0, 0);
-    dials2->setSpacing(14);
+    dials2->setSpacing(20);
     auto *gapDial = new DialCard(Pages::tr("Edge gap"));
     bindDial(gapDial->dial(), s, "bar.gap", QStringLiteral(" px"));
     auto *roundDial = new DialCard(Pages::tr("Corner roundness"));
@@ -702,7 +702,7 @@ QWidget *barTabBody(Settings *s, OrigamiClient *client) {
     auto *islandCurveRow = new QWidget;
     auto *islandCurves = new QHBoxLayout(islandCurveRow);
     islandCurves->setContentsMargins(0, 0, 0, 0);
-    islandCurves->setSpacing(14);
+    islandCurves->setSpacing(20);
     auto *curveDial = new DialCard(Pages::tr("Island curve"));
     bindDial(curveDial->dial(), s, "bar.islandCurve", QStringLiteral(" px"));
     auto *islandRadDial = new DialCard(Pages::tr("Island corners"));
@@ -876,24 +876,25 @@ QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<v
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(18);
     auto *stage = new Stage;
-    stage->setMinimumHeight(300);
+    stage->setMinimumHeight(260);
     row->addWidget(stage, 3);
-    auto *dials = new QGridLayout;
-    dials->setSpacing(10);
+    auto *sliders = new QVBoxLayout;
+    sliders->setSpacing(10);
     struct D {
         const char *key;
         QString title;
     };
     const QList<D> list = {{"frames.gapsIn", Pages::tr("Between")}, {"frames.gapsOut", Pages::tr("Edges")},
                            {"frames.rounding", Pages::tr("Corners")}, {"frames.border", Pages::tr("Border")}};
-    for (int i = 0; i < list.size(); ++i) {
-        auto *d = new DialCard(list[i].title);
-        bindDial(d->dial(), s, list[i].key, Pages::tr("px"));
-        dials->addWidget(d, i / 2, i % 2);
+    for (const auto &item : list) {
+        auto *d = new DialCard(item.title);
+        bindDial(d->dial(), s, item.key, QStringLiteral(" ") + Pages::tr("px"));
+        sliders->addWidget(d);
     }
-    row->addLayout(dials, 2);
+    sliders->addStretch();
+    row->addLayout(sliders, 2);
 
-    // The stage and the dials are two views of the same settings.
+    // The stage and the sliders are two views of the same settings.
     stage->setGapsIn(s->intValue("frames.gapsIn"));
     stage->setGapsOut(s->intValue("frames.gapsOut"));
     stage->setRounding(s->intValue("frames.rounding"));
@@ -911,7 +912,7 @@ QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<v
         else if (k == "frames.border")
             stage->setBorder(s->intValue(k));
     });
-    col->addWidget(section(Pages::tr("Layout"), stageCard, Pages::tr("Drag the gaps and corners right on the picture, or turn the dials.")));
+    col->addWidget(section(Pages::tr("Layout"), stageCard, Pages::tr("Drag the gaps and corners right on the picture, or adjust the sliders.")));
 
     auto *own = new OwnLayouts(client);
     own->setObjectName(QStringLiteral("ownLayouts"));
@@ -922,46 +923,70 @@ QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<v
 
 class GlassSlider final : public QSlider {
 public:
-    GlassSlider() : QSlider(Qt::Horizontal) { setFixedHeight(24); }
+    GlassSlider() : QSlider(Qt::Horizontal) {
+        setFixedHeight(26);
+        setCursor(Qt::PointingHandCursor);
+        setMouseTracking(true);
+    }
 
 protected:
     void paintEvent(QPaintEvent *) override {
         const Style &st = Style::get();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const int y = height() / 2;
-        const int x = 9 + QStyle::sliderPositionFromValue(minimum(), maximum(), value(), width() - 18,
-                                                         layoutDirection() == Qt::RightToLeft);
-        p.setPen(QPen(Style::alpha(st.ink(), 0.21), 5, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(9, y, width() - 9, y);
+        p.setOpacity(isEnabled() ? 1.0 : 0.42);
+        const qreal y = height() / 2.0;
+        const int pad = 10;
+        const int x = pad + QStyle::sliderPositionFromValue(minimum(), maximum(), value(), width() - pad * 2,
+                                                            layoutDirection() == Qt::RightToLeft);
+        p.setPen(QPen(Style::alpha(st.ink(), st.light() ? 0.16 : 0.21), 5, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(pad, y), QPointF(width() - pad, y));
         p.setPen(QPen(st.accent(), 5, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(layoutDirection() == Qt::RightToLeft ? width() - 9 : 9, y, x, y);
-        p.setPen(QPen(st.ground(), 2));
+        p.drawLine(QPointF(layoutDirection() == Qt::RightToLeft ? width() - pad : pad, y), QPointF(x, y));
+        if (m_hovered || isSliderDown()) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(Style::alpha(st.accent(), 0.20));
+            p.drawEllipse(QPointF(x, y), 12.0, 12.0);
+        }
+        const qreal r = isSliderDown() ? 7.5 : (m_hovered ? 8.2 : 7.5);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, st.light() ? 32 : 70));
+        p.drawEllipse(QPointF(x, y + 1.0), r, r);
+        p.setPen(QPen(st.ground(), 2.0));
         p.setBrush(st.accent());
-        p.drawEllipse(QPoint(x, y), 8, 8);
+        p.drawEllipse(QPointF(x, y), r, r);
         if (hasFocus()) {
             p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(st.ink(), 1));
-            p.drawEllipse(QPoint(x, y), 9, 9);
+            p.setPen(QPen(st.ink(), 1.25));
+            p.drawEllipse(QPointF(x, y), r + 2.5, r + 2.5);
         }
     }
+    void enterEvent(QEnterEvent *) override { m_hovered = true; update(); }
+    void leaveEvent(QEvent *) override { m_hovered = false; update(); }
     void mousePressEvent(QMouseEvent *e) override {
         if (e->button() != Qt::LeftButton) return;
         setSliderDown(true);
         mouseMoveEvent(e);
+        update();
     }
     void mouseMoveEvent(QMouseEvent *e) override {
         if (isSliderDown())
-            setValue(QStyle::sliderValueFromPosition(minimum(), maximum(), qRound(e->position().x()) - 9,
-                                                      width() - 18, layoutDirection() == Qt::RightToLeft));
+            setValue(QStyle::sliderValueFromPosition(minimum(), maximum(), qRound(e->position().x()) - 10,
+                                                      width() - 20, layoutDirection() == Qt::RightToLeft));
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
-        if (e->button() == Qt::LeftButton) setSliderDown(false);
+        if (e->button() == Qt::LeftButton) {
+            setSliderDown(false);
+            update();
+        }
     }
     void wheelEvent(QWheelEvent *e) override {
         if (hasFocus()) QSlider::wheelEvent(e);
         else e->ignore();
     }
+
+private:
+    bool m_hovered = false;
 };
 
 QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
@@ -970,47 +995,107 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
 
+    // Master switches: window glass module and live transparency toggle.
     auto *switches = new QHBoxLayout;
+    switches->setSpacing(12);
     switches->addWidget(moduleRow(client, "origami.glass", Pages::tr("Window effects"),
-                             Pages::tr("Let Origami style desktop windows.")));
-    auto *on = new FoldRow(Pages::tr("Transparency"), Pages::tr("Allow transparent surfaces."));
+                                  Pages::tr("Apply live glass across Origami and desktop windows.")),
+                        1);
+    auto *on = new FoldRow(Pages::tr("Transparency"), Pages::tr("Pause or resume translucent surfaces."));
     bindFold(on->fold(), s, "glass.enabled");
-    switches->addWidget(on);
+    switches->addWidget(on, 1);
     col->addLayout(switches);
 
+    // Unified Style & Tuning card.
+    auto *appearance = new QWidget;
+    auto *appCol = new QVBoxLayout(appearance);
+    appCol->setContentsMargins(0, 0, 0, 0);
+    appCol->setSpacing(14);
+
+    auto *toolbar = new QHBoxLayout;
+    toolbar->setSpacing(10);
     auto *style = new ChipRow;
     style->setObjectName("glassStyle");
     style->setAccessibleName(Pages::tr("Glass style"));
     style->setChips({{"frosted", Pages::tr("Frosted")}, {"liquid", Pages::tr("Liquid")}, {"clear", Pages::tr("Clear")}});
-    QObject::connect(style, &ChipRow::picked, s, [s](const QString &id) { s->set("glass.style", id); });
-    auto *header = new QHBoxLayout;
-    auto *heading = new Ink({}, 16, QFont::DemiBold);
-    header->addWidget(heading);
-    header->addStretch();
-    header->addWidget(style);
-    col->addLayout(header);
+    QObject::connect(style, &ChipRow::picked, s, [s](const QString &id) {
+        s->set("glass.style", id);
+        s->flush();
+    });
+    toolbar->addWidget(style);
+    toolbar->addStretch();
 
-    auto *row = new QHBoxLayout;
-    row->setSpacing(22);
+    auto *presets = new ChipRow;
+    presets->setObjectName("glassPresets");
+    presets->setAccessibleName(Pages::tr("Liquid presets"));
+    presets->setChips({{"liquid", Pages::tr("Liquid")}, {"crystal", Pages::tr("Crystal")}, {"tinted", Pages::tr("Tinted")}});
+    QObject::connect(presets, &ChipRow::picked, body, [s](const QString &id) {
+        s->set("glass.style", "liquid");
+        if (id == "liquid") {
+            s->set("glass.opacity", 86);
+            s->set("glass.blur", 14);
+            s->set("glass.refraction", 45);
+            s->set("glass.highlights", 60);
+            s->set("glass.dispersion", 15);
+            s->set("glass.depth", 12);
+            s->set("glass.tint", 28);
+            s->set("glass.adaptiveFrost", true);
+        } else if (id == "crystal") {
+            s->set("glass.opacity", 80);
+            s->set("glass.blur", 8);
+            s->set("glass.refraction", 60);
+            s->set("glass.highlights", 75);
+            s->set("glass.dispersion", 25);
+            s->set("glass.depth", 14);
+            s->set("glass.tint", 16);
+            s->set("glass.adaptiveFrost", true);
+        } else if (id == "tinted") {
+            s->set("glass.opacity", 90);
+            s->set("glass.blur", 20);
+            s->set("glass.refraction", 30);
+            s->set("glass.highlights", 45);
+            s->set("glass.dispersion", 10);
+            s->set("glass.depth", 10);
+            s->set("glass.tint", 48);
+            s->set("glass.adaptiveFrost", true);
+        }
+        s->flush();
+    });
+    toolbar->addWidget(presets);
+    auto *reset = new PaperButton(Pages::tr("Reset"), false, appearance);
+    QObject::connect(reset, &PaperButton::clicked, body, [=] {
+        for (const auto &spec : Settings::specs())
+            if (auto *bar = body->findChild<QSlider *>(spec.key); bar && bar->isVisible())
+                bar->setValue(spec.fallback.toInt());
+        s->flush();
+    });
+    toolbar->addWidget(reset);
+    appCol->addLayout(toolbar);
+
     auto *preview = new GlassPreview;
-    row->addWidget(preview, 3);
-    auto *controls = new QVBoxLayout;
-    controls->setSpacing(10);
-    const auto slider = [s, controls](const QString &key, const QString &name, const QString &unit) {
+    preview->setMinimumHeight(190);
+    appCol->addWidget(preview);
+
+    auto *hint = new Ink({}, 12, QFont::Normal, Ink::Soft);
+    hint->setWordWrap(true);
+    appCol->addWidget(hint);
+
+    const auto makeSlider = [s](const QString &key, const QString &name, const QString &unit) {
         auto *box = new QWidget;
         auto *layout = new QVBoxLayout(box);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(2);
+        layout->setContentsMargins(2, 2, 2, 2);
+        layout->setSpacing(4);
         auto *labels = new QHBoxLayout;
+        labels->setContentsMargins(0, 0, 0, 0);
         labels->addWidget(new Ink(name, 13, QFont::DemiBold));
         labels->addStretch();
-        auto *value = new Ink({}, 13);
+        auto *value = new Ink({}, 13, QFont::DemiBold, Ink::Soft);
         labels->addWidget(value);
         layout->addLayout(labels);
         auto *bar = new GlassSlider;
         bar->setObjectName(key);
         bar->setAccessibleName(name);
-        bar->setMinimumWidth(170);
+        bar->setMinimumWidth(140);
         bar->setFocusPolicy(Qt::StrongFocus);
         for (const auto &spec : Settings::specs())
             if (spec.key == key)
@@ -1024,95 +1109,82 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
         QObject::connect(s, &Settings::changed, bar, [=](const QString &k) { if (key == k) sync(); });
         QObject::connect(bar, &QSlider::valueChanged, s, [s, key](int v) { s->set(key, v); });
         layout->addWidget(bar);
-        controls->addWidget(box);
         return box;
     };
-    slider("glass.opacity", Pages::tr("Opacity"), "%");
-    auto *blur = slider("glass.blur", Pages::tr("Blur"), {});
-    auto *bend = slider("glass.refraction", Pages::tr("Refraction"), "%");
-    auto *shine = slider("glass.highlights", Pages::tr("Highlights"), "%");
-    auto *disp = slider("glass.dispersion", Pages::tr("Dispersion"), "%");
-    auto *depth = slider("glass.depth", Pages::tr("Rim depth"), " px");
-    auto *tint = slider("glass.tint", Pages::tr("Glass tint"), "%");
-    controls->addStretch();
-    auto *presetBar = new QHBoxLayout;
-    presetBar->setSpacing(6);
-    auto *presets = new ChipRow;
-    presets->setObjectName("glassPresets");
-    presets->setAccessibleName(Pages::tr("Liquid glass presets"));
-    presets->setChips({{"apple", Pages::tr("Apple Liquid")}, {"crystal", Pages::tr("Crystal")}, {"tinted", Pages::tr("Tinted")}});
-    QObject::connect(presets, &ChipRow::picked, body, [s](const QString &id) {
-        s->set("glass.style", "liquid");
-        if (id == "apple") {
-            s->set("glass.opacity", 78);
-            s->set("glass.blur", 12);
-            s->set("glass.refraction", 70);
-            s->set("glass.highlights", 90);
-            s->set("glass.dispersion", 48);
-            s->set("glass.depth", 18);
-            s->set("glass.tint", 16);
-            s->set("glass.adaptiveFrost", true);
-        } else if (id == "crystal") {
-            s->set("glass.opacity", 72);
-            s->set("glass.blur", 6);
-            s->set("glass.refraction", 82);
-            s->set("glass.highlights", 96);
-            s->set("glass.dispersion", 65);
-            s->set("glass.depth", 22);
-            s->set("glass.tint", 8);
-            s->set("glass.adaptiveFrost", true);
-        } else if (id == "tinted") {
-            s->set("glass.opacity", 86);
-            s->set("glass.blur", 18);
-            s->set("glass.refraction", 52);
-            s->set("glass.highlights", 76);
-            s->set("glass.dispersion", 30);
-            s->set("glass.depth", 14);
-            s->set("glass.tint", 38);
-            s->set("glass.adaptiveFrost", true);
-        }
-    });
-    presetBar->addWidget(presets);
-    presetBar->addStretch();
-    auto *reset = new PaperButton(Pages::tr("Reset sliders"), false, body);
-    QObject::connect(reset, &PaperButton::clicked, body, [=] {
-        for (const auto &spec : Settings::specs())
-            if (auto *bar = body->findChild<QSlider *>(spec.key); bar && bar->isVisible())
-                bar->setValue(spec.fallback.toInt());
-    });
-    presetBar->addWidget(reset);
-    controls->addLayout(presetBar);
-    row->addLayout(controls, 2);
-    col->addLayout(row);
+
+    // Core sliders: clean 2-column row.
+    auto *coreRow = new QHBoxLayout;
+    coreRow->setSpacing(20);
+    coreRow->addWidget(makeSlider("glass.opacity", Pages::tr("Opacity"), "%"), 1);
+    auto *blur = makeSlider("glass.blur", Pages::tr("Blur"), {});
+    coreRow->addWidget(blur, 1);
+    appCol->addLayout(coreRow);
+
+    // Liquid optics group: shown cleanly only when Liquid style is active.
+    auto *liquidGroup = new QWidget;
+    auto *liquidCol = new QVBoxLayout(liquidGroup);
+    liquidCol->setContentsMargins(0, 6, 0, 0);
+    liquidCol->setSpacing(10);
+    liquidCol->addWidget(new Ink(Pages::tr("Liquid optics").toUpper(), 11, QFont::Bold, Ink::Faint));
+
+    auto *liquidGrid = new QGridLayout;
+    liquidGrid->setContentsMargins(0, 0, 0, 0);
+    liquidGrid->setHorizontalSpacing(20);
+    liquidGrid->setVerticalSpacing(10);
+    auto *bend = makeSlider("glass.refraction", Pages::tr("Refraction"), "%");
+    auto *shine = makeSlider("glass.highlights", Pages::tr("Highlights"), "%");
+    auto *disp = makeSlider("glass.dispersion", Pages::tr("Dispersion"), "%");
+    auto *depth = makeSlider("glass.depth", Pages::tr("Rim depth"), " px");
+    auto *tint = makeSlider("glass.tint", Pages::tr("Glass tint"), "%");
+    liquidGrid->addWidget(bend, 0, 0);
+    liquidGrid->addWidget(shine, 0, 1);
+    liquidGrid->addWidget(disp, 1, 0);
+    liquidGrid->addWidget(depth, 1, 1);
+    liquidGrid->addWidget(tint, 2, 0);
+    liquidCol->addLayout(liquidGrid);
+
     auto *adaptiveFrost = new FoldRow(Pages::tr("Adaptive frost"),
-                                      Pages::tr("Stay clear over the wallpaper and frost automatically over overlapping windows."));
+                                      Pages::tr("Stay clearer over the wallpaper and frost automatically over overlapping windows."));
     bindFold(adaptiveFrost->fold(), s, "glass.adaptiveFrost");
-    col->addWidget(adaptiveFrost);
-    auto *hint = new Ink({}, 13, QFont::Normal, Ink::Soft);
-    hint->setWordWrap(true);
-    col->addWidget(hint);
-    auto *liquid = new LiquidCard(client);
-    QObject::connect(liquid, &LiquidCard::said, liquid, say);
-    col->addWidget(liquid);
+    liquidCol->addWidget(adaptiveFrost);
+
+    auto *liquidCard = new LiquidCard(client);
+    QObject::connect(liquidCard, &LiquidCard::said, liquidCard, say);
+    liquidCol->addWidget(liquidCard);
+    appCol->addWidget(liquidGroup);
+
+    auto *appearanceCard = section(Pages::tr("Glass appearance"), appearance,
+                                   Pages::tr("Changes update Origami and your desktop live."));
+    col->addWidget(appearanceCard);
+
     const auto refresh = [=] {
         const QString kind = s->text("glass.style");
         const bool lens = kind == "liquid";
-        heading->setText(s->boolValue("glass.enabled") && client->module("origami.glass").enabled
-                         ? Pages::tr("Preview") : Pages::tr("Preview only"));
+        const auto &liq = client->liquid();
         style->setCurrent(kind);
         blur->setVisible(kind != "clear");
-        bend->setVisible(lens);
-        shine->setVisible(lens);
-        disp->setVisible(lens);
-        depth->setVisible(lens);
-        tint->setVisible(lens);
         presets->setVisible(lens);
-        adaptiveFrost->setVisible(lens);
-        liquid->setVisible(lens && !client->liquid().state.isEmpty());
-        hint->setText(lens ? Pages::tr("Drag the pane to see how its curved meniscus bends sharp detail and catches light.")
-                           : kind == "clear" ? Pages::tr("Clear keeps the background sharp. Raise opacity for stronger contrast.")
-                                             : Pages::tr("Drag the pane across the background to check readability at this blur level."));
-        preview->setGlass(true, kind, s->intValue("glass.blur"), s->intValue("glass.opacity"),
+        if (lens) {
+            const int op = s->intValue("glass.opacity"), bl = s->intValue("glass.blur"),
+                      rf = s->intValue("glass.refraction"), hi = s->intValue("glass.highlights"),
+                      di = s->intValue("glass.dispersion"), dp = s->intValue("glass.depth"),
+                      ti = s->intValue("glass.tint");
+            if (op == 86 && bl == 14 && rf == 45 && hi == 60 && di == 15 && dp == 12 && ti == 28)
+                presets->setCurrent(QStringLiteral("liquid"));
+            else if (op == 80 && bl == 8 && rf == 60 && hi == 75 && di == 25 && dp == 14 && ti == 16)
+                presets->setCurrent(QStringLiteral("crystal"));
+            else if (op == 90 && bl == 20 && rf == 30 && hi == 45 && di == 10 && dp == 10 && ti == 48)
+                presets->setCurrent(QStringLiteral("tinted"));
+            else
+                presets->setCurrent(QString());
+        }
+        liquidGroup->setVisible(lens);
+        // Keep the page clean: only show the Liquid plugin status card when attention is needed.
+        liquidCard->setVisible(lens && !liq.state.isEmpty() && (liq.state != "ready" || liq.rebuilding));
+        hint->setText(lens ? Pages::tr("Drag the preview pane to inspect edge refraction and highlights.")
+                           : kind == "clear" ? Pages::tr("Clear keeps the backdrop sharp. Raise opacity for stronger contrast.")
+                                             : Pages::tr("Drag the preview pane across the backdrop to check readability."));
+        preview->setGlass(s->boolValue("glass.enabled"), kind, s->intValue("glass.blur"), s->intValue("glass.opacity"),
                           s->intValue("glass.refraction"), s->intValue("glass.highlights"),
                           s->intValue("glass.dispersion"), s->intValue("glass.depth"), s->intValue("glass.tint"));
     };
@@ -1122,17 +1194,21 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
     QObject::connect(s, &Settings::changed, body, [refresh](const QString &k) {
         if (k.startsWith("glass.")) refresh();
     });
-    // Apps that stay solid: games and video by kind, others by class.
+
+    // Apps that stay solid: games and video side by side, plus custom classes.
     auto *solid = new QWidget;
     auto *solidCol = new QVBoxLayout(solid);
     solidCol->setContentsMargins(0, 0, 0, 0);
     solidCol->setSpacing(10);
-    auto *games = new FoldRow(Pages::tr("Games"), Pages::tr("Keep windows tagged as games opaque."));
+    auto *solidToggles = new QHBoxLayout;
+    solidToggles->setSpacing(12);
+    auto *games = new FoldRow(Pages::tr("Games"), Pages::tr("Keep game windows opaque."));
     bindFold(games->fold(), s, "glass.solidGames");
-    solidCol->addWidget(games);
-    auto *video = new FoldRow(Pages::tr("Video"), Pages::tr("Keep windows marked as video opaque during playback."));
+    solidToggles->addWidget(games, 1);
+    auto *video = new FoldRow(Pages::tr("Video"), Pages::tr("Keep video windows opaque."));
     bindFold(video->fold(), s, "glass.solidVideo");
-    solidCol->addWidget(video);
+    solidToggles->addWidget(video, 1);
+    solidCol->addLayout(solidToggles);
     solidCol->addWidget(new SolidApps(s, client));
     col->addWidget(section(Pages::tr("Apps that stay solid"), solid,
                            Pages::tr("Exclude these windows from transparency and Liquid effects.")));

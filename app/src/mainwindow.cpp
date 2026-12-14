@@ -31,6 +31,7 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
 #endif
     setMinimumSize(940, 620);
     resize(1200, 780);
+    setAttribute(Qt::WA_TranslucentBackground, true);
 
     auto *row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 0, 0);
@@ -87,6 +88,13 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
             m_toast->say(m_settings->problem(), {}, true);
     });
     connect(&Style::get(), &Style::changed, this, &MainWindow::applyPalette);
+    const auto syncGlassModule = [this] {
+        const auto m = m_client->module(QStringLiteral("origami.glass"));
+        if (!m.id.isEmpty())
+            Style::get().setGlassModuleEnabled(m.enabled);
+    };
+    connect(m_client, &OrigamiClient::modulesChanged, this, syncGlassModule);
+    syncGlassModule();
     // Saved settings reach the desktop through the modules that use them.
     connect(m_settings, &Settings::saved, m_client, &OrigamiClient::syncModules);
     connect(m_client, &OrigamiClient::moduleDone, this, [this](const QString &id, bool on, bool ok, const QString &error) {
@@ -312,11 +320,30 @@ void MainWindow::applyPalette() {
 void MainWindow::paintEvent(QPaintEvent *) {
     const Style &st = Style::get();
     QPainter p(this);
-    p.fillRect(rect(), st.ground());
-    // The side is a shade deeper, with a crease down its edge.
+    // Clear with CompositionMode_Source so translucent glass repaints cleanly
+    // with zero alpha accumulation when sliders or themes update live.
+    p.setCompositionMode(QPainter::CompositionMode_Source);
+    p.fillRect(rect(), st.windowGround());
+    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    // The side is a shade deeper, with a subtle crease down its edge.
     const int side = 230, x = isRightToLeft() ? width() - side : 0;
-    p.fillRect(QRect(x, 0, side, height()), Style::mix(st.ground(), Qt::black, st.light() ? 0.03 : 0.18));
-    p.fillRect(QRect(isRightToLeft() ? x : side - 1, 0, 1, height()), st.line());
+    p.fillRect(QRect(x, 0, side, height()), st.sidebarGround());
+    p.fillRect(QRect(isRightToLeft() ? x : side - 1, 0, 1, height()), st.cardBorder());
+    if (st.glassActive() && st.glassStyle() == "liquid") {
+        const qreal shine = qBound<qreal>(0.0, st.glassHighlights() / 100.0, 1.0);
+        // Subtle top glass sheen and crisp inner catchlight rim that respond live.
+        QLinearGradient sheen(0, 0, 0, qMin(height(), 180));
+        sheen.setColorAt(0.0, QColor(255, 255, 255, int((st.light() ? 28 : 16) * (0.35 + 0.65 * shine))));
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+        p.fillRect(QRect(0, 0, width(), qMin(height(), 180)), sheen);
+        QLinearGradient rim(0, 0, width(), height());
+        rim.setColorAt(0.0, QColor(255, 255, 255, int(68 * shine)));
+        rim.setColorAt(0.4, QColor(255, 255, 255, int(14 * shine)));
+        rim.setColorAt(1.0, QColor(255, 255, 255, int(42 * shine)));
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QBrush(rim), 1.0));
+        p.drawRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5));
+    }
 }
 
 namespace {

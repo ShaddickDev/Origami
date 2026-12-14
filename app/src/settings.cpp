@@ -63,14 +63,14 @@ const QList<Settings::Spec> &Settings::specs() {
         {"frames.border", 2, 0, 8, {}},
         {"glass.enabled", true, 0, 0, {}},
         {"glass.style", "frosted", 0, 0, {"frosted", "liquid", "clear"}},
-        {"glass.blur", 12, 0, 40, {}},
-        {"glass.refraction", 65, 0, 100, {}},
-        {"glass.highlights", 85, 0, 100, {}},
-        {"glass.dispersion", 45, 0, 100, {}},
-        {"glass.depth", 16, 8, 32, {}},
-        {"glass.tint", 18, 0, 100, {}},
+        {"glass.blur", 14, 0, 40, {}},
+        {"glass.refraction", 45, 0, 100, {}},
+        {"glass.highlights", 60, 0, 100, {}},
+        {"glass.dispersion", 15, 0, 100, {}},
+        {"glass.depth", 12, 8, 32, {}},
+        {"glass.tint", 28, 0, 100, {}},
         {"glass.adaptiveFrost", true, 0, 0, {}},
-        {"glass.opacity", 85, 40, 100, {}},
+        {"glass.opacity", 86, 40, 100, {}},
         // Apps that stay solid: games and video by kind, others by class.
         {"glass.solidGames", true, 0, 0, {}},
         {"glass.solidVideo", true, 0, 0, {}},
@@ -137,7 +137,7 @@ Settings::Settings(const QString &path, QObject *parent) : QObject(parent), m_pa
         m_values.insert(s.key, s.fallback);
     load();
     m_save.setSingleShot(true);
-    m_save.setInterval(300);
+    m_save.setInterval(180);
     connect(&m_save, &QTimer::timeout, this, &Settings::flush);
 }
 
@@ -340,8 +340,13 @@ QString Settings::describe(const QString &key) const {
                                                                                                      : tr("Frosted"));
     if (key == "glass.refraction") return tr("Refraction: %1%").arg(v.toInt());
     if (key == "glass.highlights") return tr("Highlights: %1%").arg(v.toInt());
+    if (key == "glass.dispersion") return tr("Dispersion: %1%").arg(v.toInt());
+    if (key == "glass.depth") return tr("Rim depth: %1 px").arg(v.toInt());
+    if (key == "glass.tint") return tr("Glass tint: %1%").arg(v.toInt());
+    if (key == "glass.adaptiveFrost")
+        return onOff(tr("Adaptive frost on"), tr("Adaptive frost off"));
     if (key == "glass.blur")
-        return tr("Frost: %1").arg(v.toInt());
+        return tr("Blur: %1").arg(v.toInt());
     if (key == "motion.pauseCovered")
         return onOff(tr("Moving wallpapers pause under windows"), tr("Moving wallpapers play under windows"));
     if (key == "themes.timeOfDay")
