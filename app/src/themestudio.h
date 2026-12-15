@@ -63,5 +63,6 @@ private:
     PaperButton *m_deleteBtn = nullptr;
     QList<ColorField> m_fields;
     QString m_extractImage;
+    QMap<QString, QString> m_otherModeColors;
     bool m_updating = false;
 };

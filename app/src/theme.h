@@ -27,6 +27,7 @@ public:
                    const QString &hyprlandEvents = {});
     ~Theme() override;
 
+    static QColor readableAccent(QColor accent, const QColor &background);
     QColor accent() const { return color("accent"); }
     QColor accentForeground() const;
     QColor background() const { return color("background"); }

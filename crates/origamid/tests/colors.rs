@@ -341,9 +341,9 @@ fn matugen_app_colours_drive_gtk_qt_and_browser_policy() {
     assert!(qt.contains("[Colors:View]\nBackgroundNormal=20,12,11\n"), "{qt}");
     assert!(qt.contains("[Colors:Selection]\nBackgroundNormal=255,179,174\n"), "{qt}");
 
-    // Browser policy received Matugen's source_color seed (`184b7d`).
+    // The dummy image cannot be averaged, so tint the dark surface with the fallback primary.
     let blog = fs::read_to_string(&browser_log).unwrap();
-    assert_eq!(blog.lines().collect::<Vec<_>>(), vec!["184b7d"]);
+    assert_eq!(blog.lines().collect::<Vec<_>>(), vec!["432e2d"]);
 
     // Matugen ran only once (cache reused across gtk3, gtk4, qt, browser reload).
     let mlog = w.log("matugen.log");
@@ -353,5 +353,5 @@ fn matugen_app_colours_drive_gtk_qt_and_browser_policy() {
     // Turning off origami.apps restores the Omarchy theme's browser colour (`1a1b26`).
     run(&["module", "disable", "origami.apps"]);
     let blog = fs::read_to_string(&browser_log).unwrap();
-    assert_eq!(blog.lines().collect::<Vec<_>>(), vec!["184b7d", "1a1b26"]);
+    assert_eq!(blog.lines().collect::<Vec<_>>(), vec!["432e2d", "1a1b26"]);
 }

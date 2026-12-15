@@ -20,6 +20,7 @@
 #include "home.h"
 #include "prismmark.h"
 #include "style.h"
+#include "theme.h"
 
 namespace {
 
@@ -337,11 +338,24 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
     m_mode->setChips({{"dark", tr("Dark")}, {"light", tr("Light")}});
     m_mode->setCurrent("dark");
     connect(m_mode, &ChipRow::picked, this, [this](const QString &m) {
+        if (m_updating || m_draft.light == (m == "light"))
+            return;
         m_draft.light = (m == "light");
         if (!m_extractImage.isEmpty())
             m_client->extractPalette(m_extractImage, m_draft.light, m_scheme->current(), m_seed->current().toInt());
         else {
-            deriveMissingColors(true);
+            // Keep manual edits in each mode, including custom terminal colours.
+            m_otherModeColors.swap(m_draft.colors);
+            if (m_draft.colors.isEmpty()) {
+                const bool light = m_draft.light;
+                const QColor bg(light ? "#f5f6f8" : "#11141c");
+                const QColor fg(light ? "#181b22" : "#e8ecf4");
+                m_draft.colors["background"] = toHex(bg);
+                m_draft.colors["foreground"] = toHex(fg);
+                QColor accent = parsedHex(m_otherModeColors, "accent", QColor("#60a5fa"));
+                m_draft.colors["accent"] = toHex(Theme::readableAccent(accent, bg));
+                deriveMissingColors(true);
+            }
             applyColorsToFields();
             updatePreview();
         }
@@ -579,6 +593,8 @@ void ThemeStudio::loadTheme(const QString &id) {
 }
 
 void ThemeStudio::applyDraft(const OrigamiClient::ThemeDraft &draft) {
+    m_extractImage.clear();
+    m_otherModeColors.clear();
     m_draft = draft;
     if (!draft.editable) {
         // Forking a built-in theme clears its ID so saving creates a clean user theme.
@@ -600,6 +616,8 @@ void ThemeStudio::applyPreset(const QString &preset) {
     m_draft.id.clear();
     m_draft.editable = true;
     m_deleteBtn->setVisible(false);
+    m_extractImage.clear();
+    m_otherModeColors.clear();
     m_draft.colors.clear();
     if (preset == "nordic") {
         m_draft.name = tr("Nordic Glass");

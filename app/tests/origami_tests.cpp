@@ -516,7 +516,9 @@ private slots:
         QVERIFY(QDir(dir.path()).mkpath("theme"));
         QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\nbackground = \"#000000\"\n"));
         Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QColor("#112233"));
+        const QColor darkAccent = theme.accent();
+        QVERIFY(darkAccent.lightness() > QColor("#112233").lightness());
+        QVERIFY(Theme::readableAccent(QColor("#eac16c"), Qt::white).lightness() < QColor("#eac16c").lightness());
         const QString own = dir.path() + "/origami/wallpaper-colors.toml";
         theme.setOverlay(own);
         QVERIFY(QDir(dir.path()).mkpath("origami"));
@@ -524,7 +526,7 @@ private slots:
         QTRY_COMPARE(theme.accent(), QColor("#904a46"));
         QVERIFY(theme.light());
         QVERIFY(QFile::remove(own));
-        QTRY_COMPARE(theme.accent(), QColor("#112233"));
+        QTRY_COMPARE(theme.accent(), darkAccent);
     }
 
     void themeReadsThePalette() {
