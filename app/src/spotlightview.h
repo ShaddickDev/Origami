@@ -4,6 +4,7 @@
 #include <QIcon>
 #include <QLineEdit>
 #include <memory>
+#include <functional>
 
 #include "search.h"
 #include "tactile.h"
@@ -25,6 +26,7 @@ class SpotlightView : public Tactile {
 public:
     SpotlightView(Search *search, OrigamiClient *client, Runner *runner, QWidget *parent = nullptr);
 
+    std::function<QList<Hit>(const QString &)> settingsSearch;
     QSize sizeHint() const override;
     QLineEdit *field() const { return m_field; }
     const QList<Hit> &hits() const { return m_hits; }
@@ -63,6 +65,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    bool m_settingsOnly = false;
     // One line of the list: a section title or a result.
     struct Entry {
         QString section; // set for a title

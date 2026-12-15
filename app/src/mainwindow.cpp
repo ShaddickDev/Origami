@@ -10,9 +10,6 @@
 #include <QScrollArea>
 #include <QTimer>
 #include <algorithm>
-#include <QLineEdit>
-#include <QListWidget>
-#include <QLabel>
 #include <QShortcut>
 #include <QVBoxLayout>
 #include <utility>
@@ -54,62 +51,6 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     brand->addWidget(new Ink(QStringLiteral("Origami"), 21, QFont::Bold));
     brand->addStretch(1);
     sideCol->addLayout(brand);
-    m_homeSearch = new QWidget(this);
-    auto *searchCol = new QVBoxLayout(m_homeSearch);
-    searchCol->setContentsMargins(0, 0, 0, 0);
-    auto *field = new QLineEdit(m_homeSearch);
-    field->setAccessibleName(tr("Search settings"));
-    field->setPlaceholderText(tr("Search Origami settings…"));
-    field->setFixedHeight(54);
-    field->setObjectName("settingsSearch");
-    field->setClearButtonEnabled(true);
-    auto *prompt = new QHBoxLayout(field);
-    prompt->setContentsMargins(16, 0, 14, 0);
-    auto *lens = new QLabel(field);
-    lens->setAttribute(Qt::WA_TransparentForMouseEvents);
-    prompt->addWidget(lens);
-    prompt->addStretch();
-    auto *shortcut = new QLabel(tr("Ctrl + F"), field);
-    shortcut->setAttribute(Qt::WA_TransparentForMouseEvents);
-    prompt->addWidget(shortcut, 0, Qt::AlignVCenter);
-    const auto restyleSearch = [field, lens, shortcut] {
-        const auto &st = Style::get();
-        field->setFont(st.font(16));
-        field->setStyleSheet(QStringLiteral(
-            "QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 16px; }"
-            "QLineEdit:hover { border-color: %4; } QLineEdit:focus { border-color: %5; }")
-            .arg(st.paper().name(), st.ink().name(), st.cardBorder().name(),
-                 st.inkFaint().name(), st.accent().name()));
-        auto palette = field->palette();
-        palette.setColor(QPalette::PlaceholderText, st.inkSoft());
-        field->setPalette(palette);
-        QPixmap icon(44, 44);
-        icon.setDevicePixelRatio(2);
-        icon.fill(Qt::transparent);
-        QPainter painter(&icon);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(st.accent(), 2, Qt::SolidLine, Qt::RoundCap));
-        painter.drawEllipse(QRectF(2, 2, 14, 14));
-        painter.drawLine(14, 14, 20, 20);
-        painter.end();
-        lens->setPixmap(icon);
-        shortcut->setFont(st.font(12, QFont::DemiBold));
-        shortcut->setStyleSheet(QStringLiteral(
-            "background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 4px 8px;")
-            .arg(st.paperHi().name(), st.inkSoft().name(), st.cardBorder().name()));
-        field->setTextMargins(48, 0, shortcut->sizeHint().width() + 24, 0);
-    };
-    restyleSearch();
-    connect(&Style::get(), &Style::changed, field, restyleSearch);
-    connect(field, &QLineEdit::textChanged, shortcut, [shortcut](const QString &text) {
-        shortcut->setVisible(text.isEmpty());
-    });
-    searchCol->addWidget(field);
-    auto *results = new QListWidget;
-    results->setFrameShape(QFrame::NoFrame);
-    results->setStyleSheet("QListWidget {background: transparent;} QListWidget::item {padding: 8px;}");
-    searchCol->addWidget(results);
-    results->hide();
     m_rail = new Rail;
     auto *scroll = new QScrollArea;
     scroll->setFrameShape(QFrame::NoFrame);
@@ -118,74 +59,13 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     scroll->setWidget(m_rail);
     m_rail->setAutoFillBackground(false);
     sideCol->addWidget(scroll, 1);
-    connect(m_rail, &Rail::currentChanged, this, [this, scroll, field](int i) {
-        field->clear();
+    connect(m_rail, &Rail::currentChanged, this, [this, scroll](int i) {
         scroll->ensureVisible(0, int(m_rail->entryRect(i).center().y()), 0, 24);
         m_pages->setCurrent(i);
         if (pageId(i) == "displays")
             m_pages->page(i)->findChild<DisplayManager *>()->setOpen(true);
         remember();
     });
-    connect(field, &QLineEdit::textChanged, this, [this, results](const QString &text) {
-        const QString query = text.trimmed();
-        results->setVisible(!query.isEmpty());
-        results->clear();
-        if (query.isEmpty()) return;
-        QList<Hit> matches;
-        for (auto hit : Search::pages()) {
-            hit.score = qMax(Search::match(query, hit.title), Search::match(query, hit.subtitle) * 0.55);
-            if (hit.score > 0) matches.append(hit);
-        }
-        // Bound dials, switches and sliders also have direct destinations.
-        for (const auto &spec : Settings::specs()) {
-            if (spec.key == "glass.blur" || spec.key == "frames.gapsIn") continue;
-            const auto controls = m_pages->findChildren<QWidget *>(spec.key);
-            const auto available = [this](QWidget *control) {
-                auto *body = control;
-                while (body->parentWidget() != m_pages && !body->property("tabId").isValid())
-                    body = body->parentWidget();
-                return control->isVisibleTo(body);
-            };
-            if (std::none_of(controls.begin(), controls.end(), available)) continue;
-            Hit hit;
-            hit.id = spec.key;
-            hit.title = m_settings->describe(spec.key);
-            hit.subtitle = spec.key;
-            hit.score = qMax(Search::match(query, hit.title), Search::match(query, spec.key) * 0.5);
-            if (hit.score > 0) matches.append(hit);
-        }
-        std::stable_sort(matches.begin(), matches.end(), [](const Hit &a, const Hit &b) { return a.score > b.score; });
-        for (const auto &hit : matches) {
-            auto *item = new QListWidgetItem(hit.title, results);
-            item->setData(Qt::UserRole, hit.id);
-            item->setToolTip(hit.subtitle);
-        }
-        if (matches.isEmpty())
-            (new QListWidgetItem(tr("No settings found"), results))->setFlags(Qt::NoItemFlags);
-        else
-            results->setCurrentRow(0);
-        results->setFixedHeight(qMin(5, results->count()) * results->sizeHintForRow(0));
-    });
-    const auto choose = [this, field, results] {
-        auto *item = results->currentItem();
-        if (!item) return;
-        const QString id = item->data(Qt::UserRole).toString();
-        if (id.isEmpty()) return;
-        field->clear();
-        m_rail->setFocus();
-        ShowPage(id);
-    };
-    connect(field, &QLineEdit::returnPressed, this, choose);
-    connect(results, &QListWidget::itemClicked, this, choose);
-    connect(results, &QListWidget::itemActivated, this, choose);
-    for (auto direction : {Qt::Key_Up, Qt::Key_Down}) {
-        auto *arrow = new QShortcut(QKeySequence(direction), field);
-        arrow->setContext(Qt::WidgetShortcut);
-        connect(arrow, &QShortcut::activated, field, [results, direction] {
-            if (results->count())
-                results->setCurrentRow(qBound(0, results->currentRow() + (direction == Qt::Key_Up ? -1 : 1), results->count()-1));
-        });
-    }
     auto *hint = new Ink(tr("Press ? for shortcuts"), 12, QFont::Normal, Ink::Faint);
     hint->setContentsMargins(18, 0, 0, 0);
     sideCol->addWidget(hint);
@@ -277,13 +157,7 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     };
     key(QKeySequence(Qt::ALT | Qt::Key_Left), [this] { travel(-1); });
     key(QKeySequence(Qt::ALT | Qt::Key_Right), [this] { travel(1); });
-    key(QKeySequence::Find, [this, field] {
-        if (pageId(page()) != "home") ShowPage("home");
-        field->setFocus();
-        field->selectAll();
-        if (auto *area = m_pages->page(page())->findChild<QScrollArea *>())
-            area->ensureWidgetVisible(field, 0, 80);
-    });
+    key(QKeySequence::Find, [this] { spotlight()->setOpen(true); });
     for (int i = 0; i < 9; ++i)
         key(QKeySequence(QString::number(i + 1)), [this, i] { goTo(i); });
     key(QKeySequence(Qt::CTRL | Qt::Key_PageDown), [this] { goTo(qMin(page() + 1, pageCount() - 1)); });
@@ -294,7 +168,7 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     // they're never two shortcuts claiming the same key.
     key(QKeySequence(QStringLiteral("?")), [this] { m_help->setOpen(!m_help->isOpen()); })
         ->setKeys({QKeySequence(QStringLiteral("?")), QKeySequence(Qt::SHIFT | Qt::Key_Question)});
-    key(QKeySequence(Qt::Key_Escape), [this, field] { field->clear(); m_help->setOpen(false); });
+    key(QKeySequence(Qt::Key_Escape), [this] { m_help->setOpen(false); });
     // Spotlight: Ctrl+K, or / as in a browser.
     key(QKeySequence(Qt::CTRL | Qt::Key_K), [this] { spotlight()->setOpen(!spotlight()->isOpen()); })
         ->setKeys({QKeySequence(Qt::CTRL | Qt::Key_K), QKeySequence(Qt::Key_Slash)});
@@ -342,8 +216,9 @@ void MainWindow::build() {
         QWidget *w = nullptr;
         if (e.id == "home")
             w = Pages::home(m_settings, m_client, [this](const QString &id) {
-                ShowPage(id);
-            }, m_homeSearch);
+                if (id == "search") spotlight()->setOpen(true);
+                else ShowPage(id);
+            });
         else if (e.id == "appearance")
             w = Pages::appearance(m_settings, m_client, say);
         else if (e.id == "wallpapers")
@@ -496,6 +371,12 @@ private:
 };
 } // namespace
 
+bool MainWindow::ToggleSpotlight() {
+    if (QApplication::activeWindow() != this || isMinimized()) return false;
+    spotlight()->setOpen(!spotlight()->isOpen());
+    return true;
+}
+
 void MainWindow::setSearch(Search *search) { m_search = search; }
 
 SpotlightOverlay *MainWindow::spotlight() {
@@ -506,6 +387,35 @@ SpotlightOverlay *MainWindow::spotlight() {
         }
         m_runner = new AppRunner(this);
         auto *view = new SpotlightView(m_search, m_client, m_runner);
+        view->settingsSearch = [this](const QString &query) {
+            if (query.isEmpty()) return Search::pages();
+            QList<Hit> matches;
+            for (auto hit : Search::pages()) {
+                hit.score = qMax(Search::match(query, hit.title), Search::match(query, hit.subtitle) * 0.55);
+                if (hit.score > 0) matches.append(hit);
+            }
+            // Bound dials, switches and sliders also have direct destinations.
+            for (const auto &spec : Settings::specs()) {
+                if (spec.key == "glass.blur" || spec.key == "frames.gapsIn") continue;
+                const auto controls = m_pages->findChildren<QWidget *>(spec.key);
+                const auto available = [this](QWidget *control) {
+                    auto *body = control;
+                    while (body->parentWidget() != m_pages && !body->property("tabId").isValid())
+                        body = body->parentWidget();
+                    return control->isVisibleTo(body);
+                };
+                if (std::none_of(controls.begin(), controls.end(), available)) continue;
+                Hit hit;
+                hit.kind = Hit::Page;
+                hit.id = spec.key;
+                hit.title = m_settings->describe(spec.key);
+                hit.subtitle = spec.key;
+                hit.score = qMax(Search::match(query, hit.title), Search::match(query, spec.key) * 0.5);
+                if (hit.score > 0) matches.append(hit);
+            }
+            std::stable_sort(matches.begin(), matches.end(), [](const Hit &a, const Hit &b) { return a.score > b.score; });
+            return matches;
+        };
         m_spotlight = new SpotlightOverlay(view, this);
     }
     return m_spotlight;

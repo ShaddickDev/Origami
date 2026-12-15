@@ -46,6 +46,7 @@ public slots:
     void redo();
     // Turns to a page by its id ("bar"), and comes to the front: what
     // Spotlight's page results and `origami --page` ask for.
+    Q_SCRIPTABLE bool ToggleSpotlight();
     Q_SCRIPTABLE void ShowPage(const QString &id);
 
 protected:
@@ -60,7 +61,6 @@ private:
 
     Settings *m_settings;
     OrigamiClient *m_client;
-    QWidget *m_homeSearch = nullptr;
     Rail *m_rail = nullptr;
     PageStack *m_pages = nullptr;
     QStringList m_history;

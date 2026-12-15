@@ -106,9 +106,9 @@ QRectF SpotlightView::footerRect() const { return QRectF(1, height() - 1 - kFoot
 
 QRectF SpotlightView::filterRect() const {
     const int kind = m_search->kindOf(m_field->text());
-    QString label = tr("All");
+    QString label = m_settingsOnly ? tr("Settings") : tr("All");
     for (const auto &p : m_search->prefixes())
-        if (p.kind == kind)
+        if (!m_settingsOnly && p.kind == kind)
             label = p.label;
     const qreal w = QFontMetricsF(Style::get().font(12, QFont::DemiBold)).horizontalAdvance(label) + 40;
     QRectF r(width() - 16 - w, (kField - 30) / 2 + 1, w, 30);
@@ -142,6 +142,9 @@ QStringList SpotlightView::sections() const {
 
 void SpotlightView::open(const QString &query) {
     setActionsOpen(false);
+    m_settingsOnly = bool(settingsSearch);
+    if (m_settingsOnly) m_field->setPlaceholderText(tr("Search Origami settings…"));
+    placeField();
     m_field->setText(query);
     m_field->setFocus();
     m_field->end(false);
@@ -154,7 +157,7 @@ void SpotlightView::open(const QString &query) {
 
 void SpotlightView::refresh() {
     const QString text = m_field->text();
-    const bool chat = text.startsWith("ai ", Qt::CaseInsensitive) && m_search->kindOf(text) < 0;
+    const bool chat = !m_settingsOnly && text.startsWith("ai ", Qt::CaseInsensitive) && m_search->kindOf(text) < 0;
     const bool entering = chat && m_chat->isHidden();
     m_chat->setVisible(chat);
     if (chat) {
@@ -169,7 +172,10 @@ void SpotlightView::refresh() {
     const int kind = m_search->kindOf(text);
     const QString typed = kind >= 0 ? text.mid(1).trimmed() : text.trimmed();
     QList<QPair<QString, QList<Hit>>> groups;
-    if (kind < 0 && typed.isEmpty()) {
+    if (m_settingsOnly) {
+        const auto hits = settingsSearch(text.trimmed());
+        if (!hits.isEmpty()) groups.append({tr("Settings"), hits});
+    } else if (kind < 0 && typed.isEmpty()) {
         // Nothing typed: what's chosen most, then Origami's own pages.
         const QList<Hit> suggested = m_search->find(QString());
         QList<Hit> pages = Search::pages();
@@ -251,6 +257,13 @@ void SpotlightView::select(int index) {
 }
 
 void SpotlightView::stepKind(bool forward) {
+    if (m_settingsOnly) {
+        m_settingsOnly = false;
+        m_field->setPlaceholderText(tr("Search apps, frames, themes or type ai for local chat…"));
+        placeField();
+        refresh();
+        return;
+    }
     // Through the kinds: everything, then each prefix's.
     const auto list = m_search->prefixes();
     const int kind = m_search->kindOf(m_field->text());
@@ -268,7 +281,7 @@ void SpotlightView::runRow(int index) {
     if (index < 0 || index >= m_hits.size())
         return;
     const Hit hit = m_hits[index];
-    m_search->chosen(hit);
+    if (!m_settingsOnly) m_search->chosen(hit);
     m_runner->run(hit, m_client);
     Burst::from(this, rowRect(index).center());
     emit finished();
@@ -633,9 +646,9 @@ void SpotlightView::paintEvent(QPaintEvent *) {
         p.setPen(QPen(kind >= 0 ? st.accent() : hot ? st.inkSoft() : st.line(), 1));
         p.setBrush(kind >= 0 ? Style::alpha(st.accent(), 0.14) : hot ? st.paper() : Qt::transparent);
         p.drawRoundedRect(f, 8, 8);
-        QString label = tr("All");
+        QString label = m_settingsOnly ? tr("Settings") : tr("All");
         for (const auto &pr : m_search->prefixes())
-            if (pr.kind == kind)
+            if (!m_settingsOnly && pr.kind == kind)
                 label = pr.label;
         p.setFont(st.font(12, QFont::DemiBold));
         p.setPen(kind >= 0 ? st.ink() : st.inkSoft());

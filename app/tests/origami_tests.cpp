@@ -2156,16 +2156,16 @@ private slots:
             QVERIFY(window.pageCount() >= 15);
             QVERIFY(window.pages()->page(0)->findChild<UptimeClock *>());
             QVERIFY(window.pages()->page(0)->findChild<ThemeNow *>());
-            auto *field = window.findChild<QLineEdit *>("settingsSearch");
-            QVERIFY(field);
-            QVERIFY(window.pages()->page(0)->isAncestorOf(field));
-            QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
-            QCOMPARE(window.pageId(window.page()), "home");
-            QVERIFY(field->hasFocus());
+            QVERIFY(!window.findChild<QLineEdit *>("settingsSearch"));
+            QVERIFY(window.ToggleSpotlight());
+            QVERIFY(window.spotlight()->isOpen());
+            QVERIFY(window.ToggleSpotlight());
+            auto *field = window.spotlight()->view()->field();
             for (const auto &[query, destination] : QList<QPair<QString, QString>>{
                      {"blur", "glass"}, {"gaps", "frames"}, {"keyboard", "shortcuts"},
                      {"island", "bar"}, {"monitor", "displays"}}) {
-                field->setFocus();
+                QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
+                QVERIFY(field->hasFocus());
                 QTest::keyClicks(field, query);
                 QTest::keyClick(field, Qt::Key_Return);
                 QCOMPARE(window.pageId(window.page()), destination);

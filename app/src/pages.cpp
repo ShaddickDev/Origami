@@ -551,11 +551,17 @@ private:
         const int bottom = position == "bottom" ? height() - thickness - 28 : height() - 14;
         const qreal w = (width() - left - right - gap) / 2.0;
         const int h = bottom - top - 50;
+        const qreal center = (width() + left - right) / 2.0;
+        const bool compact = width() - left - right < 390;
+        const bool super = m_settings->text("keys.spotlightTap").endsWith("Super_L", Qt::CaseInsensitive);
+        const QString hint = super ? Pages::tr("Tap Super to search settings") : Pages::tr("Ctrl + F to search settings");
         return {{bar, "bar", Pages::tr("Bar & Island")},
                 {QRectF(left, top, w, h), "glass", Pages::tr("Glass")},
                 {QRectF(left + w + gap, top, w, h), "frames", Pages::tr("Windows")},
-                {QRectF((width() + left - right) / 2.0 - 74, bottom - 34, 148, 34),
-                 "wallpapers", Pages::tr("Wallpapers")}};
+                {QRectF(center - (compact ? 96 : 190), bottom - 34, 148, 34),
+                 "wallpapers", Pages::tr("Wallpapers")},
+                {QRectF(center + (compact ? 60 : -32), bottom - 34, compact ? 36 : 222, 34),
+                 "search", compact ? QString() : hint}};
     }
 
     QString target(QPointF point) const {
@@ -597,11 +603,11 @@ private:
         p.setFont(st.font(14, QFont::DemiBold));
         for (const auto &region : regions()) {
             const bool bar = region.id == "bar";
-            const bool wallpaper = region.id == "wallpapers";
+            const bool pill = region.id == "wallpapers" || region.id == "search";
             const bool hot = m_hover == region.id;
             const qreal radius = bar ? qMin(region.box.width(), region.box.height())
                                          * m_settings->intValue("bar.roundness") / 200.0
-                                     : wallpaper ? 17 : m_settings->intValue("frames.rounding");
+                                     : pill ? 17 : m_settings->intValue("frames.rounding");
             const qreal opacity = region.id == "glass" && m_settings->boolValue("glass.enabled")
                                       ? m_settings->intValue("glass.opacity") / 100.0 : 0.96;
             p.save();
@@ -609,7 +615,7 @@ private:
             p.setBrush(Style::alpha(Qt::black, 0.12));
             p.drawRoundedRect(region.box.translated(0, 3), radius, radius);
             p.setBrush(Style::alpha(st.paper(), opacity));
-            const int border = bar || wallpaper ? 1 : qMax(1, m_settings->intValue("frames.border"));
+            const int border = bar || pill ? 1 : qMax(1, m_settings->intValue("frames.border"));
             p.setPen(QPen(hot ? st.accent() : st.line(), hot ? qMax(2, border) : border));
             p.drawRoundedRect(region.box, radius, radius);
             p.translate(region.box.center());
@@ -626,7 +632,11 @@ private:
                     for (int i = 0; i < 4; ++i)
                         p.drawRoundedRect(QRectF(end - 21 + i * 6, 2 - i * 3, 4, 4 + i * 3), 2, 2);
                 }
-            } else if (wallpaper) {
+            } else if (region.id == "search") {
+                p.setFont(st.font(13, QFont::DemiBold));
+                Rail::glyph(p, "spotlight", QRectF(8 - region.box.width()/2, -10, 20, 20), st.accent());
+                p.translate(12, 0);
+            } else if (pill) {
                 Rail::glyph(p, region.id, QRectF(-58, -10, 20, 20), st.accent());
                 p.translate(12, 0);
             } else {
@@ -643,7 +653,7 @@ private:
                 p.translate(0, 32);
             }
             p.setPen(st.ink());
-            p.drawText(QRectF(-74, -14, 148, 28), Qt::AlignCenter, region.label);
+            p.drawText(QRectF(-110, -14, 220, 28), Qt::AlignCenter, region.label);
             p.restore();
         }
     }
@@ -654,7 +664,7 @@ private:
 };
 }
 
-QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<void(const QString &)> &go, QWidget *searchPrompt) {
+QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<void(const QString &)> &go) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
@@ -677,7 +687,6 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     top->addWidget(nowCard, 3);
     col->addLayout(top);
 
-    if (searchPrompt) col->addWidget(searchPrompt);
     col->addWidget(new DesktopPreview(s, client, go));
     auto *recent = new Ink({}, 14, QFont::DemiBold, Ink::Soft);
     recent->setTextFormat(Qt::PlainText);

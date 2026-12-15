@@ -2,6 +2,7 @@
 // every control drawn by hand); origamid does the work behind it.
 
 #include <QApplication>
+#include <QWindow>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
@@ -128,12 +129,21 @@ int main(int argc, char *argv[]) {
         bus.call(msg, QDBus::Block, 1500);
         app.quit();
     });
+    if (!look && bus.isConnected()) {
+        bus.registerObject(path, &window, QDBusConnection::ExportScriptableSlots);
+        // Only the focused instance offers a local Spotlight context.
+        QObject::connect(&app, &QApplication::focusWindowChanged, &window, [bus, &window](QWindow *focus) mutable {
+            const QString context = QStringLiteral("io.github.shaddickdev.Origami.SpotlightContext");
+            if (focus && focus == window.windowHandle())
+                bus.registerService(context);
+            else
+                bus.unregisterService(context);
+        });
+    }
+
     window.show();
     if (!page.isEmpty())
         window.ShowPage(page);
-    if (!look && bus.isConnected())
-        bus.registerObject(path, &window, QDBusConnection::ExportScriptableSlots);
-
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
     // press the keys in OMARCHY_LOOK_KEYS through the window's shortcuts,

@@ -14,7 +14,7 @@ class Pages : public QObject {
 
 public:
     // A quick landing page; `go` turns to another page by its id.
-    static QWidget *home(Settings *settings, OrigamiClient *client, const std::function<void(const QString &)> &go, QWidget *searchPrompt = nullptr);
+    static QWidget *home(Settings *settings, OrigamiClient *client, const std::function<void(const QString &)> &go);
     // Organized system categories (multi-tabbed where a category holds several areas).
     static QWidget *appearance(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *wallpapers(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);

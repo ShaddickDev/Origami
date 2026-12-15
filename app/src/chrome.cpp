@@ -344,7 +344,7 @@ void HelpOverlay::paintEvent(QPaintEvent *) {
         {tr("Page Up / Down"), tr("Move a slider a long way")},
         {tr("Ctrl + Z"), tr("Undo")},
         {tr("Ctrl + Shift + Z"), tr("Redo")},
-        {tr("Ctrl + K or /"), tr("Spotlight: search apps, frames, themes and pages")},
+        {tr("Ctrl + K or /"), tr("Search settings in Spotlight (Tab for all results)")},
         {tr("?"), tr("Show or hide this")},
         {tr("Q"), tr("Quit")},
     };

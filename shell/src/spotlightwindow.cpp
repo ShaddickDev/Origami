@@ -2,6 +2,8 @@
 
 #include <LayerShellQt/Window>
 #include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusReply>
 #include <QMouseEvent>
 #include <QPainter>
 
@@ -66,8 +68,14 @@ void SpotlightWindow::mouseReleaseEvent(QMouseEvent *event) {
 void SpotlightWindow::Toggle() {
     if (isVisible() && m_dim.target() > 0)
         Hide();
-    else
-        Show({});
+    else {
+        auto request = QDBusMessage::createMethodCall("io.github.shaddickdev.Origami.SpotlightContext",
+            "/io/github/shaddickdev/Origami/App", "io.github.shaddickdev.Origami.App1", "ToggleSpotlight");
+        request.setAutoStartService(false);
+        const QDBusReply<bool> handled = QDBusConnection::sessionBus().call(request, QDBus::Block, 200);
+        if (!handled.isValid() || !handled.value())
+            Show({});
+    }
 }
 
 void SpotlightWindow::Show(const QString &query) {
