@@ -304,3 +304,71 @@ fn recipes_that_could_reach_further_are_ignored() {
     );
     assert_eq!(w.list(), serde_json::json!([]));
 }
+
+#[test]
+fn tide_removal_preserves_standalone_settings() {
+    let w = World::new();
+    let home = w.path("home");
+    let managed = home.join(".local/share/origami/shells/tide-island");
+    let state = home.join(".local/state/origami");
+    let standalone = home.join(".config/tide-island");
+    for path in [
+        &managed.join("home/.config/tide-island"),
+        &state,
+        &standalone,
+    ] {
+        fs::create_dir_all(path).unwrap();
+    }
+    fs::write(standalone.join("settings.json"), "mine").unwrap();
+    let conf = home.join(".config/hypr/hyprland.conf");
+    let shortcut = "source = ~/.config/tide-island/hyprland-shortcuts.conf\n";
+    fs::write(&conf, shortcut).unwrap();
+    let shell = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_origamid"))
+            .arg("shell")
+            .args(args)
+            .env("HOME", &home)
+            .env_remove("ORIGAMI_SHELLS")
+            .env("ORIGAMI_RELOAD_LOG", w.path("log"))
+            .env("ORIGAMI_FAKE_PACKAGES", "quickshell")
+            .env("ORIGAMI_HOST", "omarchy")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let list: serde_json::Value = serde_json::from_str(&shell(&["list"])).unwrap();
+    assert_eq!(list[0]["id"], "tide-island");
+    fs::write(
+        state.join("shells.json"),
+        serde_json::json!({"shells":[{"id":"tide-island","commit":list[0]["commit"]}]}).to_string(),
+    )
+    .unwrap();
+    shell(&["remove", "tide-island"]);
+    assert!(!managed.exists());
+    assert_eq!(
+        fs::read_to_string(standalone.join("settings.json")).unwrap(),
+        "mine"
+    );
+    assert_eq!(fs::read_to_string(conf).unwrap(), shortcut);
+}
+
+#[test]
+fn install_rejects_a_redirected_shell_directory() {
+    let w = World::new();
+    w.standard();
+    let shells = w.path("home/.local/share/origami/shells");
+    fs::create_dir_all(&shells).unwrap();
+    fs::create_dir_all(w.path("external/next")).unwrap();
+    std::os::unix::fs::symlink(w.path("external"), shells.join("tidal")).unwrap();
+    let (ok, message) = w.origamid(&["shell", "install", "tidal"], "quickshell cliphist");
+    assert!(!ok && message.contains("symbolic link"), "{message}");
+    assert!(w.path("external/next").exists());
+}

@@ -32,6 +32,8 @@ const USAGE: &str = "usage:
   origamid desktop displays          the displays, as JSON
   origamid desktop set-display <name> mode|scale|rotation <value>
   origamid desktop arrange <name>=<x>x<y>...   place displays
+  origamid shell check <GitHub URL or quoted command>
+  origamid shell import <GitHub URL> <reviewed commit>
   origamid shell list                the custom shells, as JSON
   origamid shell install <id> [--got <package>...]   fetch the pinned commit and build it
   origamid shell start | stop | remove <id>
@@ -276,6 +278,8 @@ fn run(args: &[&str], dry_run: bool) -> Result<bool> {
         ["desktop", "arrange", places @ ..] if !places.is_empty() => {
             Desktop::from_env().arrange_displays(&places.join(" "))?
         }
+        ["shell","check",input]=>println!("{}",origamid::shells::check(input)?),
+        ["shell","import",input,hash]=>print(&open()?.import_shell(input,hash)?,false),
         ["shell", "list"] => {
             let o = open()?;
             println!(

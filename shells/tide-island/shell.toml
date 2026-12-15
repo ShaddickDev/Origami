@@ -15,31 +15,6 @@ needs = [
     "quickshell", "qt6-base", "qt6-declarative", "qt6-websockets", "qt6-5compat",
     "qt6-wayland", "qt6-connectivity", "qt6-svg", "wireplumber", "pipewire",
     "dbus", "xdg-utils", "libpulse", "brightnessctl", "upower", "bluez",
-    "bluez-utils", "cliphist", "wl-clipboard", "cmake", "python",
+    "bluez-utils", "cliphist", "wl-clipboard", "cmake", "python", "git", "gcc", "make",
 ]
-# Its own settings, and the thumbnails it caches.
-own = ["~/.config/tide-island", "~/.cache/quickshell/dynamic_island"]
-
-# Its settings app can add its shortcuts to the compositor's config: a
-# source line in hyprland.conf, a marked block in hyprland.lua, an include in
-# niri's config.kdl. Only those lines are taken out again.
-[[unhook]]
-file = "~/.config/hypr/hyprland.conf"
-marker = "tide-island/hyprland-shortcuts.conf"
-
-[[unhook]]
-file = "~/.config/hypr/hyprland.conf"
-marker = "# Tide Island shortcut"
-
-[[unhook]]
-file = "~/.config/hypr/hyprland.lua"
-begin = "-- Tide Island shortcuts: begin"
-end = "-- Tide Island shortcuts: end."
-
-[[unhook]]
-file = "~/.config/niri/config.kdl"
-marker = "tide-island/niri-shortcuts.kdl"
-
-[[unhook]]
-file = "~/.config/niri/config.kdl"
-marker = "// Tide Island shortcut bindings"
+# origamid supplies a private home. Leave any standalone Tide Island installation alone.
