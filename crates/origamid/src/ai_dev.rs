@@ -630,6 +630,7 @@ fn build_system_instructions(snapshot: &ContextSnapshot, identity: &str) -> Stri
     format!(
         "You are Origami Dev AI — a personal assistant embedded inside Origami Dev on Arch/Omarchy Linux.\n{identity}\n\
          Be concise, direct, and genuinely helpful. Use the live desktop, Origami settings, compositor, and repository context below.\n\n\
+         For GitHub device authentication in chat, run `gh auth login --web --clipboard` or `gh auth refresh --clipboard` with the requested host and scopes unless the user opts out. Preserve explicit clipboard options. Never repeat the code in chat. If copying fails, tell the user.\n\
          When the user asks you to change Origami settings, switch themes, toggle Origami modules, manage windows/workspaces, adjust displays, or run a system command, \
          you MAY include a fenced `origami-actions` JSON array block at the end of your reply so Origami Dev can execute those actions directly:\n\
          ```origami-actions\n\
@@ -711,6 +712,35 @@ fn read_images_base64(paths: &[PathBuf]) -> Vec<String> {
         .iter()
         .filter_map(|p| fs::read(p).ok().map(|bytes| encode_base64(&bytes)))
         .collect()
+}
+
+// Only augment standalone commands. Leave prose, shell expressions and token input alone.
+fn github_chat_prompt(prompt: &str) -> String {
+    let args: Vec<_> = prompt.split_whitespace().collect();
+    if let ["gh", "auth", action @ ("login" | "refresh"), flags @ ..] = args.as_slice() {
+        let mut web = false;
+        let mut options = flags.iter().copied();
+        while let Some(flag) = options.next() {
+            match flag {
+                "-w" | "--web" if *action == "login" => web = true,
+                "-h" | "--hostname" | "-s" | "--scopes" => {
+                    if !options.next().is_some_and(|value| {
+                        !value.starts_with('-') && value.bytes().all(|b| {
+                            b.is_ascii_alphanumeric() || b".-_:,".contains(&b)
+                        })
+                    }) {
+                        return prompt.to_owned();
+                    }
+                }
+                _ => return prompt.to_owned(),
+            }
+        }
+        if !prompt.contains(['\n', '\r']) {
+            let extra = if *action == "login" && !web { " --web" } else { "" };
+            return format!("{}{extra} --clipboard", prompt.trim());
+        }
+    }
+    prompt.to_owned()
 }
 
 fn build_cli_prompt(
@@ -1760,6 +1790,7 @@ pub fn run_prompt(
         .map(|repo| git_cmd(repo, &["config", "--get", "user.name"]))
         .unwrap_or_default();
     let system = build_system_instructions(&snapshot, &identity_context(&login, &author));
+    let chat_prompt = github_chat_prompt(&req.prompt);
     let fp_before = repo_dir.as_deref().map(repo_fingerprint);
 
     let attached_images = valid_image_paths(&req.images);
@@ -1779,7 +1810,7 @@ pub fn run_prompt(
         "agy" => {
             if let Some(bin) = find_cli("agy") {
                 let mut cmd = Command::new(bin);
-                let combined = build_cli_prompt(&system, &req.history, &req.prompt, &attached_images);
+                let combined = build_cli_prompt(&system, &req.history, &chat_prompt, &attached_images);
                 cmd.args(agy_args(&req.model, &combined, &image_dirs));
                 if let Some(dir) = &repo_dir {
                     cmd.current_dir(dir);
@@ -1816,7 +1847,7 @@ pub fn run_prompt(
                 if let Some(dir) = &repo_dir {
                     cmd.current_dir(dir);
                 }
-                let combined = build_cli_prompt(&system, &req.history, &req.prompt, &attached_images);
+                let combined = build_cli_prompt(&system, &req.history, &chat_prompt, &attached_images);
                 let mut parser = ClaudeStreamParser::default();
                 run_child_streaming(
                     cmd,
@@ -1854,7 +1885,7 @@ pub fn run_prompt(
                 if let Some(dir) = &repo_dir {
                     cmd.current_dir(dir);
                 }
-                let combined = build_cli_prompt(&system, &req.history, &req.prompt, &attached_images);
+                let combined = build_cli_prompt(&system, &req.history, &chat_prompt, &attached_images);
                 let mut parser = CodexStreamParser::default();
                 run_child_streaming(
                     cmd,
@@ -1888,7 +1919,7 @@ pub fn run_prompt(
         "opencode" => {
             if let Some(bin) = find_cli("opencode") {
                 let mut cmd = Command::new(bin);
-                let combined = build_cli_prompt(&system, &req.history, &req.prompt, &attached_images);
+                let combined = build_cli_prompt(&system, &req.history, &chat_prompt, &attached_images);
                 cmd.args(opencode_args(&req.model, &combined, &attached_images));
                 if let Some(dir) = &repo_dir {
                     cmd.current_dir(dir);
@@ -1943,7 +1974,7 @@ pub fn run_prompt(
                 }
                 messages.push(msg);
             }
-            let mut user_msg = json!({ "role": "user", "content": req.prompt });
+            let mut user_msg = json!({ "role": "user", "content": chat_prompt });
             let cur_imgs = read_images_base64(&attached_images);
             if !cur_imgs.is_empty() {
                 user_msg["images"] = json!(cur_imgs);
@@ -3710,6 +3741,17 @@ add_custom_target(origami)
         assert_eq!(identity_context("octo", ""), "Signed-in GitHub user: @octo");
         assert_eq!(identity_context("", "Sam"), r#"Repository Git author name: "Sam""#);
         assert!(identity_context("octo", "Sam").contains("@octo\nRepository"));
+    }
+
+    #[test]
+    fn github_chat_copies_device_codes() {
+        let refresh = "gh auth refresh -h github.com -s workflow";
+        assert_eq!(github_chat_prompt(refresh), format!("{refresh} --clipboard"));
+        assert_eq!(github_chat_prompt("gh auth login"), "gh auth login --web --clipboard");
+        for input in ["gh auth login --web --clipboard", "gh auth refresh --clipboard=false",
+                      "gh auth login --with-token", "gh auth status", "gh auth refresh help", "gh auth refresh && echo done"] {
+            assert_eq!(github_chat_prompt(input), input);
+        }
     }
 
     #[test]
