@@ -54,14 +54,22 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     brand->addWidget(new Ink(QStringLiteral("Origami"), 21, QFont::Bold));
     brand->addStretch(1);
     sideCol->addLayout(brand);
-    auto *field = paperField(tr("Search settings"), side);
+    m_homeSearch = new QWidget(this);
+    auto *searchCol = new QVBoxLayout(m_homeSearch);
+    searchCol->setContentsMargins(0, 0, 0, 0);
+    auto *field = paperField(tr("Search settings"), m_homeSearch);
+    field->setPlaceholderText(tr("Search settings — try blur, gaps or keyboard"));
+    field->setMinimumHeight(46);
     field->setObjectName("settingsSearch");
     field->setClearButtonEnabled(true);
-    sideCol->addWidget(field);
+    auto *prompt = new QHBoxLayout;
+    prompt->addWidget(field, 1);
+    prompt->addWidget(new Ink(tr("Ctrl + F"), 13, QFont::DemiBold, Ink::Soft));
+    searchCol->addLayout(prompt);
     auto *results = new QListWidget;
     results->setFrameShape(QFrame::NoFrame);
     results->setStyleSheet("QListWidget {background: transparent;} QListWidget::item {padding: 8px;}");
-    sideCol->addWidget(results, 1);
+    searchCol->addWidget(results);
     results->hide();
     m_rail = new Rail;
     auto *scroll = new QScrollArea;
@@ -79,9 +87,8 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
             m_pages->page(i)->findChild<DisplayManager *>()->setOpen(true);
         remember();
     });
-    connect(field, &QLineEdit::textChanged, this, [this, scroll, results](const QString &text) {
+    connect(field, &QLineEdit::textChanged, this, [this, results](const QString &text) {
         const QString query = text.trimmed();
-        scroll->setVisible(query.isEmpty());
         results->setVisible(!query.isEmpty());
         results->clear();
         if (query.isEmpty()) return;
@@ -118,6 +125,7 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
             (new QListWidgetItem(tr("No settings found"), results))->setFlags(Qt::NoItemFlags);
         else
             results->setCurrentRow(0);
+        results->setFixedHeight(qMin(5, results->count()) * results->sizeHintForRow(0));
     });
     const auto choose = [this, field, results] {
         auto *item = results->currentItem();
@@ -230,7 +238,13 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     };
     key(QKeySequence(Qt::ALT | Qt::Key_Left), [this] { travel(-1); });
     key(QKeySequence(Qt::ALT | Qt::Key_Right), [this] { travel(1); });
-    key(QKeySequence::Find, [field] { field->setFocus(); field->selectAll(); });
+    key(QKeySequence::Find, [this, field] {
+        if (pageId(page()) != "home") ShowPage("home");
+        field->setFocus();
+        field->selectAll();
+        if (auto *area = m_pages->page(page())->findChild<QScrollArea *>())
+            area->ensureWidgetVisible(field, 0, 80);
+    });
     for (int i = 0; i < 9; ++i)
         key(QKeySequence(QString::number(i + 1)), [this, i] { goTo(i); });
     key(QKeySequence(Qt::CTRL | Qt::Key_PageDown), [this] { goTo(qMin(page() + 1, pageCount() - 1)); });
@@ -290,7 +304,7 @@ void MainWindow::build() {
         if (e.id == "home")
             w = Pages::home(m_settings, m_client, [this](const QString &id) {
                 ShowPage(id);
-            });
+            }, m_homeSearch);
         else if (e.id == "appearance")
             w = Pages::appearance(m_settings, m_client, say);
         else if (e.id == "wallpapers")

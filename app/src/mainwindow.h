@@ -60,6 +60,7 @@ private:
 
     Settings *m_settings;
     OrigamiClient *m_client;
+    QWidget *m_homeSearch = nullptr;
     Rail *m_rail = nullptr;
     PageStack *m_pages = nullptr;
     QStringList m_history;

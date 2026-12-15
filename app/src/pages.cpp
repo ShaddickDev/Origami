@@ -532,19 +532,30 @@ private:
     };
 
     QList<Region> regions() const {
-        const int gap = qBound(4, m_settings->intValue("frames.gapsIn"), 32);
-        const int edge = 36 + m_settings->intValue("frames.gapsOut");
-        const qreal w = (width() - 2 * edge - gap) / 2.0;
+        const int gap = qBound(12, 2 * m_settings->intValue("frames.gapsIn"), 32);
+        const int edge = qMin(width() / 10, 20 + m_settings->intValue("frames.gapsOut"));
         const bool island = m_settings->text("bar.style") == "island";
         const QString position = m_settings->text("bar.position");
-        const int length = island ? 140 : qMax(160, width() * m_settings->intValue("bar.width") / 100);
+        const bool vertical = position == "left" || position == "right";
+        const int span = vertical ? height() : width();
+        const int length = island ? 144 : qBound(160, span * m_settings->intValue("bar.width") / 100, span - 24);
         const int offset = island ? m_settings->intValue("bar.islandOffset") : 50;
-        QRectF bar((width() - length) * offset / 100, position == "bottom" ? height() - 44 : 10, length, 34);
-        if (position == "left" || position == "right")
-            bar = QRectF(position == "left" ? 6 : width() - 40, 60, 34, height() - 120);
+        const int start = 12 + (span - 24 - length) * offset / 100;
+        const int thickness = qBound(30, m_settings->intValue("bar.thickness"), 44);
+        const QRectF bar = vertical
+            ? QRectF(position == "left" ? 12 : width() - thickness - 12, start, thickness, length)
+            : QRectF(start, position == "bottom" ? height() - thickness - 12 : 12, length, thickness);
+        const int left = position == "left" ? thickness + 28 : edge;
+        const int right = position == "right" ? thickness + 28 : edge;
+        const int top = position == "top" ? thickness + 28 : 20;
+        const int bottom = position == "bottom" ? height() - thickness - 28 : height() - 14;
+        const qreal w = (width() - left - right - gap) / 2.0;
+        const int h = bottom - top - 50;
         return {{bar, "bar", Pages::tr("Bar & Island")},
-                {QRectF(edge, 64, w, height() - 128), "glass", Pages::tr("Glass")},
-                {QRectF(edge + w + gap, 64, w, height() - 128), "frames", Pages::tr("Windows")}};
+                {QRectF(left, top, w, h), "glass", Pages::tr("Glass")},
+                {QRectF(left + w + gap, top, w, h), "frames", Pages::tr("Windows")},
+                {QRectF((width() + left - right) / 2.0 - 74, bottom - 34, 148, 34),
+                 "wallpapers", Pages::tr("Wallpapers")}};
     }
 
     QString target(QPointF point) const {
@@ -586,31 +597,55 @@ private:
         p.setFont(st.font(14, QFont::DemiBold));
         for (const auto &region : regions()) {
             const bool bar = region.id == "bar";
-            const int radius = bar ? 17 : m_settings->intValue("frames.rounding");
+            const bool wallpaper = region.id == "wallpapers";
             const bool hot = m_hover == region.id;
+            const qreal radius = bar ? qMin(region.box.width(), region.box.height())
+                                         * m_settings->intValue("bar.roundness") / 200.0
+                                     : wallpaper ? 17 : m_settings->intValue("frames.rounding");
             const qreal opacity = region.id == "glass" && m_settings->boolValue("glass.enabled")
                                       ? m_settings->intValue("glass.opacity") / 100.0 : 0.96;
-            p.setBrush(Style::alpha(st.paper(), opacity));
-            p.setPen(QPen(hot ? st.accent() : st.line(), hot ? 3 : qMax(1, m_settings->intValue("frames.border"))));
-            p.drawRoundedRect(region.box, radius, radius);
             p.save();
+            p.setPen(Qt::NoPen);
+            p.setBrush(Style::alpha(Qt::black, 0.12));
+            p.drawRoundedRect(region.box.translated(0, 3), radius, radius);
+            p.setBrush(Style::alpha(st.paper(), opacity));
+            const int border = bar || wallpaper ? 1 : qMax(1, m_settings->intValue("frames.border"));
+            p.setPen(QPen(hot ? st.accent() : st.line(), hot ? qMax(2, border) : border));
+            p.drawRoundedRect(region.box, radius, radius);
             p.translate(region.box.center());
-            if (bar && region.box.width() < region.box.height()) p.rotate(-90);
-            if (!bar) {
-                Rail::glyph(p, region.id, QRectF(-16, -32, 32, 32), st.accent());
-                p.translate(0, 20);
+            if (bar) {
+                if (region.box.width() < region.box.height()) p.rotate(-90);
+                const qreal end = qMax(region.box.width(), region.box.height()) / 2 - 18;
+                if (end > 90) {
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(st.accent());
+                    p.drawRoundedRect(QRectF(-end, -3, 16, 6), 3, 3);
+                    p.setBrush(st.inkFaint());
+                    for (int i : {24, 34}) p.drawEllipse(QPointF(-end + i, 0), 3, 3);
+                    p.setBrush(st.ink());
+                    for (int i = 0; i < 4; ++i)
+                        p.drawRoundedRect(QRectF(end - 21 + i * 6, 2 - i * 3, 4, 4 + i * 3), 2, 2);
+                }
+            } else if (wallpaper) {
+                Rail::glyph(p, region.id, QRectF(-58, -10, 20, 20), st.accent());
+                p.translate(12, 0);
+            } else {
+                const qreal x = region.box.width() / 2;
+                const qreal y = -region.box.height() / 2;
+                p.setPen(st.line());
+                p.drawLine(QPointF(-x + 1, y + 30), QPointF(x - 1, y + 30));
+                p.setPen(Qt::NoPen);
+                for (int i = 0; i < 3; ++i) {
+                    p.setBrush(i == 0 ? st.accent() : st.inkFaint());
+                    p.drawEllipse(QPointF(-x + 20 + 12 * i, y + 16), 3.5, 3.5);
+                }
+                Rail::glyph(p, region.id, QRectF(-18, -20, 36, 36), st.accent());
+                p.translate(0, 32);
             }
-            const QRectF label(-74, -14, 148, 28);
             p.setPen(st.ink());
-            p.drawText(label, Qt::AlignCenter, region.label);
+            p.drawText(QRectF(-74, -14, 148, 28), Qt::AlignCenter, region.label);
             p.restore();
         }
-        const QRectF wallpaper(46, height()-48, 124, 32);
-        p.setPen(Qt::NoPen);
-        p.setBrush(m_hover == "wallpapers" ? st.accent() : st.paper());
-        p.drawRoundedRect(wallpaper, 16, 16);
-        p.setPen(m_hover == "wallpapers" ? st.onAccent() : st.ink());
-        p.drawText(wallpaper, Qt::AlignCenter, Pages::tr("Wallpapers"));
     }
 
     Settings *m_settings;
@@ -619,7 +654,7 @@ private:
 };
 }
 
-QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<void(const QString &)> &go) {
+QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<void(const QString &)> &go, QWidget *searchPrompt) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
@@ -642,6 +677,7 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     top->addWidget(nowCard, 3);
     col->addLayout(top);
 
+    if (searchPrompt) col->addWidget(searchPrompt);
     col->addWidget(new DesktopPreview(s, client, go));
     auto *recent = new Ink({}, 14, QFont::DemiBold, Ink::Soft);
     recent->setTextFormat(Qt::PlainText);

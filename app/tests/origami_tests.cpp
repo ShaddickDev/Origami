@@ -2157,6 +2157,10 @@ private slots:
             QVERIFY(window.pages()->page(0)->findChild<ThemeNow *>());
             auto *field = window.findChild<QLineEdit *>("settingsSearch");
             QVERIFY(field);
+            QVERIFY(window.pages()->page(0)->isAncestorOf(field));
+            QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
+            QCOMPARE(window.pageId(window.page()), "home");
+            QVERIFY(field->hasFocus());
             for (const auto &[query, destination] : QList<QPair<QString, QString>>{
                      {"blur", "glass"}, {"gaps", "frames"}, {"keyboard", "shortcuts"},
                      {"island", "bar"}, {"monitor", "displays"}}) {
