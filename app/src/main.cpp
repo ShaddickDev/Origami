@@ -101,6 +101,7 @@ int main(int argc, char *argv[]) {
                                 ? static_cast<OrigamiClient *>(new DemoOrigamiClient(&app))
                                 : static_cast<OrigamiClient *>(new DBusOrigamiClient(&app));
 
+
     // Source builds and minimal sessions may lack a D-Bus activation file.
     if (live) {
         QObject::connect(client, &OrigamiClient::statusChanged, client, [client, marker, tried = false]() mutable {

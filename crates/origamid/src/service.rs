@@ -1311,7 +1311,7 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
                         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
                         .and_then(|v| v.as_object().cloned())
                         .unwrap_or_default();
-                    if crate::apps::scheme(&settings) == "matugen" {
+                    if crate::apps::scheme(&settings) == "system" {
                         if let Ok(mut o) = crate::Origami::open_env() {
                             let _ = o.reapply("origami.apps");
                         }

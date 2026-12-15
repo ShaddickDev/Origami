@@ -434,6 +434,11 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>, light_theme: bool) -> St
             rules.push(("games", "{ tag = \"game\" }".to_string()));
         }
         if flag(s, "glass.solidVideo", true) {
+            if drawn_by_liquid && clarity < 100 {
+                // The plugin can isolate a player inside a translucent browser.
+                out += r#"hl.window_rule({ name = "origami-browser-video", match = { class = "(?i)^(google-chrome|chromium|chrome|brave-browser|vivaldi|microsoft-edge|firefox|librewolf|zen|org[.]mozilla[.]firefox)(-stable|-beta|-dev|-nightly)?$" }, tag = "+origami_browser_video" })
+"#;
+            }
             rules.push(("video", "{ content = \"video\" }".to_string()));
         }
         let classes = solid_classes(s);
@@ -589,6 +594,12 @@ mod tests {
             lua.contains("hl.plugin.load(\"/usr/lib/origami/origami-liquid.so\")"),
             "{lua}"
         );
+        assert!(lua.contains("+origami_browser_video"), "{lua}");
+        let disabled = Generator::Glass.render(
+            &map(json!({"glass.style": "liquid", "glass.solidVideo": false})),
+            &liquid,
+        );
+        assert!(!disabled.contains("origami_browser_video"));
         assert!(lua.contains("blur_strength = 3.04"), "{lua}");
         assert!(lua.contains("blur_iterations = 3"), "{lua}");
         assert!(lua.contains("refraction_strength = 0.25"), "{lua}");

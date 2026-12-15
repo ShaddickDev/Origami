@@ -603,19 +603,12 @@ fn app_colours_reach_gtk_and_qt_and_leave_no_trace() {
     let hook = home.path(".config/omarchy/hooks/theme-set.d/origami-apps");
     let before = home.snapshot();
 
-    // Following the theme: nothing of Origami's anywhere, and GNOME's
-    // preference stays the theme's.
+    // System installs the generated palette and keeps it in sync.
     home.run(&["module", "add", "origami.apps"]);
-    assert_eq!(
-        home.snapshot()
-            .into_iter()
-            .filter(|(p, _)| !p.starts_with(".config/origami")
-                && !p.starts_with(".local/share/origami")
-                && !p.starts_with(".local/state/origami"))
-            .count(),
-        before.len()
-    );
-    assert_eq!(home.reloads(), ["omarchy-theme-set-gnome "]);
+    assert!(fs::read_to_string(&gtk4).unwrap().contains("/* >>> origami: gtk4"));
+    assert!(home.path(".config/qtengine/origami.colors").exists());
+    assert!(hook.exists());
+    home.reloads();
 
     // Light: both gtk.css files, Qt's scheme, and the hook.
     home.settings(r#"{"apps.scheme": "light"}"#);

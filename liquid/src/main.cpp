@@ -1,3 +1,6 @@
+#include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
+#include <hyprland/src/managers/input/InputManager.hpp>
+#include <hyprland/src/protocols/ContentType.hpp>
 #include "BackgroundDamageObserver.hpp"
 #include "Diagnostics.hpp"
 #include "GeometryEvents.hpp"
@@ -672,6 +675,95 @@ static void bracketLayerPopup(Render::CRenderPass* pass, UP<IPassElement>&& el) 
     state->damageIfMoved();
 }
 
+// Chrome can submit the entire tab as one buffer. Observe damage before
+// Hyprland consumes it, and count client commits, never monitor refreshes.
+struct BrowserFrame {
+    Hyprutils::Signal::CHyprSignalListener listener;
+    CBox candidate;
+    Vector2D extent;
+    int repeats = 0;
+    std::chrono::steady_clock::time_point last;
+
+    void observe(SSurfaceState& pending, const SSurfaceState& current, bool child) {
+        const bool pixels = !pending.bufferDamage.empty();
+        auto& damage = pixels ? pending.bufferDamage : pending.damage;
+        if (damage.empty())
+            return;
+        const auto size = pixels ? current.bufferSize : current.size;
+        CBox best;
+        damage.forEachRect([&](const auto& r) {
+            CBox box{double(r.x1), double(r.y1), double(r.x2-r.x1), double(r.y2-r.y1)};
+            if (box.x < 0 || box.y < 0 || box.x + box.w > size.x || box.y + box.h > size.y ||
+                box.w < 240 || box.h < 135 || (!child && box.w * box.h >= size.x * size.y * .98))
+                return;
+            const double ratio = box.w / box.h;
+            for (double aspect : {16./9, 4./3, 21./9, 1., 9./16})
+                if (std::abs(ratio - aspect) < .02 && box.w * box.h > best.w * best.h)
+                    best = box;
+        });
+        const auto now = std::chrono::steady_clock::now();
+        if (best.w == 0) {
+            const auto bounds = damage.getExtents();
+            if (bounds.w >= size.x * .98 && bounds.h >= size.y * .98)
+                repeats = 0;
+            return;
+        }
+        if (best != candidate || extent != size || now - last > std::chrono::milliseconds(250))
+            repeats = 0;
+        candidate = best;
+        extent = size;
+        last = now;
+        repeats = std::min(4, repeats + 1);
+    }
+};
+
+static std::unordered_map<WP<CWLSurfaceResource>, BrowserFrame> browserFrames;
+
+static void addBrowserSurface(Render::CRenderPass* pass, UP<IPassElement>&& el) {
+    auto* surface = static_cast<CSurfacePassElement*>(el.get());
+    auto& data = surface->m_data;
+    const auto content = data.surface->m_contentType.lock();
+    if (!data.mainSurface && content && content->m_value == NContentType::CONTENT_TYPE_VIDEO) {
+        data.alpha = 1.f;
+        callOriginalRenderPassAdd(pass, std::move(el));
+        return;
+    }
+
+    WP<CWLSurfaceResource> key = data.surface;
+    auto [it, inserted] = browserFrames.try_emplace(key);
+    auto& frame = it->second;
+    if (inserted) {
+        std::erase_if(browserFrames, [](const auto& entry) { return entry.first.expired(); });
+        frame.listener = data.surface->m_events.precommit.listen([key, state = &frame, child = !data.mainSurface] {
+            if (auto resource = key.lock())
+                state->observe(resource->m_pending, resource->m_current, child);
+        });
+    }
+    const auto monitor = data.pMonitor.lock();
+    if (frame.repeats < 4 || !monitor || !g_pInputManager ||
+        !g_pInputManager->isWindowInhibiting(data.pWindow, false) ||
+        std::chrono::steady_clock::now() - frame.last > std::chrono::milliseconds(500)) {
+        callOriginalRenderPassAdd(pass, std::move(el));
+        return;
+    }
+
+    // Replay only the player with the same texture, rounding and fade.
+    const auto box = surface->getTexBox();
+    const auto& rect = frame.candidate;
+    const double sx = box.w / frame.extent.x, sy = box.h / frame.extent.y;
+    CBox clip{box.x + rect.x * sx, box.y + rect.y * sy, rect.w * sx, rect.h * sy};
+    clip.scale(monitor->m_scale).round();
+    if (data.clipBox.w > 0 && data.clipBox.h > 0)
+        clip = clip.intersection(data.clipBox);
+    auto player = data;
+    player.alpha = 1.f;
+    player.blur = false;
+    player.clipBox = clip;
+    callOriginalRenderPassAdd(pass, std::move(el));
+    if (clip.w > 0 && clip.h > 0)
+        callOriginalRenderPassAdd(pass, makeUnique<CSurfacePassElement>(player));
+}
+
 static void hkRenderPassAdd(Render::CRenderPass* pass, UP<IPassElement>&& el) {
     // Hot path: every pass element of every kind (windows, layers, popups,
     // rects, cursors, snapshots...), on every monitor, every frame, funnels
@@ -692,6 +784,15 @@ static void hkRenderPassAdd(Render::CRenderPass* pass, UP<IPassElement>&& el) {
             bracketLayerPopup(pass, std::move(el));
             return;
         }
+    }
+
+    const auto& browser = static_cast<CSurfacePassElement*>(el.get())->m_data;
+    if (browser.pWindow && browser.surface && !browser.popup && browser.alpha < 1.f &&
+        browser.pWindow->m_ruleApplicator &&
+        browser.pWindow->m_ruleApplicator->m_tagKeeper.isTagged("origami_browser_video") &&
+        !RenderGuards::shouldSkipGlass(g_pHyprRenderer->context())) {
+        addBrowserSurface(pass, std::move(el));
+        return;
     }
 
     // Feature off (never enabled, or turned off this session): skip every
@@ -1108,6 +1209,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
     if (!s_instanceActive || !g_pGlobalState)
         return;
     s_instanceActive = false;
+    browserFrames.clear();
 
     // a pending callback would run after dlclose
     g_pGlobalState->shadowFixLock.reset();

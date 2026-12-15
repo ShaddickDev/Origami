@@ -24,7 +24,7 @@ jobs:
               exit 1
             fi
           done
-          if git grep -nE 'ORIGAMI_DEV_BUILD|origami-dev|dev-ai|ai_dev|AiPrompterPage|AiService|Origami\.Ai1|Origami\.Dev\.App' -- ':!.github/workflows/ci.yml'; then
+          if git grep -nE 'ORIGAMI_DEV_BUILD|origami-dev|dev-ai|ai_dev|AiPrompterPage|AiService|Origami\.Ai1|Origami\.Dev\.|origamid-dev|AI Prompter|Origami Dev' -- ':!.github/workflows/ci.yml'; then
             echo "ERROR: Dev AI Prompter references must never ship to main." >&2
             exit 1
           fi
