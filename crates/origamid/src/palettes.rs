@@ -524,7 +524,7 @@ impl Palettes {
         let (source, p) = self.find(slug)?;
         let lock = self.desktop.lock_themes()?;
         if self.desktop.archive_dir().join(&p.id).try_exists()? {
-            return fail(format!("restore {} from your archived themes first", p.id));
+            return fail(format!("restore {} from your deleted themes first", p.id));
         }
         let dir = self.desktop.user_themes().join(&p.id);
         if dir.is_symlink() || (dir.exists() && !dir.join(MARK).exists()) {

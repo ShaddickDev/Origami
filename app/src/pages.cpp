@@ -707,11 +707,11 @@ QWidget *barTabBody(Settings *s, OrigamiClient *client) {
     auto *islandCurves = new QHBoxLayout(islandCurveRow);
     islandCurves->setContentsMargins(0, 0, 0, 0);
     islandCurves->setSpacing(20);
-    auto *curveDial = new DialCard(Pages::tr("Island curve"));
-    bindDial(curveDial->dial(), s, "bar.islandCurve", QStringLiteral(" px"));
+    auto *islandGapDial = new DialCard(Pages::tr("Edge gap"));
+    bindDial(islandGapDial->dial(), s, "bar.gap", QStringLiteral(" px"));
     auto *islandRadDial = new DialCard(Pages::tr("Island corners"));
     bindDial(islandRadDial->dial(), s, "bar.islandRadius", QStringLiteral(" px"));
-    islandCurves->addWidget(curveDial, 1);
+    islandCurves->addWidget(islandGapDial, 1);
     islandCurves->addWidget(islandRadDial, 1);
     tuneCol->addWidget(islandCurveRow);
 
@@ -737,7 +737,7 @@ QWidget *barTabBody(Settings *s, OrigamiClient *client) {
     tuneCol->addWidget(actionCard);
 
     auto *activities = new FoldRow(Pages::tr("Island live activities"),
-                                   Pages::tr("Show compact album art, equalizer, volume and now-playing banners right inside the Notch Island."));
+                                   Pages::tr("Show compact album art, equalizer, volume and now-playing banners right inside the floating island."));
     bindFold(activities->fold(), s, "bar.islandActivities");
     tuneCol->addWidget(activities);
 
@@ -997,6 +997,8 @@ private:
 
 QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *body = new QWidget;
+    // Let the page scroll before any of the glass controls are compressed.
+    body->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
@@ -1022,6 +1024,7 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
     toolbar->setSpacing(10);
     auto *style = new ChipRow;
     style->setObjectName("glassStyle");
+    style->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     style->setAccessibleName(Pages::tr("Glass style"));
     style->setChips({{"frosted", Pages::tr("Frosted")}, {"liquid", Pages::tr("Liquid")}, {"clear", Pages::tr("Clear")}});
     QObject::connect(style, &ChipRow::picked, s, [s](const QString &id) {
@@ -1033,6 +1036,7 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
 
     auto *presets = new ChipRow;
     presets->setObjectName("glassPresets");
+    presets->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     presets->setAccessibleName(Pages::tr("Liquid presets"));
     presets->setChips({{"liquid", Pages::tr("Liquid")}, {"crystal", Pages::tr("Crystal")}, {"tinted", Pages::tr("Tinted")}});
     QObject::connect(presets, &ChipRow::picked, body, [s](const QString &id) {
@@ -1348,44 +1352,17 @@ QWidget *Pages::appearance(Settings *s, OrigamiClient *client, const std::functi
     auto *studio = new ThemeStudio(client);
     QObject::connect(studio, &ThemeStudio::said, studio, say);
 
-    auto *installed = new QWidget;
-    auto *manager = new ThemeManager(client, s, installed);
+    auto *manager = new ThemeManager(client, s);
     QObject::connect(manager, &ThemeManager::said, manager, say);
-    auto *installedLayout = new QVBoxLayout(installed);
-    installedLayout->setContentsMargins(0, 0, 0, 0);
-    installedLayout->setSpacing(14);
-
-    auto *studioBar = new QWidget;
-    auto *barRow = new QHBoxLayout(studioBar);
-    barRow->setContentsMargins(0, 0, 0, 0);
-    barRow->setSpacing(10);
-    auto *newBtn = new PaperButton(tr("Create custom theme"), true, studioBar);
-    auto *editCurBtn = new PaperButton(tr("Edit current in Studio"), false, studioBar);
-    barRow->addWidget(newBtn);
-    barRow->addWidget(editCurBtn);
-    barRow->addStretch();
-    installedLayout->addWidget(studioBar);
-    installedLayout->addWidget(manager);
-
     QWidget *pg = tabbedPage(tr("Themes"),
-                             tr("Choose a desktop theme, browse community palettes, craft in Studio, or schedule switching."),
-                             {{"themes", tr("Installed"), installed},
+                             tr("Choose, create, or schedule desktop themes."),
+                             {{"themes", tr("Installed"), manager},
                               {"browse", tr("Browse"), browseThemes(s, say, client)},
                               {"studio", tr("Studio"), studio},
                               {"schedule", tr("Switching"), themeOptions(s, client)}});
-    QObject::connect(newBtn, &PaperButton::clicked, pg, [pg, studio] {
-        studio->resetDraft();
-        Pages::selectTab(pg, QStringLiteral("studio"));
-    });
     QObject::connect(manager, &ThemeManager::edit, pg, [pg, studio](const QString &id) {
         Pages::selectTab(pg, QStringLiteral("studio"));
         studio->loadTheme(id);
-    });
-    QObject::connect(editCurBtn, &PaperButton::clicked, pg, [pg, studio, client] {
-        Pages::selectTab(pg, QStringLiteral("studio"));
-        const QString cur = client->themes().current;
-        if (!cur.isEmpty())
-            studio->loadTheme(cur);
     });
     return pg;
 }

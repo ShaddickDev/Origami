@@ -1,3 +1,4 @@
+#include "localchat.h"
 #include "spotlightview.h"
 
 #include <QFileInfo>
@@ -63,10 +64,15 @@ SpotlightView::SpotlightView(Search *search, OrigamiClient *client, Runner *runn
     follow(&m_pop);
     m_mark = new PrismMark(this);
     m_field = new QLineEdit(this);
+    m_chat = new LocalChat(this);
+    m_chat->hide();
+    connect(m_chat, &LocalChat::sent, this, [this] { m_field->setText("ai "); });
+    connect(m_chat, &LocalChat::sendRequested, this, [this] { m_chat->submit(m_field->text().mid(3).trimmed()); });
+    connect(m_chat, &LocalChat::installing, this, &SpotlightView::finished);
     m_field->setFrame(false);
     m_field->setAttribute(Qt::WA_MacShowFocusRect, false);
     m_field->installEventFilter(this);
-    m_field->setPlaceholderText(tr("Search apps, frames, themes and Origami…"));
+    m_field->setPlaceholderText(tr("Search apps, frames, themes or type ai for local chat…"));
     m_field->setAccessibleName(tr("Search"));
     const auto restyle = [this] {
         const Style &st = Style::get();
@@ -117,6 +123,7 @@ void SpotlightView::resizeEvent(QResizeEvent *event) {
 }
 
 void SpotlightView::placeField() {
+    m_chat->setGeometry(2, int(kField + 1), width() - 4, height() - int(kField) - 4);
     const QRectF filter = filterRect();
     const bool rtl = isRightToLeft();
     m_mark->setGeometry(rtl ? int(width() - 16 - 32) : 16, int((kField - 32) / 2 + 1), 32, 32);
@@ -147,6 +154,18 @@ void SpotlightView::open(const QString &query) {
 
 void SpotlightView::refresh() {
     const QString text = m_field->text();
+    const bool chat = text.startsWith("ai ", Qt::CaseInsensitive) && m_search->kindOf(text) < 0;
+    const bool entering = chat && m_chat->isHidden();
+    m_chat->setVisible(chat);
+    if (chat) {
+        setActionsOpen(false);
+        m_hits.clear();
+        m_entries.clear();
+        if (entering)
+            m_chat->discover();
+        update();
+        return;
+    }
     const int kind = m_search->kindOf(text);
     const QString typed = kind >= 0 ? text.mid(1).trimmed() : text.trimmed();
     QList<QPair<QString, QList<Hit>>> groups;
@@ -332,6 +351,15 @@ bool SpotlightView::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() != QEvent::KeyPress)
         return false;
 
+    if (!m_chat->isHidden()) {
+        if (key->key() == Qt::Key_Escape)
+            m_field->clear();
+        else if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
+            m_chat->submit(m_field->text().mid(3).trimmed());
+        else
+            return false;
+        return true;
+    }
     if (m_actionsOpen) {
         const int n = int(shownActions().size());
         switch (key->key()) {
@@ -591,6 +619,12 @@ void SpotlightView::paintEvent(QPaintEvent *) {
     p.setPen(QPen(st.line(), 1));
     p.drawLine(QPointF(1, kField), QPointF(width() - 1, kField));
 
+    if (!m_chat->isHidden()) {
+        p.setPen(st.accent());
+        p.setFont(st.font(12, QFont::DemiBold));
+        p.drawText(filterRect(), Qt::AlignCenter, tr("AI"));
+        return;
+    }
     // The kind pill at the end of the search bar.
     {
         const QRectF f = filterRect();
@@ -750,6 +784,11 @@ void SpotlightView::mouseMoveEvent(QMouseEvent *event) {
 }
 
 void SpotlightView::mouseReleaseEvent(QMouseEvent *event) {
+    if (!m_chat->isHidden()) {
+        if (filterRect().contains(event->position()))
+            m_field->clear();
+        return;
+    }
     const QPointF at = event->position();
     if (m_actionsOpen) {
         for (int i = 0; i < shownActions().size(); ++i)

@@ -257,6 +257,10 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
     });
     loadRow->addWidget(loadBtn);
 
+    auto *newTheme = new PaperButton(tr("Create custom theme"), true, startCard);
+    connect(newTheme, &PaperButton::clicked, this, &ThemeStudio::resetDraft);
+    loadRow->addWidget(newTheme);
+
     auto *importB16 = new PaperButton(tr("Import Base16"), false, startCard);
     connect(importB16, &PaperButton::clicked, this, [this] {
         const QString file = QFileDialog::getOpenFileName(

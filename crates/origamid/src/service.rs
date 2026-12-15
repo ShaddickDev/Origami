@@ -665,7 +665,7 @@ impl WallpapersService {
     async fn archive_theme(&self, id: String) -> fdo::Result<()> {
         spawn_blocking(move || Desktop::from_env().archive_theme(&id, false))
             .await
-            .unwrap_or_else(|_| Err(Error("Couldn't archive theme".into())))
+            .unwrap_or_else(|_| Err(Error("Couldn't delete theme".into())))
             .map_err(failed)
     }
 

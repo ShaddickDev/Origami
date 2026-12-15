@@ -156,7 +156,7 @@ void ThemeManager::rebuild() {
             m_client->forkTheme(id, {});
         });
         if (theme.user) {
-            auto *action = menu->addAction(tr("Archive"), this, [this, id] { archive(id, true); });
+            auto *action = menu->addAction(tr("Delete"), this, [this, id] { archive(id, true); });
             action->setEnabled(!active);
         } else {
             auto *action = menu->addAction(tr("Hide from Installed"), this, [this, id] {

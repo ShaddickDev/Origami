@@ -33,12 +33,11 @@ QRectF BarPlacer::barRect(const QString &edge) const {
     const qreal scale = qBound<qreal>(0.7, m_thicknessPx / 36.0, 1.9);
     const qreal thick = qBound<qreal>(8, s.height() * 0.075 * scale, s.height() * 0.16);
     const bool island = m_style == "island", floating = m_style == "floating";
-    // Omagami Notch Island sits flush against the screen edge; Floating has an inset gap.
-    const qreal inset = floating ? thick * 0.42 : 0;
+    const qreal inset = island ? thick * 0.22 : floating ? thick * 0.42 : 0;
     const bool vertical = edge == "left" || edge == "right";
     const qreal along = vertical ? s.height() : s.width();
     const qreal len = island
-        ? along * 0.36
+        ? along * 0.18
         : floating ? qMax<qreal>(along * 0.18, (along - 2 * inset) * (qBound(15, m_widthPct, 100) / 100.0))
                    : along;
     const qreal pad = island ? qMin<qreal>(10, thick * 0.45) : inset;

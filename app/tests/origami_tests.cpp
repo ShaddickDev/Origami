@@ -1,3 +1,9 @@
+#include "localchat.h"
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QPushButton>
+#include <QTextEdit>
+#include <QComboBox>
 #include <QSlider>
 #include <memory>
 #include <QDir>
@@ -1481,7 +1487,12 @@ private slots:
                 QVERIFY(open ? manager->height() >= previous : manager->height() <= previous);
                 previous = manager->height();
             }
-            QVERIFY(open ? previous > closed : previous == closed);
+            if (open)
+                QTRY_VERIFY(manager->height() > closed);
+            else
+                QTRY_COMPARE(manager->height(), closed);
+            QCOMPARE(QRect(above->mapTo(page.get(), QPoint()), above->size()), before);
+            QCOMPARE(below->geometry(), after.translated(0, manager->height() - closed));
         }
         m_settings->set("interface.motion", "off");
     }
@@ -1724,6 +1735,44 @@ private slots:
         QCOMPARE(again.find("").first().title, later.title);
     }
 
+    void localChatSetupAndFollowUp() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        LocalChat chat(nullptr, server.serverPort());
+        auto models = chat.findChild<QComboBox *>();
+        auto transcript = chat.findChild<QTextEdit *>();
+        auto respond = [&](QByteArray path, QByteArray body, QByteArray expected = {}) {
+            QTRY_VERIFY(server.hasPendingConnections());
+            auto socket = server.nextPendingConnection();
+            QTRY_VERIFY(socket->peek(socket->bytesAvailable()).contains("\r\n\r\n"));
+            QTRY_VERIFY(socket->peek(socket->bytesAvailable()).contains(expected));
+            QVERIFY(socket->readAll().contains("/api/" + path + " "));
+            socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) +
+                          "\r\n\r\n" + body);
+            socket->disconnectFromHost();
+        };
+        chat.discover();
+        respond("tags", R"({"models":[{"name":"remote:cloud"}]})");
+        QTRY_VERIFY(models->isEnabled());
+        QCOMPARE(models->count(), 0);
+        auto buttons = chat.findChildren<QPushButton *>();
+        for (auto button : buttons)
+            if (button->text() == "Download model")
+                button->click();
+        respond("pull", "{\"status\":\"success\"}\n", "qwen2.5:1.5b");
+        respond("tags", R"({"models":[{"name":"local:small"}]})");
+        QTRY_COMPARE(models->currentText(), "local:small");
+        chat.submit("hello");
+        respond("chat", R"({"message":{"content":"Hi"}}
+{"message":{"content":" there"},"done":true}
+)", "hello");
+        QTRY_VERIFY(transcript->toPlainText().contains("Hi there"));
+        QTRY_VERIFY(models->isEnabled());
+        chat.submit("again");
+        respond("chat", "{\"message\":{\"content\":\"ok\"},\"done\":true}\n", "Hi there");
+        QTRY_VERIFY(transcript->toPlainText().endsWith("ok"));
+    }
+
     void spotlightPanelAnswersTheKeyboard() {
         QTemporaryDir dir;
         QDir().mkpath(dir.filePath("apps"));
@@ -1740,7 +1789,14 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&view));
         QSignalSpy finished(&view, &SpotlightView::finished);
 
-        view.open();
+        view.open("ai hello");
+        auto chat = view.findChild<LocalChat *>();
+        QVERIFY(chat && chat->isVisible());
+        QVERIFY(view.hits().isEmpty());
+        QTest::keyClick(view.field(), Qt::Key_Escape);
+        QVERIFY(chat->isHidden());
+        QVERIFY(view.field()->text().isEmpty());
+        QCOMPARE(finished.count(), 0);
         QTest::keyClicks(view.field(), "zebra");
         QCOMPARE(view.hits().size(), 2);
         QTest::keyClick(view.field(), Qt::Key_Down);
@@ -2035,6 +2091,20 @@ private slots:
             QVERIFY(!blur->isVisible() && !bend->isVisible());
             settings.set("glass.style", "liquid");
             QVERIFY(blur->isVisible() && bend->isVisible() && shine->isVisible());
+            const QSize previousSize = window.size();
+            for (const QSize size : {QSize(940, 620), QSize(1258, 1387)}) {
+                window.resize(size);
+                QCoreApplication::processEvents();
+                auto *styles = glassPage->findChild<ChipRow *>("glassStyle");
+                auto *presets = glassPage->findChild<ChipRow *>("glassPresets");
+                QVERIFY(styles && presets);
+                for (auto *row : {styles, presets}) {
+                    QVERIFY(row->height() >= row->sizeHint().height());
+                    QVERIFY(QRectF(row->rect()).contains(row->chipRect(2)));
+                }
+                QVERIFY(!styles->geometry().intersects(presets->geometry()));
+            }
+            window.resize(previousSize);
             bend->setValue(37);
             QCOMPARE(settings.intValue("glass.refraction"), 37);
             settings.set("glass.highlights", 12);

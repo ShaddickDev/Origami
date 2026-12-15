@@ -63,9 +63,9 @@ Use the sidebar search or press **Ctrl + K** to jump to a setting.
 
 Open **Themes → Installed** to search and apply themes. Use **…** on a card
 to edit or duplicate it in **Studio**. Hiding a built-in theme only changes
-this gallery. Archiving a personal theme moves its folder out of Omarchy’s
+this gallery. Deleting a personal theme moves its folder out of Omarchy’s
 theme list. Use **Restore** to bring either kind back. Switch away from the
-active theme before archiving it.
+active theme before deleting it.
 
 **Browse** installs community themes from the catalog or a GitHub URL.
 Only install themes from sources you trust because they can run scripts.
@@ -141,6 +141,19 @@ by running `python3 -I plugin/omagami/remove.py --dry-run` from the checkout.
 | `Esc` | Close |
 
 ### In Spotlight
+
+**Local chat** works in Omagami desktop search and inside Origami. Type
+`ai ` followed by a question and press Enter. Esc returns to search.
+Use **New chat** to clear the conversation. Spotlight remembers the model
+you select and keeps the conversation in memory, sending up to ten previous
+exchanges to Ollama on `127.0.0.1:11434`.
+
+On first use, Spotlight checks for local models. On Omarchy it can install
+Ollama through pacman with administrator approval. Reopen chat after
+authorising the install. Choosing **Start Ollama** also starts it on future
+visits if needed. If no local model is available, **Download model** fetches
+`qwen2.5:1.5b` (about 1 GB). Chat replies are displayed as text and cannot
+run desktop commands.
 
 | Key | Does |
 |---|---|

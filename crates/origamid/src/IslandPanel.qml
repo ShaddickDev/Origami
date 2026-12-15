@@ -1,7 +1,3 @@
-    // Seamlessly Expanding Dynamic Island — Samsung One UI Pull-Down Quick Panel
-    // Morphs continuously from foldPill's exact bezel-flush Notch geometry (with concave
-    // shoulder fillets) into an expanded One UI shade without resizing barWindow or
-    // shifting Hyprland windows. Hosts inline Themes/Wallpapers and Media/Audio Output pickers.
     PanelWindow {
       id: foldPanel
       screen: barWindow.screen
@@ -33,7 +29,7 @@
         value: foldPanel.visible
       }
 
-      // Active sub-view inside the expanded Island: "main" | "themes" | "media"
+      // Active sub-view inside the expanded Island: "main" | "controls" | "themes" | "media"
       property string viewMode: "main"
       property string themesTab: "themes" // "themes" | "wallpapers"
       property var themeEntries: []
@@ -42,12 +38,11 @@
       property var mediaPlayerRows: []
       property string currentThemeName: ""
 
-      // Continuous morph progress: 0 = exact resting Notch pill, 1 = expanded One UI shade
       property real morphTarget: 0
       property real morph: morphTarget
       Behavior on morph {
         NumberAnimation {
-          duration: foldPanel.morphTarget > 0.5 ? 260 : 210
+          duration: foldPanel.morphTarget > 0.5 ? 300 : 210
           easing.type: Easing.OutCubic
         }
       }
@@ -207,21 +202,20 @@
         }
       }
 
-      // Geometry math: exact continuous interpolation between resting Notch and expanded One UI Pull-Down
       readonly property real screenW: width > 0 ? width : (barWindow.screen ? barWindow.screen.width : 1920)
       readonly property real screenH: height > 0 ? height : (barWindow.screen ? barWindow.screen.height : 1080)
       readonly property string edge: barWindow.surfaceEdge
-      readonly property int shoulder: foldPill.shoulder
+      readonly property int gap: barWindow.foldEdgeGap
 
-      readonly property real restX: edge === "left" ? 0 : (edge === "right" ? Math.max(0, screenW - foldPill.width) : foldPill.x)
-      readonly property real restY: edge === "top" ? 0 : (edge === "bottom" ? Math.max(0, screenH - foldPill.height) : foldPill.y)
+      readonly property real restX: edge === "left" ? gap : (edge === "right" ? Math.max(0, screenW - gap - foldPill.width) : foldPill.x)
+      readonly property real restY: edge === "top" ? gap : (edge === "bottom" ? Math.max(0, screenH - gap - foldPill.height) : foldPill.y)
       readonly property real restW: foldPill.width
       readonly property real restH: foldPill.height
 
-      readonly property real targetW: Math.min(420, Math.max(320, screenW - (shoulder + 12) * 2))
+      readonly property real targetW: Math.min(520, Math.max(320, screenW - (gap + 12) * 2))
       readonly property real targetH: Math.min(
-          viewMode === "main" ? 396 : 434,
-          Math.max(320, screenH - (shoulder + 12) * 2))
+          viewMode === "main" ? 116 : viewMode === "controls" ? 202 : 434,
+          Math.max(320, screenH - (gap + 12) * 2))
       property real liveTargetH: targetH
       Behavior on liveTargetH {
         enabled: foldPanel.morph > 0.85
@@ -229,16 +223,16 @@
       }
 
       readonly property real expX: {
-        const pad = shoulder + 6
-        if (edge === "left") return 0
-        if (edge === "right") return Math.max(0, screenW - targetW)
+        const pad = gap + 6
+        if (edge === "left") return gap
+        if (edge === "right") return Math.max(0, screenW - gap - targetW)
         const centered = restX + restW / 2 - targetW / 2
         return Math.max(pad, Math.min(Math.max(pad, screenW - targetW - pad), Math.round(centered)))
       }
       readonly property real expY: {
-        const pad = shoulder + 6
-        if (edge === "top") return 0
-        if (edge === "bottom") return Math.max(0, screenH - liveTargetH)
+        const pad = gap + 6
+        if (edge === "top") return gap
+        if (edge === "bottom") return Math.max(0, screenH - gap - liveTargetH)
         const centered = restY + restH / 2 - liveTargetH / 2
         return Math.max(pad, Math.min(Math.max(pad, screenH - liveTargetH - pad), Math.round(centered)))
       }
@@ -262,38 +256,12 @@
         onPressed: foldPanel.closePanel()
       }
 
-      // Single unified Noctalia-style custom-curved expanding Island Canvas (ZERO separate edge lines!)
-      Canvas {
-        id: morphNotchCanvas
-        readonly property bool horiz: foldPanel.edge === "top" || foldPanel.edge === "bottom"
-        readonly property int c: foldPanel.shoulder
-        x: horiz ? foldSheet.x - c : foldSheet.x
-        y: horiz ? foldSheet.y : foldSheet.y - c
-        width: horiz ? foldSheet.width + c * 2 : foldSheet.width
-        height: horiz ? foldSheet.height : foldSheet.height + c * 2
-
-        readonly property string e: foldPanel.edge
-        readonly property real bw: foldSheet.width
-        readonly property real bh: foldSheet.height
-        readonly property real r: foldSheet.outerRad
-        readonly property color fillC: foldSheet.sheetColor
-        readonly property bool liq: root.foldGlass && root.foldGlassStyle === "liquid"
-        readonly property real hi: root.foldHighlights
-
-        onEChanged: requestPaint()
-        onCChanged: requestPaint()
-        onBwChanged: requestPaint()
-        onBhChanged: requestPaint()
-        onRChanged: requestPaint()
-        onFillCChanged: requestPaint()
-        onLiqChanged: requestPaint()
-        onHiChanged: requestPaint()
-        onVisibleChanged: if (visible) requestPaint()
-
-        onPaint: {
-          if (width <= 0 || height <= 0) return
-          root.foldDrawNotch(getContext("2d"), e, bw, bh, c, r, fillC, liq, hi)
-        }
+      Rectangle {
+        anchors.fill: foldSheet
+        radius: foldSheet.outerRad
+        color: foldSheet.sheetColor
+        border.width: root.foldGlass ? 1 : 0
+        border.color: Qt.alpha(foldPill.ink, 0.06 + root.foldHighlights * 0.08)
       }
 
       // Hover-to-collapse grace timer when Island behaviour is set to "hover"
@@ -306,7 +274,6 @@
         }
       }
 
-      // Unified Expanding Island Content Frame (transparent; painted by morphNotchCanvas above)
       Item {
         id: foldSheet
         x: foldPanel.restX + (foldPanel.expX - foldPanel.restX) * foldPanel.morph
@@ -320,7 +287,7 @@
         readonly property real restAlpha: foldPill.color.a
         readonly property real expAlpha: root.foldGlass
             ? (root.foldGlassStyle === "liquid"
-                ? Math.max(0.68, root.foldGlassOpacity * 0.86)
+                ? Math.max(0.86, root.foldGlassOpacity)
                 : root.foldGlassStyle === "clear" ? Math.max(0.58, root.foldGlassOpacity * 0.76) : Math.max(0.78, root.foldGlassOpacity))
             : 1.0
         readonly property color sheetColor: Qt.alpha(root.background, restAlpha + (expAlpha - restAlpha) * foldPanel.morph)
@@ -341,7 +308,6 @@
           acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         }
 
-        // Expanded One UI Content Container (fades smoothly as the Island finishes opening)
         Item {
           id: shadeContent
           anchors.horizontalCenter: parent.horizontalCenter
@@ -351,286 +317,294 @@
           opacity: Math.max(0, Math.min(1, (foldPanel.morph - 0.18) / 0.62))
           enabled: foldPanel.morph > 0.5
 
-          // ================================================================
-          // VIEW A: SAMSUNG ONE UI QUICK PANEL PULL-DOWN ("main")
-          // ================================================================
+          Column {
+            anchors.centerIn: parent
+            width: parent.width - 32
+            visible: foldPanel.viewMode === "main"
+            spacing: 6
+            Row {
+              width: parent.width
+              height: 52
+              spacing: 10
+              // Album Art with true MultiEffect rounded-corner mask following frames.rounding
+              Item {
+                id: panelArtWrap
+                width: 52; height: 52
+                readonly property int artRad: Math.min(26, Math.max(0, root.foldRounding))
+
+                Rectangle {
+                  id: panelArtMask
+                  anchors.fill: parent
+                  radius: panelArtWrap.artRad
+                  color: "white"
+                  visible: false
+                  layer.enabled: true
+                  layer.smooth: true
+                }
+
+                Item {
+                  anchors.fill: parent
+                  layer.enabled: true
+                  layer.smooth: true
+                  layer.effect: MultiEffect {
+                    maskEnabled: true
+                    maskSource: panelArtMask
+                    maskThresholdMin: 0.3
+                    maskSpreadAtMin: 0.3
+                  }
+                  Rectangle {
+                    anchors.fill: parent
+                    color: Qt.alpha(foldPill.accent, 0.22)
+                  }
+                  Image {
+                    anchors.fill: parent
+                    source: foldPill.artUrl
+                    fillMode: Image.PreserveAspectCrop
+                    visible: status === Image.Ready
+                  }
+                  Text {
+                    anchors.centerIn: parent
+                    visible: foldPill.artUrl === ""
+                    text: "♪"
+                    color: foldPill.ink
+                    font.pixelSize: 20
+                  }
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: foldPanel.viewMode = "media"
+                }
+              }
+
+              Column {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, parent.width - 52 - 34 - 20 - (foldPill.player ? 112 : 0))
+                property date now: new Date()
+                Timer { interval: 1000; repeat: true; running: foldPanel.visible && !foldPill.player; onTriggered: parent.now = new Date() }
+                spacing: 2
+                Text {
+                  width: parent.width
+                  text: foldPill.trackTitle || Qt.formatTime(parent.now, root.foldClock24h ? "hh:mm" : "h:mm ap")
+                  textFormat: Text.PlainText
+                  elide: Text.ElideRight
+                  color: foldPill.ink
+                  font.family: foldPill.family
+                  font.pixelSize: 13
+                  font.weight: Font.DemiBold
+                }
+                Text {
+                  width: parent.width
+                  text: foldPill.trackArtist || Qt.formatDate(parent.now, "dddd, d MMM")
+                  textFormat: Text.PlainText
+                  elide: Text.ElideRight
+                  color: Qt.alpha(foldPill.ink, 0.66)
+                  font.family: foldPill.family
+                  font.pixelSize: 11
+                }
+              }
+              Row {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: !!foldPill.player
+                spacing: 4
+                Repeater {
+                  model: [
+                    { icon: "󰒮", act: "prev", primary: false },
+                    { icon: foldPill.playing ? "󰏤" : "󰐊", act: "toggle", primary: true },
+                    { icon: "󰒭", act: "next", primary: false }
+                  ]
+                  delegate: Rectangle {
+                    required property var modelData
+                    width: modelData.primary ? 34 : 30
+                    height: width
+                    radius: width / 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: modelData.primary
+                        ? foldPill.accent
+                        : Qt.alpha(foldPill.ink, mHover.hovered ? 0.18 : 0.0)
+                    Behavior on color { ColorAnimation { duration: 110 } }
+                    Text {
+                      anchors.centerIn: parent
+                      text: modelData.icon
+                      color: modelData.primary ? foldPill.onAccent : foldPill.ink
+                      font.pixelSize: modelData.primary ? 13 : 12
+                    }
+                    HoverHandler { id: mHover }
+                    MouseArea {
+                      anchors.fill: parent
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: {
+                        if (!foldPill.player) return
+                        if (modelData.act === "toggle" && typeof foldPill.player.togglePlaying === "function")
+                          foldPill.player.togglePlaying()
+                        else if (modelData.act === "prev" && typeof foldPill.player.previous === "function")
+                          foldPill.player.previous()
+                        else if (modelData.act === "next" && typeof foldPill.player.next === "function")
+                          foldPill.player.next()
+                      }
+                    }
+                  }
+                }
+              }
+              Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 34; height: 34; radius: 17
+                color: Qt.alpha(foldPill.ink, controlsHover.hovered ? 0.18 : 0.09)
+                Text { anchors.centerIn: parent; text: "󰒓"; color: foldPill.ink; font.pixelSize: 16 }
+                HoverHandler { id: controlsHover }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: foldPanel.viewMode = "controls"
+                }
+              }
+            }
+            Row {
+              width: parent.width
+              height: 30
+              spacing: 10
+              Text {
+                width: 30; height: 30
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                text: foldPill.muted ? "󰖁" : "󰕾"
+                color: foldPill.ink
+                font.pixelSize: 16
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: if (root.foldSink && root.foldSink.audio)
+                    root.foldSink.audio.muted = !root.foldSink.audio.muted
+                }
+              }
+              Item {
+                width: parent.width - 30 - 40 - outputButton.width - 30
+                height: parent.height
+                readonly property real level: foldPill.muted ? 0 : Math.max(0, Math.min(1, foldPill.level / 100))
+                Rectangle {
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: parent.width; height: 6; radius: 3
+                  color: Qt.alpha(foldPill.ink, 0.18)
+                  Rectangle {
+                    width: parent.width * parent.parent.level
+                    height: parent.height; radius: 3
+                    color: foldPill.ink
+                  }
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  function setFromX(mx) {
+                    if (!root.foldSink || !root.foldSink.audio) return
+                    const r = Math.max(0, Math.min(1, mx / Math.max(1, width)))
+                    root.foldSink.audio.muted = false
+                    root.foldSink.audio.volume = r
+                  }
+                  onPressed: (mouse) => setFromX(mouse.x)
+                  onPositionChanged: (mouse) => { if (pressed) setFromX(mouse.x) }
+                  onWheel: (wheel) => {
+                    if (!root.foldSink || !root.foldSink.audio) return
+                    const step = wheel.angleDelta.y > 0 ? 0.05 : -0.05
+                    root.foldSink.audio.volume = Math.max(0, Math.min(1.5, root.foldSink.audio.volume + step))
+                  }
+                }
+              }
+              Text {
+                width: 40; anchors.verticalCenter: parent.verticalCenter
+                text: foldPill.level >= 0 ? foldPill.level + "%" : "—"
+                color: foldPill.ink; font.family: foldPill.family; font.pixelSize: 11
+              }
+              Rectangle {
+                id: outputButton
+                width: Math.min(154, parent.width * 0.32)
+                height: 30; radius: 15
+                color: Qt.alpha(foldPill.ink, outHover.hovered ? 0.16 : 0.08)
+                Text {
+                  anchors.centerIn: parent
+                  width: parent.width - 20
+                  horizontalAlignment: Text.AlignHCenter
+                  elide: Text.ElideRight
+                  textFormat: Text.PlainText
+                  text: foldPanel.currentSinkLabel + "  ›"
+                  color: foldPill.ink; font.family: foldPill.family; font.pixelSize: 11
+                }
+                HoverHandler { id: outHover }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: foldPanel.viewMode = "media"
+                }
+              }
+            }
+          }
+
           Item {
             anchors.fill: parent
             anchors.leftMargin: 18
             anchors.rightMargin: 18
             anchors.topMargin: 14
             anchors.bottomMargin: 10
-            visible: foldPanel.viewMode === "main"
+            visible: foldPanel.viewMode === "controls"
 
             Column {
               width: parent.width
               spacing: 14
 
-              // 1. One UI Status Header: Animated Origami PrismMark Diamond + Time/Date + Utility Icons
               Item {
                 width: parent.width
                 height: 44
-
-                Row {
-                  anchors.left: parent.left
+                Text {
                   anchors.verticalCenter: parent.verticalCenter
-                  spacing: 11
-
-                  // Exact port of Origami's animated rotating opal PrismMark diamond (app/src/prismmark.cpp)
-                  Canvas {
-                    id: origamiPrism
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 30; height: 30
-                    property real rot: 0.35
-                    property real colorPhase: 0.0
-                    property real sheen: 0.2
-                    property real boost: 0.0
-                    property real flash: 0.0
-                    readonly property bool lightTheme: root.foldLum(root.background) > 0.42
-                    readonly property color outlineColor: foldPill.ink
-
-                    function flap() {
-                      if (root.foldMotion === "off") return
-                      boost = Math.min(4.8, boost + 3.0)
-                      flash = Math.min(1.0, flash + 0.85)
-                      requestPaint()
-                    }
-
-                    Timer {
-                      interval: 33
-                      repeat: true
-                      running: foldPanel.visible && foldPanel.viewMode === "main" &&
-                               (root.foldMotion === "full" || origamiPrism.boost > 0.002 || origamiPrism.flash > 0.002)
-                      onTriggered: {
-                        const dt = 0.033
-                        const full = root.foldMotion === "full"
-                        const base = full ? 0.54 : 0
-                        origamiPrism.rot = (origamiPrism.rot + (base + origamiPrism.boost) * dt) % (2 * Math.PI)
-                        origamiPrism.colorPhase = (origamiPrism.colorPhase + ((full ? 0.13 : 0) + origamiPrism.boost * 0.06) * dt) % 1.0
-                        origamiPrism.sheen = (origamiPrism.sheen + ((full ? 0.26 : 0) + origamiPrism.boost * 0.12) * dt) % 1.0
-                        origamiPrism.boost = origamiPrism.boost > 0.002 ? origamiPrism.boost * Math.exp(-dt * 3.6) : 0
-                        origamiPrism.flash = origamiPrism.flash > 0.002 ? origamiPrism.flash * Math.exp(-dt * 4.2) : 0
-                        origamiPrism.requestPaint()
-                      }
-                    }
-
-                    onOutlineColorChanged: requestPaint()
-                    onVisibleChanged: if (visible) requestPaint()
-
-                    onPaint: {
-                      const ctx = getContext("2d")
-                      ctx.reset()
-                      const kOpal = [
-                        [174, 0.86, 0.72], [198, 0.90, 0.70], [228, 0.86, 0.68], [268, 0.84, 0.70],
-                        [318, 0.86, 0.72], [350, 0.84, 0.76], [38, 0.86, 0.74], [174, 0.86, 0.72]
-                      ]
-                      function opal(t, satScale, lightShift, alpha) {
-                        t = ((t % 1.0) + 1.0) % 1.0
-                        const last = kOpal.length - 1
-                        const pos = t * last
-                        const i = Math.min(Math.floor(pos), last - 1)
-                        const f = pos - i
-                        const a = kOpal[i], b = kOpal[i + 1]
-                        let dh = b[0] - a[0]
-                        if (dh > 180) dh -= 360
-                        if (dh < -180) dh += 360
-                        const h = (((a[0] + dh * f) % 360) + 360) % 360
-                        const sat = Math.max(0.25, Math.min(0.98, (a[1] + (b[1] - a[1]) * f) * satScale))
-                        const l = Math.max(0.26, Math.min(0.94, a[2] + (b[2] - a[2]) * f + lightShift - (lightTheme ? 0.08 : 0)))
-                        return "hsla(" + h.toFixed(1) + "," + (sat * 100).toFixed(1) + "%," + (l * 100).toFixed(1) + "%," + alpha.toFixed(3) + ")"
-                      }
-
-                      const side = Math.min(width, height)
-                      const s = side / 32.0
-                      const step = Math.PI / 3
-                      const r = ((rot % step) + step) % step
-                      const lift = 1 + flash * 0.055
-                      const floatY = Math.sin(rot * 2) * 0.35
-
-                      ctx.save()
-                      ctx.translate(width / 2, height / 2 + floatY * s)
-                      ctx.scale(s * lift, s * lift)
-                      ctx.translate(-16, -16)
-
-                      const cx = 16, crownY = 4.2, midCrownY = 8.4, girdleY = 12.6, midPavY = 19.8, culetY = 28.8
-                      const crownW = 8.6, midCrownW = 11.4, girdleW = 13.8, midPavW = 7.6
-                      const tShift = colorPhase
-
-                      // Soft pearly glow
-                      const glow = ctx.createRadialGradient(cx, 15.5, 2.0, cx, 15.5, 14.8)
-                      glow.addColorStop(0, opal(0.14 + tShift, 1.0, 0.05, 0.24 + flash * 0.16))
-                      glow.addColorStop(0.55, opal(0.56 + tShift, 0.95, -0.04, 0.10))
-                      glow.addColorStop(1, "rgba(0,0,0,0)")
-                      ctx.fillStyle = glow
-                      ctx.fillRect(0, 0, 32, 32)
-
-                      function traceOutline() {
-                        ctx.beginPath()
-                        ctx.moveTo(cx - crownW, crownY)
-                        ctx.lineTo(cx + crownW, crownY)
-                        ctx.lineTo(cx + girdleW, girdleY)
-                        ctx.lineTo(cx, culetY)
-                        ctx.lineTo(cx - girdleW, girdleY)
-                        ctx.closePath()
-                      }
-
-                      ctx.save()
-                      traceOutline()
-                      ctx.clip()
-
-                      function tri(ax, ay, bx, by, cxp, cyp, tA, tB, lit, depth) {
-                        const g = ctx.createLinearGradient(ax, ay, cxp, cyp)
-                        const top = (lit - 0.45) * 0.26 - depth * 0.16 + 0.06 + flash * 0.05
-                        const bottom = (lit - 0.45) * 0.22 - depth * 0.22 - 0.04
-                        g.addColorStop(0, opal(tA, 0.96, top, 0.97))
-                        g.addColorStop(1, opal(tB, 1.0, bottom, 0.97))
-                        ctx.fillStyle = g
-                        ctx.beginPath()
-                        ctx.moveTo(ax, ay)
-                        ctx.lineTo(bx, by)
-                        ctx.lineTo(cxp, cyp)
-                        ctx.closePath()
-                        ctx.fill()
-                      }
-
-                      const creases = []
-                      const ridges = []
-                      const half = Math.PI / 2
-                      for (let k = -2; k <= 2; ++k) {
-                        const raw0 = -half + r + k * step
-                        const raw1 = raw0 + step
-                        if (raw1 <= -half + 0.001 || raw0 >= half - 0.001) continue
-                        const a0 = Math.max(-half, raw0), a1 = Math.min(half, raw1)
-                        const mid = Math.max(-half, Math.min(half, (raw0 + raw1) / 2))
-                        const u0 = Math.sin(a0), u1 = Math.sin(a1), um = Math.sin(mid)
-                        if (raw0 > -half && raw0 < half) ridges.push(raw0)
-                        const t0x = cx + u0 * crownW, t1x = cx + u1 * crownW
-                        const g0x = cx + u0 * girdleW, g1x = cx + u1 * girdleW
-                        const cmx = cx + um * midCrownW, pmx = cx + um * midPavW
-                        const lit = Math.max(0, Math.cos(mid + 0.36))
-                        const litL = Math.max(0, Math.cos(mid + 0.62))
-                        const litR = Math.max(0, Math.cos(mid + 0.08))
-                        const t = (um + 1) * 0.32 + tShift
-                        tri(t0x, crownY, t1x, crownY, cmx, midCrownY, t - 0.06, t + 0.08, Math.min(1, lit + 0.30), 0.0)
-                        tri(t0x, crownY, cmx, midCrownY, g0x, girdleY, t + 0.08, t + 0.24, Math.min(1, litL + 0.14), 0.10)
-                        tri(t1x, crownY, g1x, girdleY, cmx, midCrownY, t + 0.20, t + 0.36, Math.max(0.14, litR), 0.16)
-                        tri(g0x, girdleY, cmx, midCrownY, g1x, girdleY, t + 0.30, t + 0.46, Math.min(1, lit + 0.08), 0.12)
-                        tri(g0x, girdleY, g1x, girdleY, pmx, midPavY, t + 0.12, t + 0.30, Math.min(1, lit + 0.12), 0.16)
-                        tri(g0x, girdleY, pmx, midPavY, cx, culetY, t + 0.34, t + 0.52, Math.max(0.08, litL * 0.72), 0.44)
-                        tri(pmx, midPavY, g1x, girdleY, cx, culetY, t - 0.10, t + 0.14, Math.max(0.12, litR * 0.84), 0.30)
-                        if (Math.cos(mid) > 0.08) {
-                          creases.push([t0x, crownY, cmx, midCrownY], [t1x, crownY, cmx, midCrownY],
-                                       [g0x, girdleY, cmx, midCrownY], [g1x, girdleY, cmx, midCrownY],
-                                       [g0x, girdleY, pmx, midPavY], [g1x, girdleY, pmx, midPavY],
-                                       [pmx, midPavY, cx, culetY])
-                        }
-                      }
-
-                      // Glossy sweeping reflection + secondary streak
-                      const x1 = -12 + sheen * 56
-                      const sweep = ctx.createLinearGradient(x1 - 8.5, 2, x1 + 8.5, 24)
-                      sweep.addColorStop(0, "rgba(255,255,255,0)")
-                      sweep.addColorStop(0.30, opal(0.12 + tShift, 1.0, 0.16, 0.24 + flash * 0.18))
-                      sweep.addColorStop(0.50, "rgba(255,255,255," + Math.min(1, 0.64 + flash * 0.24).toFixed(3) + ")")
-                      sweep.addColorStop(0.70, opal(0.64 + tShift, 1.0, 0.16, 0.22 + flash * 0.16))
-                      sweep.addColorStop(1, "rgba(255,255,255,0)")
-                      ctx.fillStyle = sweep
-                      ctx.fillRect(0, 0, 32, 32)
-
-                      const x2 = -10 + ((sheen + 0.48) % 1.0) * 52
-                      const streak = ctx.createLinearGradient(x2 - 3.6, 3, x2 + 3.6, 22)
-                      streak.addColorStop(0, "rgba(255,255,255,0)")
-                      streak.addColorStop(0.5, "rgba(255,255,255," + (0.34 + flash * 0.18).toFixed(3) + ")")
-                      streak.addColorStop(1, "rgba(255,255,255,0)")
-                      ctx.fillStyle = streak
-                      ctx.fillRect(0, 0, 32, 32)
-
-                      // Facet fold lines
-                      ctx.strokeStyle = lightTheme ? "rgba(255,255,255,0.58)" : "rgba(255,255,255,0.52)"
-                      ctx.lineWidth = 0.68
-                      ctx.lineCap = "round"
-                      ctx.lineJoin = "round"
-                      ctx.beginPath()
-                      ctx.moveTo(cx - girdleW, girdleY)
-                      ctx.lineTo(cx + girdleW, girdleY)
-                      for (let i = 0; i < ridges.length; ++i) {
-                        const u = Math.sin(ridges[i])
-                        ctx.moveTo(cx + u * crownW, crownY)
-                        ctx.lineTo(cx + u * girdleW, girdleY)
-                        ctx.lineTo(cx, culetY)
-                      }
-                      for (let j = 0; j < creases.length; ++j) {
-                        const l = creases[j]
-                        ctx.moveTo(l[0], l[1])
-                        ctx.lineTo(l[2], l[3])
-                      }
-                      ctx.stroke()
-                      ctx.restore()
-
-                      // Crisp outer diamond outline
-                      traceOutline()
-                      ctx.strokeStyle = Qt.alpha(outlineColor, lightTheme ? 0.72 : 0.86)
-                      ctx.lineWidth = 1.25
-                      ctx.lineCap = "round"
-                      ctx.lineJoin = "round"
-                      ctx.stroke()
-
-                      // Ridge star sparkles
-                      for (let i = 0; i < ridges.length; ++i) {
-                        const spark = Math.pow(Math.max(0, Math.cos(ridges[i] + 0.42)), 10.0)
-                        if (spark <= 0.04) continue
-                        const sx = cx + Math.sin(ridges[i]) * girdleW
-                        const sy = girdleY
-                        const arm = (1.6 + 2.4 * spark) * (1 + flash * 0.35)
-                        const waist = arm * 0.23
-                        ctx.fillStyle = "rgba(255,255,255," + Math.min(1, spark * (0.95 + flash * 0.25)).toFixed(3) + ")"
-                        ctx.beginPath()
-                        ctx.moveTo(sx, sy - arm)
-                        ctx.lineTo(sx + waist, sy - waist)
-                        ctx.lineTo(sx + arm, sy)
-                        ctx.lineTo(sx + waist, sy + waist)
-                        ctx.lineTo(sx, sy + arm)
-                        ctx.lineTo(sx - waist, sy + waist)
-                        ctx.lineTo(sx - arm, sy)
-                        ctx.lineTo(sx - waist, sy - waist)
-                        ctx.closePath()
-                        ctx.fill()
-                      }
-                      ctx.restore()
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onEntered: origamiPrism.flap()
-                      onClicked: origamiPrism.flap()
-                    }
+                  text: "‹  Controls"
+                  color: foldPill.ink
+                  font.pixelSize: 15
+                  MouseArea {
+                    anchors.fill: parent
+                    anchors.margins: -8
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: foldPanel.viewMode = "main"
                   }
-
-                  Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 0
-                    property date now: new Date()
-                    Timer { interval: 1000; repeat: true; running: foldPanel.visible; onTriggered: parent.now = new Date() }
-                    Text {
-                      text: Qt.formatTime(parent.now, root.foldClock24h ? "hh:mm" : "h:mm ap")
-                      color: foldPill.ink
-                      font.family: foldPill.family
-                      font.pixelSize: 21
-                      font.weight: Font.Bold
-                    }
-                    Text {
-                      text: Qt.formatDate(parent.now, "dddd, d MMM")
-                      color: Qt.alpha(foldPill.ink, 0.68)
-                      font.family: foldPill.family
-                      font.pixelSize: 11
-                      font.weight: Font.Medium
+                }
+                // Per-monitor Workspace Pills (displays 1..10 slot on every monitor, never 11..20)
+                Row {
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: 7
+                  Repeater {
+                    model: foldPill.monitorWorkspaces
+                    delegate: Rectangle {
+                      required property var modelData
+                      readonly property bool active: modelData.id === foldPill.activeWsId
+                      anchors.verticalCenter: parent.verticalCenter
+                      height: active ? 18 : 7
+                      width: active ? Math.max(20, wsTxt.implicitWidth + 10) : 7
+                      radius: height / 2
+                      color: active ? foldPill.accent : Qt.alpha(foldPill.ink, wsHover.hovered ? 0.65 : 0.30)
+                      Behavior on width { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                      Behavior on height { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+                      Behavior on color { ColorAnimation { duration: 150 } }
+                      Text {
+                        id: wsTxt
+                        anchors.centerIn: parent
+                        visible: parent.active
+                        text: foldPill.wsSlotLabel(modelData)
+                        textFormat: Text.PlainText
+                        color: foldPill.onAccent
+                        font.family: foldPill.family
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                      }
+                      HoverHandler { id: wsHover }
+                      MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -3
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: Hyprland.dispatch("workspace " + modelData.id)
+                      }
                     }
                   }
                 }
-
-                // Minimal One UI borderless header icon buttons
                 Row {
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
@@ -638,7 +612,6 @@
 
                   Repeater {
                     model: [
-                      { icon: "󰏘", tip: "Themes", act: "themes" },
                       { icon: "󰕮", tip: "Widgets", act: "widgets" },
                       { icon: "⚙", tip: "Settings", act: "settings" }
                     ]
@@ -658,9 +631,7 @@
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                          if (modelData.act === "themes") {
-                            foldPanel.viewMode = "themes"
-                          } else if (modelData.act === "widgets") {
+                          if (modelData.act === "widgets") {
                             foldPanel.closePanel()
                             foldPill.foldWidgetMode = true
                             barWindow.foldRevealed = true
@@ -674,20 +645,17 @@
                   }
                 }
               }
-
-              // 2. Signature Samsung One UI Circular Quick Settings Tiles (live synced!)
               Row {
                 width: parent.width
                 Repeater {
                   model: [
-                    { icon: foldPill.muted ? "󰖁" : "󰕾", label: foldPill.muted ? "Muted" : "Sound", active: !foldPill.muted, act: "mute" },
                     { icon: "󰔎", label: "Night Light", active: root.foldNightlightOn, act: "nightlight" },
                     { icon: "", label: "Stay Awake", active: root.foldStayAwake, act: "idle" },
                     { icon: "󰂛", label: "Do Not Disturb", active: root.foldDnd, act: "dnd" }
                   ]
                   delegate: Item {
                     required property var modelData
-                    width: parent.width / 4
+                    width: parent.width / 3
                     height: 68
 
                     Column {
@@ -717,10 +685,7 @@
                           anchors.fill: parent
                           cursorShape: Qt.PointingHandCursor
                           onClicked: {
-                            if (modelData.act === "mute") {
-                              if (root.foldSink && root.foldSink.audio)
-                                root.foldSink.audio.muted = !root.foldSink.audio.muted
-                            } else if (modelData.act === "nightlight") {
+                            if (modelData.act === "nightlight") {
                               root.foldToggleNightlight()
                             } else if (modelData.act === "idle") {
                               root.foldToggleIdle()
@@ -747,259 +712,6 @@
                 }
               }
 
-              // 3. One UI Thick Full-Pill Volume Slider + Media Output Switcher Pill
-              Column {
-                width: parent.width
-                spacing: 8
-
-                // Signature One UI full-pill slider (track & fill share radius = height/2, icon inside)
-                Item {
-                  width: parent.width
-                  height: 36
-
-                  Rectangle {
-                    id: volPillTrack
-                    anchors.fill: parent
-                    radius: height / 2
-                    color: Qt.alpha(foldPill.ink, 0.12)
-                    clip: true
-
-                    readonly property real ratio: foldPill.muted || foldPill.level < 0
-                        ? 0 : Math.min(1, Math.max(0, foldPill.level / 100.0))
-
-                    Rectangle {
-                      anchors.left: parent.left
-                      anchors.top: parent.top
-                      anchors.bottom: parent.bottom
-                      width: Math.max(parent.ratio > 0.01 ? parent.height : 0, parent.width * parent.ratio)
-                      radius: height / 2
-                      color: foldPill.accent
-                      Behavior on width { NumberAnimation { duration: 65 } }
-                    }
-
-                    Text {
-                      anchors.left: parent.left
-                      anchors.leftMargin: 13
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: foldPill.muted ? "󰖁" : (foldPill.level > 50 ? "󰕾" : "󰖀")
-                      color: volPillTrack.ratio > 0.06 ? foldPill.onAccent : foldPill.ink
-                      font.pixelSize: 15
-                    }
-
-                    Text {
-                      anchors.right: parent.right
-                      anchors.rightMargin: 14
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: foldPill.muted ? "Muted" : (foldPill.level >= 0 ? foldPill.level + "%" : "—")
-                      color: volPillTrack.ratio > 0.86 ? foldPill.onAccent : foldPill.ink
-                      font.family: foldPill.family
-                      font.pixelSize: 12
-                      font.weight: Font.Bold
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      function setFromX(mx) {
-                        if (!root.foldSink || !root.foldSink.audio) return
-                        const r = Math.max(0, Math.min(1, mx / Math.max(1, width)))
-                        root.foldSink.audio.muted = false
-                        root.foldSink.audio.volume = r
-                      }
-                      onPressed: (mouse) => setFromX(mouse.x)
-                      onPositionChanged: (mouse) => { if (pressed) setFromX(mouse.x) }
-                      onWheel: (wheel) => {
-                        if (!root.foldSink || !root.foldSink.audio) return
-                        const step = wheel.angleDelta.y > 0 ? 0.05 : -0.05
-                        root.foldSink.audio.volume = Math.max(0, Math.min(1.5, root.foldSink.audio.volume + step))
-                      }
-                    }
-                  }
-                }
-
-                // One UI "Media output" tonal pill -> opens inline Audio Output & Player Picker
-                Rectangle {
-                  width: parent.width
-                  height: 30
-                  radius: 15
-                  color: Qt.alpha(foldPill.ink, outHover.hovered ? 0.14 : 0.07)
-                  Behavior on color { ColorAnimation { duration: 120 } }
-
-                  Row {
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 7
-
-                    Text {
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: "󰓃"
-                      color: foldPill.accent
-                      font.pixelSize: 13
-                    }
-                    Text {
-                      anchors.verticalCenter: parent.verticalCenter
-                      width: parent.width - 54
-                      elide: Text.ElideRight
-                      text: "Media output  ·  " + foldPanel.currentSinkLabel
-                      textFormat: Text.PlainText
-                      color: Qt.alpha(foldPill.ink, 0.86)
-                      font.family: foldPill.family
-                      font.pixelSize: 11
-                      font.weight: Font.Medium
-                    }
-                    Text {
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: "›"
-                      color: Qt.alpha(foldPill.ink, 0.58)
-                      font.pixelSize: 14
-                      font.weight: Font.Bold
-                    }
-                  }
-                  HoverHandler { id: outHover }
-                  MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: foldPanel.viewMode = "media"
-                  }
-                }
-              }
-
-              // 4. Borderless Tonal Now Playing Strip (Album art corners strictly follow frames.rounding!)
-              Rectangle {
-                width: parent.width
-                height: 70
-                radius: 18
-                color: Qt.alpha(foldPill.ink, 0.07)
-
-                Row {
-                  anchors.fill: parent
-                  anchors.margins: 9
-                  spacing: 12
-
-                  // Album Art with true MultiEffect rounded-corner mask following frames.rounding
-                  Item {
-                    id: panelArtWrap
-                    width: 52; height: 52
-                    readonly property int artRad: Math.min(26, Math.max(0, root.foldRounding))
-
-                    Rectangle {
-                      id: panelArtMask
-                      anchors.fill: parent
-                      radius: panelArtWrap.artRad
-                      color: "white"
-                      visible: false
-                      layer.enabled: true
-                      layer.smooth: true
-                    }
-
-                    Item {
-                      anchors.fill: parent
-                      layer.enabled: true
-                      layer.smooth: true
-                      layer.effect: MultiEffect {
-                        maskEnabled: true
-                        maskSource: panelArtMask
-                        maskThresholdMin: 0.3
-                        maskSpreadAtMin: 0.3
-                      }
-                      Rectangle {
-                        anchors.fill: parent
-                        color: Qt.alpha(foldPill.accent, 0.22)
-                      }
-                      Image {
-                        anchors.fill: parent
-                        source: foldPill.artUrl
-                        fillMode: Image.PreserveAspectCrop
-                        visible: status === Image.Ready
-                      }
-                      Text {
-                        anchors.centerIn: parent
-                        visible: foldPill.artUrl === ""
-                        text: "♪"
-                        color: foldPill.ink
-                        font.pixelSize: 20
-                      }
-                    }
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: foldPanel.viewMode = "media"
-                    }
-                  }
-
-                  Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(80, parent.width - 52 - 108 - 24)
-                    spacing: 2
-                    Text {
-                      width: parent.width
-                      text: foldPill.trackTitle !== "" ? foldPill.trackTitle : "Nothing playing"
-                      textFormat: Text.PlainText
-                      elide: Text.ElideRight
-                      color: foldPill.ink
-                      font.family: foldPill.family
-                      font.pixelSize: 13
-                      font.weight: Font.DemiBold
-                    }
-                    Text {
-                      width: parent.width
-                      text: foldPill.trackArtist !== "" ? foldPill.trackArtist : "Tap Media output to switch devices"
-                      textFormat: Text.PlainText
-                      elide: Text.ElideRight
-                      color: Qt.alpha(foldPill.ink, 0.66)
-                      font.family: foldPill.family
-                      font.pixelSize: 11
-                    }
-                  }
-
-                  Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4
-                    Repeater {
-                      model: [
-                        { icon: "⏮", act: "prev", primary: false },
-                        { icon: foldPill.playing ? "⏸" : "▶", act: "toggle", primary: true },
-                        { icon: "⏭", act: "next", primary: false }
-                      ]
-                      delegate: Rectangle {
-                        required property var modelData
-                        width: modelData.primary ? 34 : 30
-                        height: width
-                        radius: width / 2
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: modelData.primary
-                            ? foldPill.accent
-                            : Qt.alpha(foldPill.ink, mHover.hovered ? 0.18 : 0.0)
-                        Behavior on color { ColorAnimation { duration: 110 } }
-                        Text {
-                          anchors.centerIn: parent
-                          text: modelData.icon
-                          color: modelData.primary ? foldPill.onAccent : foldPill.ink
-                          font.pixelSize: modelData.primary ? 13 : 12
-                        }
-                        HoverHandler { id: mHover }
-                        MouseArea {
-                          anchors.fill: parent
-                          cursorShape: Qt.PointingHandCursor
-                          onClicked: {
-                            if (!foldPill.player) return
-                            if (modelData.act === "toggle" && typeof foldPill.player.togglePlaying === "function")
-                              foldPill.player.togglePlaying()
-                            else if (modelData.act === "prev" && typeof foldPill.player.previous === "function")
-                              foldPill.player.previous()
-                            else if (modelData.act === "next" && typeof foldPill.player.next === "function")
-                              foldPill.player.next()
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-
-              // 5. Borderless One UI Quick Action Pill Strip
               Row {
                 width: parent.width
                 spacing: 8
@@ -1050,25 +762,6 @@
                     }
                   }
                 }
-              }
-            }
-
-            // One UI bottom pull-up collapse handle
-            Item {
-              width: 72; height: 14
-              anchors.horizontalCenter: parent.horizontalCenter
-              anchors.bottom: parent.bottom
-              Rectangle {
-                anchors.centerIn: parent
-                width: 38; height: 4; radius: 2
-                color: Qt.alpha(foldPill.ink, handleHover.hovered ? 0.55 : 0.28)
-                Behavior on color { ColorAnimation { duration: 120 } }
-              }
-              HoverHandler { id: handleHover }
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: foldPanel.closePanel()
               }
             }
           }
@@ -1575,7 +1268,7 @@
                         color: modelData.active ? foldPill.accent : Qt.alpha(foldPill.ink, 0.11)
                         Text {
                           anchors.centerIn: parent
-                          text: modelData.playing ? "▶" : "♪"
+                          text: modelData.playing ? "󰐊" : "♪"
                           color: modelData.active ? foldPill.onAccent : foldPill.ink
                           font.pixelSize: 12
                         }

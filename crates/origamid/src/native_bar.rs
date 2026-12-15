@@ -8,7 +8,7 @@ use crate::{
 use serde_json::{json, Map, Value};
 use std::{fs, path::Path};
 
-pub const REVISION: &str = "0.8.0";
+pub const REVISION: &str = "0.8.2";
 
 pub fn revision_fingerprint() -> String {
     let upstream = fs::read_to_string("/usr/share/omarchy/shell/plugins/bar/Bar.qml").unwrap_or_default();
@@ -61,7 +61,6 @@ const SETTINGS: &str = r##"
   property int foldRounding: __FOLD_ROUNDING__
   property string foldMotion: __FOLD_MOTION__
   property real foldIslandOffset: __FOLD_ISLAND_OFFSET__
-  property int foldIslandCurve: __FOLD_ISLAND_CURVE__
   property int foldIslandRadius: __FOLD_ISLAND_RADIUS__
   property string foldIslandAction: __FOLD_ISLAND_ACTION__
   property bool foldClock24h: __FOLD_CLOCK24H__
@@ -92,92 +91,6 @@ const SETTINGS: &str = r##"
     if (ratio >= minRatio) return fg
     return lb > 0.40 ? "#0d1017" : "#f8fafc"
   }
-  // Unified Noctalia-style single-path S-curve Notch/Island renderer (zero separate edge seams).
-  function foldDrawNotch(ctx, edge, bodyW, bodyH, curvePx, outerR, fillColor, liquidGlass, highlights) {
-    ctx.reset()
-    const horiz = (edge === "top" || edge === "bottom")
-    const c = Math.max(0, Math.min(curvePx, horiz ? Math.floor(bodyW * 0.45) : Math.floor(bodyH * 0.45)))
-    const r = Math.max(0, Math.min(outerR, horiz ? Math.min(bodyH - 1, bodyW / 2) : Math.min(bodyW - 1, bodyH / 2)))
-    const sc = horiz ? Math.min(c, Math.max(0, bodyH - r)) : Math.min(c, Math.max(0, bodyW - r))
-
-    function traceOpen() {
-      ctx.beginPath()
-      if (edge === "top") {
-        ctx.moveTo(0, 0)
-        if (c > 0 && sc > 0) ctx.bezierCurveTo(c * 0.58, 0, c, sc * 0.42, c, sc)
-        else ctx.lineTo(c, 0)
-        ctx.lineTo(c, bodyH - r)
-        if (r > 0) ctx.quadraticCurveTo(c, bodyH, c + r, bodyH)
-        ctx.lineTo(c + bodyW - r, bodyH)
-        if (r > 0) ctx.quadraticCurveTo(c + bodyW, bodyH, c + bodyW, bodyH - r)
-        ctx.lineTo(c + bodyW, sc)
-        if (c > 0 && sc > 0) ctx.bezierCurveTo(c + bodyW, sc * 0.42, c + bodyW + c * 0.42, 0, bodyW + 2 * c, 0)
-        else ctx.lineTo(bodyW + 2 * c, 0)
-      } else if (edge === "bottom") {
-        ctx.moveTo(0, bodyH)
-        if (c > 0 && sc > 0) ctx.bezierCurveTo(c * 0.58, bodyH, c, bodyH - sc * 0.42, c, bodyH - sc)
-        else ctx.lineTo(c, bodyH)
-        ctx.lineTo(c, r)
-        if (r > 0) ctx.quadraticCurveTo(c, 0, c + r, 0)
-        ctx.lineTo(c + bodyW - r, 0)
-        if (r > 0) ctx.quadraticCurveTo(c + bodyW, 0, c + bodyW, r)
-        ctx.lineTo(c + bodyW, bodyH - sc)
-        if (c > 0 && sc > 0) ctx.bezierCurveTo(c + bodyW, bodyH - sc * 0.42, c + bodyW + c * 0.42, bodyH, bodyW + 2 * c, bodyH)
-        else ctx.lineTo(bodyW + 2 * c, bodyH)
-      } else if (edge === "left") {
-        ctx.moveTo(0, 0)
-        if (c > 0 && sc > 0) ctx.bezierCurveTo(0, c * 0.58, sc * 0.42, c, sc, c)
-        else ctx.lineTo(0, c)
-        ctx.lineTo(bodyW - r, c)
-        if (r > 0) ctx.quadraticCurveTo(bodyW, c, bodyW, c + r)
-        ctx.lineTo(bodyW, c + bodyH - r)
-        if (r > 0) ctx.quadraticCurveTo(bodyW, c + bodyH, bodyW - r, c + bodyH)
-        ctx.lineTo(sc, c + bodyH)
-        if (c > 0 && sc > 0) ctx.bezierCurveTo(sc * 0.42, c + bodyH, 0, c + bodyH + c * 0.42, 0, bodyH + 2 * c)
-        else ctx.lineTo(0, bodyH + 2 * c)
-      } else {
-        ctx.moveTo(bodyW, 0)
-        if (c > 0 && sc > 0) ctx.bezierCurveTo(bodyW, c * 0.58, bodyW - sc * 0.42, c, bodyW - sc, c)
-        else ctx.lineTo(bodyW, c)
-        ctx.lineTo(r, c)
-        if (r > 0) ctx.quadraticCurveTo(0, c, 0, c + r)
-        ctx.lineTo(0, c + bodyH - r)
-        if (r > 0) ctx.quadraticCurveTo(0, c + bodyH, r, c + bodyH)
-        ctx.lineTo(bodyW - sc, c + bodyH)
-        if (c > 0 && sc > 0) ctx.bezierCurveTo(bodyW - sc * 0.42, c + bodyH, bodyW, c + bodyH + c * 0.42, bodyW, bodyH + 2 * c)
-        else ctx.lineTo(bodyW, bodyH + 2 * c)
-      }
-    }
-
-    // 1. Unified closed fill + optional clipped Liquid Glass sheen
-    ctx.save()
-    traceOpen()
-    ctx.closePath()
-    ctx.fillStyle = fillColor
-    ctx.fill()
-    if (liquidGlass) {
-      ctx.clip()
-      const grad = horiz
-          ? ctx.createLinearGradient(0, edge === "top" ? 0 : bodyH, 0, edge === "top" ? bodyH : 0)
-          : ctx.createLinearGradient(edge === "left" ? 0 : bodyW, 0, edge === "left" ? bodyW : 0, 0)
-      grad.addColorStop(0.0, "rgba(255,255,255," + (0.06 + 0.07 * highlights).toFixed(3) + ")")
-      grad.addColorStop(0.45, "rgba(255,255,255,0)")
-      grad.addColorStop(1.0, "rgba(255,255,255," + (0.04 * highlights).toFixed(3) + ")")
-      ctx.fillStyle = grad
-      ctx.fillRect(0, 0, horiz ? bodyW + 2 * c : bodyW, horiz ? bodyH : bodyH + 2 * c)
-    }
-    ctx.restore()
-
-    // 2. Single continuous hairline stroke along ONLY the outer curve (never along bezel, never vertical seams)
-    if (liquidGlass) {
-      ctx.save()
-      traceOpen()
-      ctx.strokeStyle = "rgba(255,255,255," + (0.14 + 0.20 * highlights).toFixed(3) + ")"
-      ctx.lineWidth = 1.0
-      ctx.stroke()
-      ctx.restore()
-    }
-  }
   FileView {
     id: foldSettingsFile
     path: (Quickshell.env("XDG_CONFIG_HOME") || root.home + "/.config") + "/origami/settings.json"
@@ -197,7 +110,6 @@ const SETTINGS: &str = r##"
         root.foldRounding = typeof settings["frames.rounding"] === "number" ? Math.max(0, Math.min(30, Math.round(settings["frames.rounding"]))) : 0
         root.foldMotion = typeof settings["interface.motion"] === "string" ? settings["interface.motion"] : "full"
         root.foldIslandOffset = typeof settings["bar.islandOffset"] === "number" ? Math.max(0.0, Math.min(1.0, settings["bar.islandOffset"] / 100.0)) : 0.5
-        root.foldIslandCurve = typeof settings["bar.islandCurve"] === "number" ? Math.max(0, Math.min(36, Math.round(settings["bar.islandCurve"]))) : 16
         root.foldIslandRadius = typeof settings["bar.islandRadius"] === "number" ? Math.max(0, Math.min(32, Math.round(settings["bar.islandRadius"]))) : 16
         root.foldIslandAction = typeof settings["bar.islandAction"] === "string" ? settings["bar.islandAction"] : "click"
         root.foldClock24h = settings["bar.clock24h"] !== false
@@ -236,8 +148,7 @@ const REVEAL: &str = r#"
     }
     Timer { id: foldDelay; interval: 420; onTriggered: barWindow.foldRevealed = barWindow.foldHeld }
     HoverHandler { id: foldHover; parent: barStrip; blocking: false }
-    // Omagami Notch Island is flush to the screen edge (edgeGap = 0); Floating uses foldGap.
-    readonly property int foldEdgeGap: root.foldShape === "floating" ? root.foldGap : 0
+    readonly property int foldEdgeGap: root.foldShape === "floating" || root.foldShape === "island" ? root.foldGap : 0
     readonly property real foldSlideTarget: root.barHidden ? -(surfaceThickness + foldEdgeGap) :
         root.foldHide && !foldRevealed && !(foldPill.island && foldPill.showingActivity) ? 4 - surfaceThickness : 0
     property real foldSlide: foldSlideTarget
@@ -430,7 +341,6 @@ fn baked_settings(s: &Map<String, Value>) -> String {
         .filter(|v| matches!(*v, "full" | "reduced" | "off"))
         .unwrap_or("full");
     let island_offset = (s.get("bar.islandOffset").and_then(Value::as_f64).unwrap_or(50.0) / 100.0).clamp(0.0, 1.0);
-    let island_curve = s.get("bar.islandCurve").and_then(Value::as_i64).unwrap_or(16).clamp(0, 36);
     let island_radius = s.get("bar.islandRadius").and_then(Value::as_i64).unwrap_or(16).clamp(0, 32);
     let island_action = s
         .get("bar.islandAction")
@@ -458,7 +368,6 @@ fn baked_settings(s: &Map<String, Value>) -> String {
         .replace("__FOLD_ROUNDING__", &rounding.to_string())
         .replace("__FOLD_MOTION__", &format!("\"{motion}\""))
         .replace("__FOLD_ISLAND_OFFSET__", &format!("{island_offset:.3}"))
-        .replace("__FOLD_ISLAND_CURVE__", &island_curve.to_string())
         .replace("__FOLD_ISLAND_RADIUS__", &island_radius.to_string())
         .replace("__FOLD_ISLAND_ACTION__", &format!("\"{island_action}\""))
         .replace("__FOLD_CLOCK24H__", if clock24h { "true" } else { "false" })
@@ -498,10 +407,10 @@ fn style(source: &str, settings: &Map<String, Value>) -> String {
         readonly property bool floating: root.foldShape === "floating"
         readonly property real room: Math.max(0, foldPill.extent - foldPill.nav - 16 - (foldPill.overflow ? foldPill.nav : 0))
         readonly property real travel: Math.max(0, foldPill.contentLength + 16 - room)
-        width: folded && !root.vertical ? room : (floating && !root.vertical ? Math.max(0, foldBgRect.width - 12) : parent.width)
-        height: folded && root.vertical ? room : (floating && root.vertical ? Math.max(0, foldBgRect.height - 12) : parent.height)
-        x: folded && !root.vertical ? foldPill.x + foldPill.nav + 6 : (floating && !root.vertical ? foldBgRect.x + 6 : 0)
-        y: folded && root.vertical ? foldPill.y + foldPill.nav + 6 : (floating && root.vertical ? foldBgRect.y + 6 : 0)
+        width: folded && !root.vertical ? room : (floating && !root.vertical ? Math.max(0, foldBgRect.width - 2 * foldBgRect.endInset) : parent.width)
+        height: folded && root.vertical ? room : (floating && root.vertical ? Math.max(0, foldBgRect.height - 2 * foldBgRect.endInset) : parent.height)
+        x: folded && !root.vertical ? foldPill.x + foldPill.nav + 6 : (floating && !root.vertical ? foldBgRect.x + foldBgRect.endInset : 0)
+        y: folded && root.vertical ? foldPill.y + foldPill.nav + 6 : (floating && root.vertical ? foldBgRect.y + foldBgRect.endInset : 0)
         clip: folded || floating
         sourceComponent: root.vertical ? verticalBar : horizontalBar"#, 1)
         .replacen(loader, &format!(r#"{loader}
@@ -520,7 +429,7 @@ fn style(source: &str, settings: &Map<String, Value>) -> String {
         .replacen("id: barWindow\n", &format!("id: barWindow\n{REVEAL}"), 1)
         .replace(
             "exclusiveZone: surfaceThickness",
-            "exclusiveZone: root.foldResizing ? foldFrozenReserve : (root.foldHide ? 0 : surfaceThickness + (root.foldShape === \"floating\" ? root.foldGap : 0))",
+            "exclusiveZone: root.foldResizing ? foldFrozenReserve : (root.foldHide ? 0 : surfaceThickness + foldEdgeGap)",
         )
         .replace(
             "root.barHidden && barWindow.surfaceEdge",
@@ -576,7 +485,7 @@ fn style(source: &str, settings: &Map<String, Value>) -> String {
     qml = qml.replacen(
         fill,
         r##"id: foldBgRect
-        readonly property real floatMargin: !root.vertical && root.foldShape === "floating" ? root.foldGap : 0
+        readonly property int endInset: Math.min(12, Math.round(barWindow.thickness * 0.35), Math.max(0, Math.floor((floatSpan - 220) / 2)))
         readonly property real floatSpan: root.foldShape === "floating"
             ? Math.max(Math.min((root.vertical ? parent.height : parent.width) - root.foldGap * 2, 220),
                        Math.round(((root.vertical ? parent.height : parent.width) - root.foldGap * 2) * barWindow.foldWidthRatio))
@@ -585,11 +494,11 @@ fn style(source: &str, settings: &Map<String, Value>) -> String {
         y: root.vertical ? (root.foldShape === "floating" ? Math.round((parent.height - floatSpan) / 2) : 0) : 0
         width: root.vertical ? parent.width : floatSpan
         height: root.vertical ? floatSpan : parent.height
-        color: root.transparent ? "transparent" : (root.foldGlass ? Qt.alpha(root.background, root.foldGlassStyle === "liquid" ? Math.max(0.24, root.foldGlassOpacity * 0.58) : root.foldGlassStyle === "clear" ? Math.max(0.18, root.foldGlassOpacity * 0.44) : root.foldGlassOpacity) : (root.glassy ? root.glassBackground : root.background))
+        color: root.transparent ? "transparent" : (root.foldGlass ? Qt.alpha(root.background, root.foldGlassStyle === "liquid" ? Math.max(0.24, root.foldGlassOpacity * (root.foldShape === "floating" ? 0.86 : 0.58)) : root.foldGlassStyle === "clear" ? Math.max(0.18, root.foldGlassOpacity * 0.44) : root.foldGlassOpacity) : (root.glassy ? root.glassBackground : root.background))
         visible: root.foldShape !== "island"
         radius: root.foldShape === "floating" ? Math.round((barWindow.thickness / 2) * (root.foldRoundness / 100.0)) : 0
         border.width: root.foldShape === "floating" && !root.transparent ? 1 : 0
-        border.color: root.foldGlass && root.foldGlassStyle === "liquid" ? Qt.alpha("#ffffff", 0.24 + 0.34 * root.foldHighlights) : Qt.alpha(root.barForeground, 0.25)"##,
+        border.color: root.foldGlass && root.foldGlassStyle === "liquid" ? Qt.alpha(root.barForeground, 0.05 + 0.12 * root.foldHighlights) : Qt.alpha(root.barForeground, 0.12)"##,
         1,
     );
     // Keep the Quake console fill aligned with floating/island geometry so it never bleeds a square strip.

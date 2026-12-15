@@ -360,7 +360,7 @@ impl ThemeSources {
     fn check_archive(&self, id: &str) -> Result<()> {
         let archived = self.desktop.archive_dir().join(id);
         if archived.try_exists().at(&archived)? {
-            return fail(format!("restore {id} from your archived themes first"));
+            return fail(format!("restore {id} from your deleted themes first"));
         }
         Ok(())
     }

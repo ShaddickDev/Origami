@@ -219,7 +219,7 @@ public:
     virtual void readThemeDraft(const QString &id, std::function<void(const ThemeDraft &, const QString &error)> done);
     virtual void saveCustomTheme(const ThemeDraft &draft, bool apply);
     virtual void makeThemeFromFiles(const QString &name, const QStringList &files, bool light, bool putOn);
-    virtual void setThemeArchived(const QString &, bool) { emit archiveFinished(tr("Archive unavailable.")); }
+    virtual void setThemeArchived(const QString &, bool) { emit archiveFinished(tr("Theme deletion or restoration unavailable.")); }
     virtual void forkTheme(const QString &sourceId, const QString &newName);
     virtual void deleteUserTheme(const QString &id, std::function<void(bool ok, const QString &error)> done);
     virtual void extractPalette(const QString &image, bool light, const QString &scheme, int sourceIndex);

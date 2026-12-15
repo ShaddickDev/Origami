@@ -10,6 +10,7 @@
 
 class OrigamiClient;
 class PrismMark;
+class LocalChat;
 
 // Spotlight's panel, after the launchers people already know by heart: a
 // search bar (with the kind being searched as a pill at its end), results
@@ -87,6 +88,7 @@ private:
     OrigamiClient *m_client;
     Runner *m_runner;
     QLineEdit *m_field;
+    LocalChat *m_chat;
     PrismMark *m_mark;
     QList<Hit> m_hits;
     QList<Entry> m_entries;
