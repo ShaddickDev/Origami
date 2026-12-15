@@ -78,6 +78,9 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     m_toast = new Toast(this);
     m_help = new HelpOverlay(this);
     connect(m_settings, &Settings::changed, this, [this](const QString &key) {
+        // Repaint translucent surfaces without repolishing every widget.
+        if (key == "glass.opacity" || key == "glass.tint" || key == "glass.highlights")
+            update();
         if (!m_quiet) {
             m_themeBefore.clear();
             m_toast->say(m_settings->describe(key), [this] { undo(); });

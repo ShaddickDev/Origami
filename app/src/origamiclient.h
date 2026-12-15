@@ -376,6 +376,7 @@ public:
     // Installs a module Origami ships and turns it on, or removes one.
     virtual void setModule(const QString &id, bool on) = 0;
     // Asks origamid to bring modules in line with the saved settings.
+    virtual void previewGlass(const QString &, int) {}
     virtual void syncModules() {}
 
 signals:
@@ -616,6 +617,7 @@ public:
     void shellLeftovers(const QString &id, std::function<void(QStringList)> done) override;
     void changePackages(const QStringList &packages, bool install) override;
     void setModule(const QString &id, bool on) override;
+    void previewGlass(const QString &key, int value) override;
     void syncModules() override;
     void refreshManagedApps() override;
     void bulkRemoveApps(const QList<ManagedApp> &items) override;
@@ -645,6 +647,9 @@ private:
     void refreshWallhavenAccount();
 
     QDBusServiceWatcher m_watcher;
+    QString m_previewKey;
+    int m_previewValue = 0;
+    bool m_previewInFlight = false;
     bool m_syncInFlight = false;
     bool m_syncPending = false;
     quint64 m_stateGen = 0;
@@ -671,6 +676,9 @@ public:
     void moveWindow(const QString &window, const QString &workspace) override;
     void setTheme(const QString &id) override;
     void setModule(const QString &id, bool on) override;
+    void previewGlass(const QString &key, int value) override {
+        calls << QString("previewGlass %1 %2").arg(key).arg(value);
+    }
     void syncModules() override { calls << "syncModules"; }
     void setDisplay(const QString &name, const QString &what, const QString &value) override;
     void arrangeDisplays(const QString &layout) override;

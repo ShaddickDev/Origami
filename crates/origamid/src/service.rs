@@ -1098,6 +1098,14 @@ impl ModulesService {
         Ok(report)
     }
 
+    async fn preview_glass(&self, key: String, value: i32) -> fdo::Result<()> {
+        modules_async(move |o| {
+            o.preview_glass(&key, value);
+            Ok(())
+        })
+        .await
+    }
+
     async fn sync(
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,

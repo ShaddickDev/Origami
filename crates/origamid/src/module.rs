@@ -343,6 +343,22 @@ impl Manifest {
     }
 }
 
+// Fingerprint and write from the same snapshot even when another slider
+// update replaces settings.json while a sync is in progress.
+struct RenderInputs {
+    settings: serde_json::Map<String, Value>,
+    found: Option<crate::hypr::Found>,
+}
+
+impl RenderInputs {
+    fn new(ctx: &Ctx) -> Self {
+        Self {
+            settings: read_settings(ctx),
+            found: None,
+        }
+    }
+}
+
 /// Origami's settings, as the app saved them.
 fn read_settings(ctx: &Ctx) -> serde_json::Map<String, Value> {
     fsx::read_opt(&ctx.config.join("settings.json"))
@@ -721,8 +737,9 @@ impl Origami {
         let m = Manifest::load(&dir)?;
         m.validate(&dir, &self.ctx)?;
         let mut report = Vec::new();
-        let on = self.settings_on(&m);
-        if let Err(e) = self.apply(&m, &dir, &on, &mut report) {
+        let mut inputs = RenderInputs::new(&self.ctx);
+        let on = self.settings_on(&m, &mut inputs);
+        if let Err(e) = self.apply(&m, &dir, &on, &mut inputs, &mut report) {
             let _ = self.store.undo_module(id, false);
             return fail(format!(
                 "{id} could not be turned on, and nothing was changed: {e}"
@@ -735,24 +752,30 @@ impl Origami {
         Ok(report)
     }
 
-    fn settings(&self) -> serde_json::Map<String, Value> {
-        read_settings(&self.ctx)
+    pub fn preview_glass(&self, key: &str, value: i32) {
+        if !self
+            .modules()
+            .iter()
+            .any(|m| m.enabled && m.id == "origami.glass")
+            || compositor::detect() != Compositor::Hyprland
+        {
+            return;
+        }
+        let light = crate::desktop::Desktop::from_env().current_theme_light();
+        if let Some(lua) = crate::hypr::glass_preview(read_settings(&self.ctx), key, value, light) {
+            crate::desktop::run_quiet("hyprctl", &["eval", &lua]);
+        }
     }
 
     /// The `when` settings of a module that are on now, and a fingerprint of
     /// each Hyprland file it would write (`hyprland:NAME:HASH`), so a change
     /// to a gap or a blur applies the module again.
-    fn settings_on(&self, m: &Manifest) -> BTreeSet<String> {
-        let mut found = None;
-        self.settings_on_with(m, &mut found)
-    }
-
-    fn settings_on_with(
+    fn settings_on(
         &self,
         m: &Manifest,
-        cached_found: &mut Option<crate::hypr::Found>,
+        inputs: &mut RenderInputs,
     ) -> BTreeSet<String> {
-        let saved = self.settings();
+        let saved = &inputs.settings;
         let keys = m
             .files
             .iter()
@@ -762,7 +785,7 @@ impl Origami {
             .chain(m.blocks.iter().map(|b| &b.only))
             .chain(m.generated.iter().map(|g| &g.only))
             .filter_map(|c| c.when.clone());
-        let mut on: BTreeSet<String> = keys.filter(|k| holds(k, &saved, &m.defaults)).collect();
+        let mut on: BTreeSet<String> = keys.filter(|k| holds(k, saved, &m.defaults)).collect();
         if m.id == "origami.bar" && self.session.omarchy {
             let edge = saved
                 .get("bar.position")
@@ -780,7 +803,7 @@ impl Origami {
             .iter()
             .filter(|g| Self::applies(self.session, &g.only, &on))
             .map(|g| {
-                let text = g.generator.render(&saved, &self.ctx.home);
+                let text = g.generator.render(saved, &self.ctx.home);
                 format!(
                     "generated:{}:{}",
                     g.generator.name(),
@@ -794,7 +817,7 @@ impl Origami {
             .iter()
             .filter(|b| Self::applies(self.session, &b.only, &on))
             .map(|b| {
-                let text = b.generator.render(&saved, &self.ctx.home);
+                let text = b.generator.render(saved, &self.ctx.home);
                 format!(
                     "block:{}:{}",
                     b.generator.name(),
@@ -809,9 +832,9 @@ impl Origami {
             .filter(|h| Self::applies(self.session, &h.only, &on))
             .collect();
         if !applicable_hypr.is_empty() {
-            let found = cached_found.get_or_insert_with(crate::hypr::Found::here);
+            let found = inputs.found.get_or_insert_with(crate::hypr::Found::here);
             for h in applicable_hypr {
-                let text = h.generator.render(&saved, found);
+                let text = h.generator.render(saved, found);
                 on.insert(format!(
                     "hyprland:{}:{}",
                     h.generator.name(),
@@ -853,13 +876,13 @@ impl Origami {
             self.find(o)?;
         }
         let mut report = Vec::new();
-        let mut cached_found: Option<crate::hypr::Found> = None;
+        let mut inputs = RenderInputs::new(&self.ctx);
         let mut pending_reloads: Vec<Reload> = Vec::new();
         let mut check_liquid_unload = false;
         for id in ids {
             let dir = self.module_dir(&id);
             let m = Manifest::load(&dir)?;
-            let on = self.settings_on_with(&m, &mut cached_found);
+            let on = self.settings_on(&m, &mut inputs);
             let i = self.find(&id)?;
             let was: BTreeSet<String> = self.reg.modules[i].on.iter().cloned().collect();
             if on == was && !force {
@@ -884,8 +907,7 @@ impl Origami {
                         .any(|k| k.starts_with("native-bar-rev:"));
                     let mut ok = true;
                     if rev_changed {
-                        let settings = self.settings();
-                        ok &= crate::native_bar::update_in_place(&self.ctx, &mut self.store, &settings)?;
+                        ok &= crate::native_bar::update_in_place(&self.ctx, &mut self.store, &inputs.settings)?;
                         if ok {
                             report.push("updated origami.bar QML in place".into());
                         }
@@ -930,8 +952,7 @@ impl Origami {
                     .symmetric_difference(&on)
                     .all(|k| k.starts_with("hyprland:"))
             {
-                let settings = self.settings();
-                let found = cached_found.get_or_insert_with(crate::hypr::Found::here);
+                let found = inputs.found.get_or_insert_with(crate::hypr::Found::here);
                 let mut all_in_place = true;
                 let mut written = Vec::new();
                 for h in m
@@ -942,7 +963,7 @@ impl Origami {
                     let target = self
                         .ctx
                         .expand(&h.generator.target_for(self.session.omarchy))?;
-                    let text = h.generator.render(&settings, found);
+                    let text = h.generator.render(&inputs.settings, found);
                     if self
                         .store
                         .write_file_in_place(&m.id, &target, text.as_bytes(), 0o644)?
@@ -966,7 +987,7 @@ impl Origami {
                 }
             }
             report.extend(self.store.undo_module(&id, false)?);
-            if let Err(e) = self.apply(&m, &dir, &on, &mut report) {
+            if let Err(e) = self.apply(&m, &dir, &on, &mut inputs, &mut report) {
                 let _ = self.store.undo_module(&id, false);
                 self.reg.modules[i].enabled = false;
                 self.reg.modules[i].on.clear();
@@ -1001,16 +1022,17 @@ impl Origami {
         m: &Manifest,
         dir: &Path,
         on: &BTreeSet<String>,
+        inputs: &mut RenderInputs,
         report: &mut Vec<String>,
     ) -> Result<()> {
         let session = self.session;
-        let settings = self.settings();
+        let settings = &inputs.settings;
         if m.id == "origami.bar" && session.omarchy {
             let edge = on
                 .iter()
                 .find_map(|k| k.strip_prefix("native-bar:"))
                 .unwrap_or("top");
-            crate::native_bar::install(&self.ctx, &mut self.store, edge, &settings)?;
+            crate::native_bar::install(&self.ctx, &mut self.store, edge, settings)?;
         }
         for f in m
             .files
@@ -1040,10 +1062,10 @@ impl Origami {
             .filter(|h| Self::applies(session, &h.only, on))
             .collect();
         if !applicable_hypr.is_empty() {
-            let found = crate::hypr::Found::here();
+            let found = inputs.found.get_or_insert_with(crate::hypr::Found::here);
             for h in applicable_hypr {
                 let target = self.ctx.expand(&h.generator.target_for(session.omarchy))?;
-                let text = h.generator.render(&settings, &found);
+                let text = h.generator.render(settings, found);
                 self.store
                     .write_file(&m.id, &target, text.as_bytes(), 0o644)?;
                 report.push(format!("wrote {}", self.ctx.show(&target)));
@@ -1055,7 +1077,7 @@ impl Origami {
             .filter(|g| Self::applies(session, &g.only, on))
         {
             let file = self.ctx.expand(&g.file)?;
-            let text = g.generator.render(&settings, &self.ctx.home);
+            let text = g.generator.render(settings, &self.ctx.home);
             // Nothing to say (a locker's own look): no file at all.
             if text.is_empty() {
                 continue;
@@ -1069,7 +1091,7 @@ impl Origami {
             .iter()
             .filter(|b| Self::applies(session, &b.only, on))
         {
-            let text = b.generator.render(&settings, &self.ctx.home);
+            let text = b.generator.render(settings, &self.ctx.home);
             if text.is_empty() {
                 continue;
             }

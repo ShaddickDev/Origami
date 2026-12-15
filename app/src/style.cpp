@@ -25,7 +25,7 @@ void Style::install(Theme *theme, Settings *settings) {
         connect(theme, &Theme::changed, this, &Style::changed);
     if (settings)
         connect(settings, &Settings::changed, this, [this](const QString &key) {
-            if (key.startsWith("interface.") || key.startsWith("glass."))
+            if (key.startsWith("interface.") || key == "glass.enabled" || key == "glass.style")
                 emit changed();
         });
     emit changed();

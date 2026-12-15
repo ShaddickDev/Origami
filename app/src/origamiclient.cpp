@@ -1439,10 +1439,40 @@ void DBusOrigamiClient::setModule(const QString &id, bool on) {
     });
 }
 
+// Serialize previews with commits so a slow compositor cannot replay an
+// older position after the final sync. Only keep the newest queued sample.
+void DBusOrigamiClient::previewGlass(const QString &key, int value) {
+    if (m_status != Status::Ready || m_syncInFlight || m_syncPending)
+        return;
+    if (m_previewInFlight) {
+        m_previewKey = key;
+        m_previewValue = value;
+        return;
+    }
+    m_previewInFlight = true;
+    auto msg = QDBusMessage::createMethodCall(kService, kPath, kModules, "PreviewGlass");
+    msg << key << value;
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, watch] {
+        watch->deleteLater();
+        m_previewInFlight = false;
+        const auto next = m_previewKey;
+        m_previewKey.clear();
+        if (!next.isEmpty()) {
+            const bool commit = m_syncPending;
+            m_syncPending = false;
+            previewGlass(next, m_previewValue);
+            m_syncPending = commit;
+        }
+        if (m_syncPending && !m_previewInFlight)
+            syncModules();
+    });
+}
+
 void DBusOrigamiClient::syncModules() {
     if (m_status != Status::Ready)
         return;
-    if (m_syncInFlight) {
+    if (m_syncInFlight || m_previewInFlight) {
         m_syncPending = true;
         return;
     }

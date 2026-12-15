@@ -2119,9 +2119,22 @@ private slots:
                     QVERIFY(row->height() >= row->sizeHint().height());
                     QVERIFY(QRectF(row->rect()).contains(row->chipRect(2)));
                 }
-                QVERIFY(!styles->geometry().intersects(presets->geometry()));
+                QVERIFY(styles->mapTo(glassPage, styles->rect().bottomLeft()).y() < presets->mapTo(glassPage, QPoint()).y());
             }
             window.resize(previousSize);
+            settings.set("glass.enabled", true);
+            QSignalSpy saves(&settings, &Settings::saved);
+            QSignalSpy restyles(&Style::get(), &Style::changed);
+            bend->setSliderDown(true);
+            bend->setValue(21);
+            bend->setValue(22);
+            QCOMPARE(saves.count(), 0);
+            QTRY_VERIFY_WITH_TIMEOUT(client.calls.contains("previewGlass glass.refraction 22"), 500);
+            bend->setValue(23);
+            bend->setSliderDown(false);
+            QCOMPARE(saves.count(), 1);
+            QVERIFY(client.calls.contains("previewGlass glass.refraction 23"));
+            QCOMPARE(restyles.count(), 0);
             bend->setValue(37);
             QCOMPARE(settings.intValue("glass.refraction"), 37);
             settings.set("glass.highlights", 12);

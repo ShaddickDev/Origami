@@ -272,60 +272,41 @@ fn self_glass_class() -> &'static str {
     "^origami$"
 }
 
-fn glass(s: &Map<String, Value>, liquid: Option<&Path>, light_theme: bool) -> String {
-    if !flag(s, "glass.enabled", true) {
-        return format!("{HEAD}-- Glass is paused on the Glass page.\n");
-    }
-    let style = word(s, "glass.style", "frosted", &["frosted", "liquid", "clear"]);
-    let frost = int(s, "glass.blur", 12, 0, 40);
-    let clarity = int(s, "glass.opacity", 85, 40, 100);
-    let mut out = format!(
-        "{HEAD}-- Glass: {style}, frost {frost}, clarity {clarity}% from the Glass page.\n"
-    );
-    // Only a path of plain characters is ever offered (see liquid_plugin).
-    let liquid = liquid.and_then(Path::to_str).filter(|p| {
-        p.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b))
-    });
-    let drawn_by_liquid = style == "liquid" && liquid.is_some();
-    if let (true, Some(path)) = (drawn_by_liquid, liquid) {
-        // Liquid glass via Origami Liquid: smooth frosted body with a subtle
-        // curved meniscus rim, light spectral dispersion, crisp specular
-        // highlight, adaptive frost over overlapping windows, and balanced
-        // dark/light tone mapping so text stays sharp and readable.
-        let blur = if frost == 0 {
-            0.0
-        } else {
-            0.80 + (frost as f64) * 0.14
-        };
-        let blur_iters = if frost <= 8 { 2 } else { 3 };
-        let bend = int(s, "glass.refraction", 45, 0, 100) as f64 / 100.0;
-        let shine = int(s, "glass.highlights", 60, 0, 100) as f64 / 100.0;
-        let disp = int(s, "glass.dispersion", 15, 0, 100) as f64 / 100.0;
-        let depth = int(s, "glass.depth", 12, 8, 32) as f64;
-        let edge_px = (depth * 0.65).clamp(6.0, 22.0);
-        let edge_height = (edge_px * 0.95).clamp(6.0, 22.0);
-        let refract = (bend * 0.55).clamp(0.0, 0.75);
-        let chroma = (disp * 0.45).clamp(0.0, 0.45);
-        let tint_pct = int(s, "glass.tint", 28, 0, 100) as f64 / 100.0;
-        let dark_tint_a = ((0.12 + 0.36 * tint_pct) * 255.0).round().clamp(0.0, 255.0) as u8;
-        let light_tint_a = ((0.16 + 0.38 * tint_pct) * 255.0).round().clamp(0.0, 255.0) as u8;
-        let spec = (shine * 0.55).clamp(0.0, 0.75);
-        let bevel = (shine * 0.45).clamp(0.0, 0.65);
-        let refl = (shine * 0.22).clamp(0.0, 0.40);
-        let fresnel = (shine * 0.22).clamp(0.0, 0.40);
-        let focus = (shine * 0.24).clamp(0.0, 0.45);
-        let adaptive_frost = if flag(s, "glass.adaptiveFrost", true) {
-            0.65
-        } else {
-            0.0
-        };
-        let theme_name = if light_theme { "light" } else { "dark" };
-        out += &format!(
-            "hl.plugin.load(\"{path}\")\n\
-             if hl.plugin.origami_liquid then\n  \
-             local liquid = hl.plugin.origami_liquid\n  \
-             liquid.config({{\n    \
+fn liquid_config(s: &Map<String, Value>, frost: i64, light_theme: bool) -> String {
+    // Liquid glass via Origami Liquid: smooth frosted body with a subtle
+    // curved meniscus rim, light spectral dispersion, crisp specular
+    // highlight, adaptive frost over overlapping windows, and balanced
+    // dark/light tone mapping so text stays sharp and readable.
+    let blur = if frost == 0 {
+        0.0
+    } else {
+        0.80 + (frost as f64) * 0.14
+    };
+    let blur_iters = if frost <= 8 { 2 } else { 3 };
+    let bend = int(s, "glass.refraction", 45, 0, 100) as f64 / 100.0;
+    let shine = int(s, "glass.highlights", 60, 0, 100) as f64 / 100.0;
+    let disp = int(s, "glass.dispersion", 15, 0, 100) as f64 / 100.0;
+    let depth = int(s, "glass.depth", 12, 8, 32) as f64;
+    let edge_px = (depth * 0.65).clamp(6.0, 22.0);
+    let edge_height = (edge_px * 0.95).clamp(6.0, 22.0);
+    let refract = (bend * 0.55).clamp(0.0, 0.75);
+    let chroma = (disp * 0.45).clamp(0.0, 0.45);
+    let tint_pct = int(s, "glass.tint", 28, 0, 100) as f64 / 100.0;
+    let dark_tint_a = ((0.12 + 0.36 * tint_pct) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let light_tint_a = ((0.16 + 0.38 * tint_pct) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let spec = (shine * 0.55).clamp(0.0, 0.75);
+    let bevel = (shine * 0.45).clamp(0.0, 0.65);
+    let refl = (shine * 0.22).clamp(0.0, 0.40);
+    let fresnel = (shine * 0.22).clamp(0.0, 0.40);
+    let focus = (shine * 0.24).clamp(0.0, 0.45);
+    let adaptive_frost = if flag(s, "glass.adaptiveFrost", true) {
+        0.65
+    } else {
+        0.0
+    };
+    let theme_name = if light_theme { "light" } else { "dark" };
+    format!(
+            "liquid.config({{\n    \
                default_theme = \"{theme_name}\",\n    \
                blur_strength = {blur:.2},\n    \
                blur_iterations = {blur_iters},\n    \
@@ -376,7 +357,67 @@ fn glass(s: &Map<String, Value>, liquid: Option<&Path>, light_theme: bool) -> St
                  live_resample_fps = 30,\n      \
                  popups = {{ enabled = true, mask_mode = \"contour\", mask_threshold = 0.12, mask_feather = 0.16 }},\n    \
                }},\n  \
-             }})\n  \
+             }})"
+        )
+}
+
+// Only numeric, bounded settings enter the live Lua. Never load the plugin,
+// register layer rules or interpolate a caller-provided key into a command.
+pub fn glass_preview(
+    mut s: Map<String, Value>,
+    key: &str,
+    value: i32,
+    light_theme: bool,
+) -> Option<String> {
+    if !flag(&s, "glass.enabled", true) || s.get("glass.style")?.as_str()? != "liquid" {
+        return None;
+    }
+    let body = match key {
+        "glass.opacity" => {
+            // Adding the first opacity rule also needs the solid exceptions.
+            if int(&s, key, 85, 40, 100) == 100 {
+                return None;
+            }
+            let a = value.clamp(40, 100) as f64 / 100.0;
+            format!(
+                r#"hl.window_rule({{ name = "origami-glass", match = {{ class = ".*" }}, opacity = "{a:.2} {a:.2}" }})"#
+            )
+        }
+        "glass.blur" | "glass.refraction" | "glass.highlights" | "glass.dispersion"
+        | "glass.depth" | "glass.tint" => {
+            s.insert(key.into(), Value::from(value));
+            liquid_config(&s, int(&s, "glass.blur", 12, 0, 40), light_theme)
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "local liquid = hl.plugin.origami_liquid\nif liquid then\n{body}\nend"
+    ))
+}
+
+fn glass(s: &Map<String, Value>, liquid: Option<&Path>, light_theme: bool) -> String {
+    if !flag(s, "glass.enabled", true) {
+        return format!("{HEAD}-- Glass is paused on the Glass page.\n");
+    }
+    let style = word(s, "glass.style", "frosted", &["frosted", "liquid", "clear"]);
+    let frost = int(s, "glass.blur", 12, 0, 40);
+    let clarity = int(s, "glass.opacity", 85, 40, 100);
+    let mut out = format!(
+        "{HEAD}-- Glass: {style}, frost {frost}, clarity {clarity}% from the Glass page.\n"
+    );
+    // Only a path of plain characters is ever offered (see liquid_plugin).
+    let liquid = liquid.and_then(Path::to_str).filter(|p| {
+        p.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b))
+    });
+    let drawn_by_liquid = style == "liquid" && liquid.is_some();
+    if let (true, Some(path)) = (drawn_by_liquid, liquid) {
+        let config = liquid_config(s, frost, light_theme);
+        out += &format!(
+            "hl.plugin.load(\"{path}\")\n\
+             if hl.plugin.origami_liquid then\n  \
+             local liquid = hl.plugin.origami_liquid\n  \
+             {config}\n  \
              -- Never apply glass to full-screen wallpaper layers.\n  \
              liquid.layer(\"omarchy-background\", {{ exclude = true }})\n  \
              liquid.layer(\"owe-background\", {{ exclude = true }})\n  \
@@ -676,6 +717,26 @@ mod tests {
         // Frosted never loads it.
         let lua = Generator::Glass.render(&map(json!({})), &liquid);
         assert!(!asks_for_liquid(&lua));
+    }
+
+    #[test]
+    fn live_glass_uses_the_same_bounded_optics_without_loading_plugins() {
+        let s = map(serde_json::json!({"glass.style":"liquid"}));
+        for key in [
+            "glass.blur",
+            "glass.refraction",
+            "glass.highlights",
+            "glass.dispersion",
+            "glass.depth",
+            "glass.tint",
+            "glass.opacity",
+        ] {
+            let sample = glass_preview(s.clone(), key, 999, false).unwrap();
+            assert_eq!(sample, glass_preview(s.clone(), key, 100, false).unwrap());
+            assert!(!sample.contains("plugin.load") && !sample.contains("liquid.layer"));
+        }
+        assert!(glass_preview(s, "glass.enabled", 1, false).is_none());
+        assert!(glass_preview(Map::new(), "glass.blur", 2, false).is_none());
     }
 
     #[test]

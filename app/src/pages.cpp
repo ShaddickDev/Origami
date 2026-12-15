@@ -1174,6 +1174,7 @@ protected:
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
         if (e->button() == Qt::LeftButton) {
+            mouseMoveEvent(e);
             setSliderDown(false);
             update();
         }
@@ -1230,7 +1231,7 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
     presets->setObjectName("glassPresets");
     presets->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     presets->setAccessibleName(Pages::tr("Liquid presets"));
-    presets->setChips({{"liquid", Pages::tr("Liquid")}, {"crystal", Pages::tr("Crystal")}, {"tinted", Pages::tr("Tinted")}});
+    presets->setChips({{"liquid", Pages::tr("Default")}, {"crystal", Pages::tr("Crystal")}, {"tinted", Pages::tr("Tinted")}});
     QObject::connect(presets, &ChipRow::picked, body, [s](const QString &id) {
         s->set("glass.style", "liquid");
         if (id == "liquid") {
@@ -1263,7 +1264,6 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
         }
         s->flush();
     });
-    toolbar->addWidget(presets);
     auto *reset = new PaperButton(Pages::tr("Reset"), false, appearance);
     QObject::connect(reset, &PaperButton::clicked, body, [=] {
         for (const auto &spec : Settings::specs())
@@ -1282,7 +1282,7 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
     hint->setWordWrap(true);
     appCol->addWidget(hint);
 
-    const auto makeSlider = [s](const QString &key, const QString &name, const QString &unit) {
+    const auto makeSlider = [s, client](const QString &key, const QString &name, const QString &unit) {
         auto *box = new QWidget;
         auto *layout = new QVBoxLayout(box);
         layout->setContentsMargins(2, 2, 2, 2);
@@ -1309,7 +1309,28 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
         };
         sync();
         QObject::connect(s, &Settings::changed, bar, [=](const QString &k) { if (key == k) sync(); });
-        QObject::connect(bar, &QSlider::valueChanged, s, [s, key](int v) { s->set(key, v); });
+        // The local preview follows every tick. Sample the compositor at most
+        // once per 40 ms and commit the exact final position on release.
+        auto *live = new QTimer(bar);
+        live->setSingleShot(true);
+        live->setInterval(40);
+        const auto sample = [=] {
+            if (s->text("glass.style") == "liquid" && s->boolValue("glass.enabled"))
+                client->previewGlass(key, bar->value());
+        };
+        QObject::connect(live, &QTimer::timeout, bar, sample);
+        QObject::connect(bar, &QSlider::valueChanged, s, [=](int v) {
+            s->set(key, v);
+            if (bar->isSliderDown() && !live->isActive())
+                live->start();
+        });
+        QObject::connect(bar, &QSlider::sliderReleased, s, [=] {
+            if (live->isActive()) {
+                live->stop();
+                sample();
+            }
+            s->flush();
+        });
         layout->addWidget(bar);
         return box;
     };
@@ -1327,7 +1348,11 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
     auto *liquidCol = new QVBoxLayout(liquidGroup);
     liquidCol->setContentsMargins(0, 6, 0, 0);
     liquidCol->setSpacing(10);
-    liquidCol->addWidget(new Ink(Pages::tr("Liquid optics").toUpper(), 11, QFont::Bold, Ink::Faint));
+    auto *optics = new QHBoxLayout;
+    optics->addWidget(new Ink(Pages::tr("Liquid optics").toUpper(), 11, QFont::Bold, Ink::Faint));
+    optics->addStretch();
+    optics->addWidget(presets);
+    liquidCol->addLayout(optics);
 
     auto *liquidGrid = new QGridLayout;
     liquidGrid->setContentsMargins(0, 0, 0, 0);
