@@ -123,16 +123,14 @@ private:
     OrigamiClient *m_client;
 };
 
-class Settings;
-
 // Home's quick tiles: one per part of Origami, each with its glyph, its name
-// and how it is right now ("On · island", "Frosted"…). A click, or Enter on
+// and its current state. A click, or Enter on
 // the focused one, goes to its page. Arrows move between them.
 class QuickTiles : public Tactile {
     Q_OBJECT
 
 public:
-    QuickTiles(Settings *settings, OrigamiClient *client, QWidget *parent = nullptr);
+    explicit QuickTiles(OrigamiClient *client, QWidget *parent = nullptr);
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return {300, 96}; }
     bool hasHeightForWidth() const override { return true; }
@@ -156,7 +154,6 @@ private:
     int columns(int width) const;
     int at(QPointF pos) const;
 
-    Settings *m_settings;
     OrigamiClient *m_client;
     int m_hot = -1, m_focus = 0;
 };

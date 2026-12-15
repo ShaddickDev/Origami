@@ -5,7 +5,6 @@
 class HelpOverlay;
 class OrigamiClient;
 class PageStack;
-class PaperButton;
 class Rail;
 class Settings;
 class Catalog;
@@ -50,19 +49,22 @@ public slots:
     Q_SCRIPTABLE void ShowPage(const QString &id);
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void paintEvent(QPaintEvent *) override;
-    void resizeEvent(QResizeEvent *event) override;
 
 private:
     void applyPalette();
     void build();
-    void placeSearchButton();
+    void remember();
+    void travel(int step);
 
     Settings *m_settings;
     OrigamiClient *m_client;
     Rail *m_rail = nullptr;
     PageStack *m_pages = nullptr;
-    PaperButton *m_searchBtn = nullptr;
+    QStringList m_history;
+    int m_cursor = -1;
+    bool m_navigating = false;
     Toast *m_toast = nullptr;
     HelpOverlay *m_help = nullptr;
     QStringList m_ids;

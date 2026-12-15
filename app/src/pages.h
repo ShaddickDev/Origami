@@ -18,15 +18,15 @@ public:
     // Organized system categories (multi-tabbed where a category holds several areas).
     static QWidget *appearance(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *wallpapers(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
-    static QWidget *style(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
-    static QWidget *desktop(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
-    static QWidget *controls(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say,
-                             const std::function<void()> &trySpotlight);
+    static QWidget *colours(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
+    static QWidget *displays(OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
+    static QWidget *profiles(OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *shortcuts(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *apps(OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *lock(Settings *settings, OrigamiClient *client);
-    static QWidget *general(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say, const std::function<void()> &disable);
+    static QWidget *general(Settings *settings, const std::function<void()> &disable);
     // Sub-tab navigation on tabbed category pages.
+    static void onTabChanged(QWidget *page, const std::function<void()> &callback);
     static bool selectTab(QWidget *page, const QString &tabId);
     static QString currentTab(QWidget *page);
     static QWidget *activeTabWidget(QWidget *page);
@@ -37,7 +37,7 @@ public:
     static QWidget *frames(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *glass(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
     static QWidget *interface(Settings *settings, OrigamiClient *client, const std::function<void(const QString &, bool)> &say);
-    // GTK and Qt apps' colours, under Style & Glass -> Colours & Fonts.
+    // GTK and Qt apps' colours, under Colours & Fonts.
     static QWidget *appColours(Settings *settings, OrigamiClient *client);
     static QWidget *spotlight(Settings *settings, OrigamiClient *client, const std::function<void()> &tryIt);
     static QWidget *shells(OrigamiClient *client, const std::function<void(const QString &, bool)> &say);

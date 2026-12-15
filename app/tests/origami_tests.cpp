@@ -8,6 +8,8 @@
 #include <memory>
 #include <QDir>
 #include <QVBoxLayout>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -1461,14 +1463,17 @@ private slots:
 
     void displayDropdownMovesFollowingCardsTogether() {
         DemoOrigamiClient client;
-        std::unique_ptr<QWidget> page(Pages::desktop(m_settings, &client, [](const QString &, bool) {}));
-        auto *manager = page->findChild<DisplayManager *>();
-        QVERIFY(manager);
-        auto *column = manager->parentWidget()->layout();
-        const int index = column->indexOf(manager);
-        QVERIFY(index > 0 && index + 1 < column->count());
-        auto *above = column->itemAt(index - 1)->widget();
-        auto *below = column->itemAt(index + 1)->widget();
+        auto page = std::make_unique<QWidget>();
+        auto *column = new QVBoxLayout(page.get());
+        auto *manager = new DisplayManager(&client);
+        auto *above = new QWidget;
+        auto *below = new QWidget;
+        above->setFixedHeight(48);
+        below->setFixedHeight(120);
+        column->addWidget(above);
+        column->addWidget(manager);
+        column->addWidget(below);
+        column->addStretch();
         page->resize(1026, 1386);
         page->show();
         QVERIFY(QTest::qWaitForWindowExposed(page.get()));
@@ -1593,28 +1598,17 @@ private slots:
     }
 
     void homeTilesSayHowThingsAreAndGoThere() {
-        QTemporaryDir dir;
-        Settings settings(dir.filePath("settings.json"));
         DemoOrigamiClient client;
-        QuickTiles tiles(&settings, &client);
+        QuickTiles tiles(&client);
         tiles.resize(900, tiles.heightForWidth(900));
         tiles.show();
         QVERIFY(QTest::qWaitForWindowExposed(&tiles));
-        QCOMPARE(tiles.ids(), QStringList({"bar", "spotlight", "frames", "glass", "themes", "kill"}));
-        QCOMPARE(tiles.state("bar"), QString("Off"));
-        client.setModule("origami.bar", true);
-        settings.set("bar.style", "island");
-        QCOMPARE(tiles.state("bar"), QString("On · island"));
-        QCOMPARE(tiles.state("frames"), QString("Gaps 5 · 10 px"));
+        QCOMPARE(tiles.ids(), QStringList({"themes", "spotlight", "displays"}));
         QCOMPARE(tiles.state("themes"), QString("7 themes"));
-        // Two balanced rows of three.
-        QCOMPARE(tiles.tileRect(5).top(), tiles.tileRect(3).top());
-        QVERIFY(tiles.tileRect(5).top() > tiles.tileRect(0).top());
+        QCOMPARE(tiles.tileRect(2).top(), tiles.tileRect(0).top());
         QSignalSpy chosen(&tiles, &QuickTiles::chosen);
-        QTest::mouseClick(&tiles, Qt::LeftButton, {}, tiles.tileRect(5).center().toPoint());
-        QCOMPARE(chosen.last().first().toString(), QString("kill"));
         QTest::mouseClick(&tiles, Qt::LeftButton, {}, tiles.tileRect(2).center().toPoint());
-        QCOMPARE(chosen.last().first().toString(), QString("frames"));
+        QCOMPARE(chosen.last().first().toString(), QString("displays"));
         tiles.setFocus();
         QTest::keyClick(&tiles, Qt::Key_Right);
         QTest::keyClick(&tiles, Qt::Key_Return);
@@ -1982,7 +1976,7 @@ private slots:
             QCOMPARE(window.pageId(2), QString("wallpapers"));
             QTest::keyClick(&window, Qt::Key_PageDown, Qt::ControlModifier);
             QCOMPARE(window.page(), 3);
-            QCOMPARE(window.pageId(3), QString("style"));
+            QCOMPARE(window.pageId(3), QString("glass"));
 
             QTest::keyClick(&window, Qt::Key_Question, Qt::ShiftModifier);
             QVERIFY(window.help()->isOpen());
@@ -2017,14 +2011,14 @@ private slots:
             }
             for (const auto &tab : {"glass", "colours", "lock"}) {
                 window.ShowPage(tab);
-                QCOMPARE(window.pageId(window.page()), QString("style"));
+                QCOMPARE(window.pageId(window.page()), QString(tab));
                 QCOMPARE(window.currentTab(), QString(tab));
             }
 
-            // Origami's bar is a module under Desktop -> Bar: its switch adds it,
+            // The bar switch adds the module,
             // and saved settings ask origamid to bring modules in line.
             window.ShowPage("bar");
-            QCOMPARE(window.pageId(window.page()), QString("desktop"));
+            QCOMPARE(window.pageId(window.page()), QString("bar"));
             QCOMPARE(window.currentTab(), QString("bar"));
             auto *barPane = Pages::activeTabWidget(window.pages()->page(window.page()));
             QVERIFY(barPane);
@@ -2056,7 +2050,7 @@ private slots:
             QCOMPARE(window.spotlight()->view()->hits().first().kind, Hit::Page);
             QTest::keyClick(window.spotlight()->view()->field(), Qt::Key_Return);
             QVERIFY(!window.spotlight()->isOpen());
-            QCOMPARE(window.pageId(window.page()), QString("style"));
+            QCOMPARE(window.pageId(window.page()), QString("glass"));
             QCOMPARE(window.currentTab(), QString("glass"));
             // motion.pauseFor persists and Settings::reload() picks up external edits.
             QVERIFY(settings.set("motion.pauseFor", "mpv obs"));
@@ -2071,14 +2065,14 @@ private slots:
             QCOMPARE(settings.text("motion.pauseFor"), QString("vlc"));
             QCOMPARE(settings.intValue("frames.gapsIn"), 12);
             window.ShowPage("spotlight");
-            QCOMPARE(window.pageId(window.page()), QString("controls"));
+            QCOMPARE(window.pageId(window.page()), QString("spotlight"));
             QCOMPARE(window.currentTab(), QString("spotlight"));
             auto *spotSwitch = Pages::activeTabWidget(window.pages()->page(window.page()))->findChild<FoldRow *>();
             QVERIFY(spotSwitch);
             spotSwitch->fold()->flip();
             QCOMPARE(client.calls.last(), QString("setModule origami.spotlight on"));
             window.ShowPage("shortcuts");
-            QCOMPARE(window.pageId(window.page()), QString("controls"));
+            QCOMPARE(window.pageId(window.page()), QString("shortcuts"));
             QCOMPARE(window.currentTab(), QString("shortcuts"));
 
             window.ShowPage("glass");
@@ -2126,29 +2120,64 @@ private slots:
             QCOMPARE(window.currentTab(), QString("advanced"));
             QVERIFY(!window.findChild<PaperButton *>("removeOrigami"));
             window.ShowPage("profiles");
-            QCOMPARE(window.pageId(window.page()), QString("general"));
+            QCOMPARE(window.pageId(window.page()), QString("profiles"));
             QCOMPARE(window.currentTab(), QString("profiles"));
             window.ShowPage("shells");
-            QCOMPARE(window.pageId(window.page()), QString("desktop"));
+            QCOMPARE(window.pageId(window.page()), QString("shells"));
             QCOMPARE(window.currentTab(), QString("shells"));
             window.ShowPage("interface");
             QCOMPARE(window.pageId(window.page()), QString("general"));
             QCOMPARE(window.currentTab(), QString("preferences"));
             window.ShowPage("lock");
-            QCOMPARE(window.pageId(window.page()), QString("style"));
+            QCOMPARE(window.pageId(window.page()), QString("lock"));
             QCOMPARE(window.currentTab(), QString("lock"));
-            // Navigation stays concise so every page is reachable via 1-9.
-            QVERIFY(window.pageCount() <= 9);
-
-            // Home is a landing page: no map of the frames on it.
-            QVERIFY(!window.pages()->page(0)->findChild<DesktopMap *>());
-            // "displays" turns to Desktop -> Windows & Displays with the display manager dropped.
-            window.ShowPage("displays");
-            QCOMPARE(window.pageId(window.page()), QString("desktop"));
-            QCOMPARE(window.currentTab(), QString("frames"));
+            QVERIFY(window.pageCount() >= 15);
+            QVERIFY(!window.pages()->page(0)->findChild<UptimeClock *>());
+            auto *field = window.findChild<QLineEdit *>("settingsSearch");
+            QVERIFY(field);
+            for (const auto &[query, destination] : QList<QPair<QString, QString>>{
+                     {"blur", "glass"}, {"gaps", "frames"}, {"keyboard", "shortcuts"},
+                     {"island", "bar"}, {"monitor", "displays"}}) {
+                field->setFocus();
+                QTest::keyClicks(field, query);
+                QTest::keyClick(field, Qt::Key_Return);
+                QCOMPARE(window.pageId(window.page()), destination);
+            }
+            QTest::keyClick(&window, Qt::Key_Left, Qt::AltModifier);
+            QCOMPARE(window.pageId(window.page()), "bar");
+            QTest::keyClick(&window, Qt::Key_Right, Qt::AltModifier);
+            QCOMPARE(window.pageId(window.page()), "displays");
+            QTest::mouseClick(field, Qt::BackButton);
+            QCOMPARE(window.pageId(window.page()), "bar");
+            QTest::mouseClick(field, Qt::ForwardButton);
+            QCOMPARE(window.pageId(window.page()), "displays");
             auto *displays = window.pages()->page(window.page())->findChild<DisplayManager *>();
             QVERIFY(displays);
             QVERIFY(displays->isOpen());
+
+            window.ShowPage("home");
+            auto *preview = window.findChild<QWidget *>("desktopPreview");
+            QVERIFY(preview);
+            QTest::mouseClick(preview, Qt::LeftButton, {}, QPoint(preview->width()/4, 120));
+            QCOMPARE(window.pageId(window.page()), "glass");
+            auto *glassRoot = window.pages()->page(window.page());
+            auto *tabs = glassRoot->findChild<ChipRow *>("categoryTabs");
+            auto *scroll = glassRoot->findChild<QScrollArea *>();
+            QVERIFY(tabs && scroll);
+            const auto pinned = tabs->mapTo(&window, QPoint());
+            auto *offset = scroll->verticalScrollBar();
+            offset->setValue(100);
+            QVERIFY(offset->value() > 0);
+            const int saved = offset->value();
+            QCOMPARE(tabs->mapTo(&window, QPoint()), pinned);
+            window.ShowPage("exceptions");
+            QTest::keyClick(&window, Qt::Key_Left, Qt::AltModifier);
+            QCOMPARE(window.currentTab(), "glass");
+            QTRY_COMPARE(offset->value(), saved);
+            window.ShowPage("bar.clock24h");
+            QCOMPARE(window.currentTab(), "widgets");
+            window.ShowPage("desktop");
+            QCOMPARE(window.currentTab(), "frames");
 
             // Every page draws.
             for (int i = 0; i < window.pageCount(); ++i) {

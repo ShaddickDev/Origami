@@ -668,21 +668,20 @@ void ThemeNow::paintEvent(QPaintEvent *) {
 
 static const qreal kTileH = 102, kTileGap = 12, kTileMinW = 148;
 
-QuickTiles::QuickTiles(Settings *settings, OrigamiClient *client, QWidget *parent)
-    : Tactile(parent), m_settings(settings), m_client(client) {
+QuickTiles::QuickTiles(OrigamiClient *client, QWidget *parent)
+    : Tactile(parent), m_client(client) {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    connect(settings, &Settings::changed, this, qOverload<>(&QWidget::update));
+    connect(client, &OrigamiClient::displaysChanged, this, qOverload<>(&QWidget::update));
     connect(client, &OrigamiClient::modulesChanged, this, qOverload<>(&QWidget::update));
     connect(client, &OrigamiClient::themesChanged, this, qOverload<>(&QWidget::update));
 }
 
-QStringList QuickTiles::ids() const { return {"bar", "spotlight", "frames", "glass", "themes", "kill"}; }
+QStringList QuickTiles::ids() const { return {"themes", "spotlight", "displays"}; }
 
 int QuickTiles::columns(int w) const {
-    const int fit = qBound(1, int((w + kTileGap) / (kTileMinW + kTileGap)), int(ids().size()));
-    return fit == 4 || fit == 5 ? 3 : fit;
+    return qBound(1, int((w + kTileGap) / (kTileMinW + kTileGap)), int(ids().size()));
 }
 
 int QuickTiles::heightForWidth(int w) const {
@@ -710,25 +709,10 @@ int QuickTiles::at(QPointF pos) const {
 }
 
 QString QuickTiles::state(const QString &id) const {
-    const auto onOff = [this](const char *module) { return m_client->module(QString::fromLatin1(module)).enabled; };
-    if (id == "kill")
-        return tr("Disable until enabled");
-    if (id == "bar") {
-        if (!onOff("origami.bar"))
-            return tr("Off");
-        const QString style = m_settings->text("bar.style");
-        return style == "island" ? tr("On · island") : style == "floating" ? tr("On · floating") : tr("On · strip");
-    }
+    if (id == "displays")
+        return tr("Connected monitors · %1").arg(m_client->displays().size());
     if (id == "spotlight")
-        return onOff("origami.spotlight") ? tr("On · tap Super") : tr("Ctrl + K in Origami");
-    if (id == "frames")
-        return tr("Gaps %1 · %2 px").arg(m_settings->intValue("frames.gapsIn")).arg(m_settings->intValue("frames.gapsOut"));
-    if (id == "glass") {
-        if (!m_settings->boolValue("glass.enabled"))
-            return tr("Off");
-        const QString style = m_settings->text("glass.style");
-        return style == "liquid" ? tr("Liquid") : style == "clear" ? tr("Clear") : tr("Frosted");
-    }
+        return m_client->module("origami.spotlight").enabled ? tr("On · tap Super") : tr("Ctrl + K in Origami");
     if (id == "themes")
         return m_client->themes().omarchy ? tr("%n themes", "", int(m_client->themes().list.size())) : tr("Not on Omarchy");
     return {};
@@ -739,7 +723,7 @@ void QuickTiles::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const QStringList list = ids();
-    const QStringList names = {tr("Bar"), tr("Spotlight"), tr("Frames"), tr("Glass"), tr("Themes"), tr("Kill Origami")};
+    const QStringList names = {tr("Themes"), tr("Spotlight"), tr("Displays")};
     const qreal rad = qMin<qreal>(qMax<qreal>(st.radius(), 4), 14);
     const bool rtl = isRightToLeft();
     for (int i = 0; i < list.size(); ++i) {

@@ -125,6 +125,9 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
         for (int i = 0; i < 4; ++i)
             p.drawPoint(P(0.24 + i * 0.17, 0.42));
         p.drawLine(P(0.3, 0.6), P(0.7, 0.6));
+    } else if (id == "profiles") {
+        p.drawEllipse(QRectF(P(0.33, 0.10), P(0.67, 0.44)));
+        p.drawArc(QRectF(P(0.14, 0.54), P(0.86, 1.16)), 0, 180 * 16);
     } else if (id == "interface") {
         p.drawLine(P(0.5, 0.08), P(0.5, 0.92));
         p.drawLine(P(0.08, 0.5), P(0.92, 0.5));

@@ -2,6 +2,8 @@
 
 #include <QDesktopServices>
 #include <QGridLayout>
+#include <QStandardPaths>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QPainter>
 #include <QPainterPath>
@@ -74,7 +76,7 @@ public:
         QWidget *body;
     };
 
-    explicit TabDeck(const QList<Tab> &tabs, QScrollArea *scroll = nullptr, QWidget *parent = nullptr)
+    explicit TabDeck(const QList<Tab> &tabs, QScrollArea *scroll, QWidget *parent = nullptr)
         : QWidget(parent), m_scroll(scroll) {
         setObjectName(QStringLiteral("tabDeck"));
         auto *col = new QVBoxLayout(this);
@@ -86,11 +88,12 @@ public:
         for (const Tab &t : tabs) {
             chips.append({t.id, t.label});
             m_tabs.append(t);
+            t.body->setProperty("tabId", t.id);
             t.body->setVisible(false);
         }
         m_bar->setChips(chips);
         m_bar->setVisible(tabs.size() > 1);
-        col->addWidget(m_bar, 0, Qt::AlignLeft);
+
         for (const Tab &t : m_tabs)
             col->addWidget(t.body);
         connect(m_bar, &ChipRow::picked, this, [this](const QString &id) { select(id); });
@@ -105,19 +108,26 @@ public:
                 chosen = t.body;
         if (!chosen)
             return false;
+        if (m_current == id)
+            return true;
+        if (!m_current.isEmpty())
+            m_offsets[m_current] = m_scroll->verticalScrollBar()->value();
         m_current = id;
         m_active = chosen;
-        // Reserve the scrollbar width before Displays expands past the viewport.
-        if (m_scroll)
-            m_scroll->setVerticalScrollBarPolicy(id == "frames" ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAsNeeded);
         m_bar->setCurrent(id);
         for (const Tab &t : m_tabs)
             t.body->setVisible(t.body == chosen);
-        if (m_scroll && m_scroll->verticalScrollBar())
-            m_scroll->verticalScrollBar()->setValue(0);
+        if (m_scroll->widget()) {
+            m_scroll->widget()->layout()->activate();
+            m_scroll->widget()->resize(m_scroll->viewport()->width(), m_scroll->widget()->minimumSizeHint().height());
+            m_scroll->verticalScrollBar()->setValue(m_offsets.value(id));
+            if (changed) changed();
+        }
         return true;
     }
 
+    std::function<void()> changed;
+    ChipRow *tabs() const { return m_bar; }
     QString current() const { return m_current; }
     QWidget *activeWidget() const { return m_active; }
 
@@ -125,6 +135,7 @@ private:
     ChipRow *m_bar = nullptr;
     QScrollArea *m_scroll = nullptr;
     QList<Tab> m_tabs;
+    QHash<QString, int> m_offsets;
     QString m_current;
     QWidget *m_active = nullptr;
 };
@@ -161,29 +172,32 @@ QWidget *tabbedPage(const QString &title, const QString &subtitle, const QList<T
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
+    auto *root = new QWidget;
+    auto *layout = new QVBoxLayout(root);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    auto *header = new QVBoxLayout;
+    header->setContentsMargins(40, 24, 40, 12);
+    header->setSpacing(6);
+    header->addWidget(new Ink(title, 28, QFont::Bold));
+    header->addWidget(new Ink(subtitle, 14, QFont::Normal, Ink::Soft));
+    if (!note.isEmpty())
+        header->addWidget(new Ink(note, 12, QFont::Normal, Ink::Faint));
+    auto *deck = new TabDeck(tabs, scroll);
+    header->addSpacing(6);
+    header->addWidget(deck->tabs(), 0, Qt::AlignLeft);
+    layout->addLayout(header);
+    layout->addWidget(scroll, 1);
     auto *inner = new QWidget;
     auto *col = new QVBoxLayout(inner);
-    col->setContentsMargins(40, 34, 40, 40);
-    col->setSpacing(6);
-    col->addWidget(new Ink(title, 30, QFont::Bold));
-    col->addWidget(new Ink(subtitle, 15, QFont::Normal, Ink::Soft));
-    if (!note.isEmpty()) {
-        col->addSpacing(2);
-        col->addWidget(new Ink(note, 12, QFont::Normal, Ink::Faint));
-    }
-    col->addSpacing(16);
-    auto *deck = new TabDeck(tabs, scroll);
-    if (deck->current() == "frames") {
-        col->setVerticalSizeConstraint(QLayout::SetFixedSize);
-        deck->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    }
+    col->setContentsMargins(40, 8, 40, 40);
     col->addWidget(deck);
     col->addStretch(1);
 
     scroll->setWidget(inner);
     scroll->viewport()->setAutoFillBackground(false);
     inner->setAutoFillBackground(false);
-    return scroll;
+    return root;
 }
 
 QWidget *section(const QString &title, QWidget *body, const QString &detail = {}) {
@@ -200,6 +214,7 @@ QWidget *section(const QString &title, QWidget *body, const QString &detail = {}
 }
 
 void bindFold(FoldSwitch *fold, Settings *s, const QString &key) {
+    fold->setObjectName(key);
     fold->setChecked(s->boolValue(key));
     QObject::connect(fold, &FoldSwitch::toggled, s, [s, key](bool on) { s->set(key, on); });
     QObject::connect(s, &Settings::changed, fold, [fold, s, key](const QString &k) {
@@ -209,6 +224,7 @@ void bindFold(FoldSwitch *fold, Settings *s, const QString &key) {
 }
 
 void bindDial(Dial *dial, Settings *s, const QString &key, const QString &unit) {
+    dial->setObjectName(key);
     for (const Settings::Spec &spec : Settings::specs())
         if (spec.key == key)
             dial->setRange(spec.min, spec.max);
@@ -493,28 +509,138 @@ static QString userName() {
     return name;
 }
 
+namespace {
+class DesktopPreview final : public QWidget {
+public:
+    DesktopPreview(Settings *settings, OrigamiClient *client, std::function<void(const QString &)> go)
+        : m_settings(settings), m_go(std::move(go)) {
+        setMinimumHeight(300);
+        setCursor(Qt::PointingHandCursor);
+        setMouseTracking(true);
+        setObjectName("desktopPreview");
+        const auto refresh = [this] { update(); };
+        connect(settings, &Settings::changed, this, refresh);
+        connect(client, &OrigamiClient::themesChanged, this, refresh);
+        connect(client, &OrigamiClient::wallpaperSet, this, refresh);
+        connect(&Thumbs::get(), &Thumbs::loaded, this, refresh);
+    }
+
+private:
+    struct Region {
+        QRectF box;
+        QString id, label;
+    };
+
+    QList<Region> regions() const {
+        const int gap = qBound(4, m_settings->intValue("frames.gapsIn"), 32);
+        const int edge = 36 + m_settings->intValue("frames.gapsOut");
+        const qreal w = (width() - 2 * edge - gap) / 2.0;
+        const bool island = m_settings->text("bar.style") == "island";
+        const QString position = m_settings->text("bar.position");
+        const int length = island ? 140 : qMax(160, width() * m_settings->intValue("bar.width") / 100);
+        const int offset = island ? m_settings->intValue("bar.islandOffset") : 50;
+        QRectF bar((width() - length) * offset / 100, position == "bottom" ? height() - 44 : 10, length, 34);
+        if (position == "left" || position == "right")
+            bar = QRectF(position == "left" ? 6 : width() - 40, 60, 34, height() - 120);
+        return {{bar, "bar", Pages::tr("Bar & Island")},
+                {QRectF(edge, 64, w, height() - 128), "glass", Pages::tr("Glass")},
+                {QRectF(edge + w + gap, 64, w, height() - 128), "frames", Pages::tr("Windows")}};
+    }
+
+    QString target(QPointF point) const {
+        for (const auto &region : regions())
+            if (region.box.contains(point)) return region.id;
+        return "wallpapers";
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos()))
+            m_go(target(event->position()));
+    }
+    void mouseMoveEvent(QMouseEvent *event) override {
+        m_hover = target(event->position());
+        update();
+    }
+    void leaveEvent(QEvent *) override {
+        m_hover.clear();
+        update();
+    }
+    void paintEvent(QPaintEvent *) override {
+        const auto &st = Style::get();
+        QPainter p(this);
+        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        QPainterPath clip;
+        clip.addRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 18, 18);
+        p.setClipPath(clip);
+        QLinearGradient sky(0, 0, width(), height());
+        sky.setColorAt(0, st.accent());
+        sky.setColorAt(1, st.ground());
+        p.fillRect(rect(), sky);
+        const auto path = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation)
+                          + "/omarchy/current/background";
+        const auto image = Thumbs::get().image(QFileInfo(path).canonicalFilePath());
+        if (!image.isNull()) {
+            const auto scaled = image.size().scaled(size(), Qt::KeepAspectRatioByExpanding);
+            p.drawImage(QRect(QPoint((width()-scaled.width())/2, (height()-scaled.height())/2), scaled), image);
+        }
+        p.setFont(st.font(14, QFont::DemiBold));
+        for (const auto &region : regions()) {
+            const bool bar = region.id == "bar";
+            const int radius = bar ? 17 : m_settings->intValue("frames.rounding");
+            const bool hot = m_hover == region.id;
+            const qreal opacity = region.id == "glass" && m_settings->boolValue("glass.enabled")
+                                      ? m_settings->intValue("glass.opacity") / 100.0 : 0.96;
+            p.setBrush(Style::alpha(st.paper(), opacity));
+            p.setPen(QPen(hot ? st.accent() : st.line(), hot ? 3 : qMax(1, m_settings->intValue("frames.border"))));
+            p.drawRoundedRect(region.box, radius, radius);
+            p.save();
+            p.translate(region.box.center());
+            if (bar && region.box.width() < region.box.height()) p.rotate(-90);
+            if (!bar) {
+                Rail::glyph(p, region.id, QRectF(-16, -32, 32, 32), st.accent());
+                p.translate(0, 20);
+            }
+            const QRectF label(-74, -14, 148, 28);
+            p.setPen(st.ink());
+            p.drawText(label, Qt::AlignCenter, region.label);
+            p.restore();
+        }
+        const QRectF wallpaper(46, height()-48, 124, 32);
+        p.setPen(Qt::NoPen);
+        p.setBrush(m_hover == "wallpapers" ? st.accent() : st.paper());
+        p.drawRoundedRect(wallpaper, 16, 16);
+        p.setPen(m_hover == "wallpapers" ? st.onAccent() : st.ink());
+        p.drawText(wallpaper, Qt::AlignCenter, Pages::tr("Wallpapers"));
+    }
+
+    Settings *m_settings;
+    std::function<void(const QString &)> m_go;
+    QString m_hover;
+};
+}
+
 QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<void(const QString &)> &go) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
 
-    // Up time beside the theme being worn.
-    auto *top = new QHBoxLayout;
-    top->setSpacing(14);
-    auto *upCard = new Card;
-    auto *upCol = new QVBoxLayout(upCard);
-    upCol->setContentsMargins(18, 18, 18, 16);
-    upCol->addWidget(new UptimeClock(client));
-    top->addWidget(upCard, 2);
-    auto *nowCard = new Card;
-    auto *nowCol = new QVBoxLayout(nowCard);
-    nowCol->setContentsMargins(24, 18, 24, 16);
-    auto *now = new ThemeNow(client);
-    QObject::connect(now, &ThemeNow::browse, now, [go] { go("themes"); });
-    nowCol->addWidget(now);
-    top->addWidget(nowCard, 3);
-    col->addLayout(top);
+    col->addWidget(new DesktopPreview(s, client, go));
+    auto *recent = new Ink({}, 14, QFont::DemiBold, Ink::Soft);
+    recent->setTextFormat(Qt::PlainText);
+    recent->setWordWrap(true);
+    recent->hide();
+    col->addWidget(recent);
+    QObject::connect(s, &Settings::changed, recent, [s, recent, keys = QStringList{}](const QString &key) mutable {
+        keys.removeAll(key);
+        keys.prepend(key);
+        keys = keys.mid(0, 3);
+        QStringList changes;
+        for (const auto &k : keys)
+            changes.append(s->describe(k));
+        recent->setText(Pages::tr("Recently changed") + "   ·   " + changes.join("   ·   "));
+        recent->show();
+    });
 
     // An old Omagami setup, offered once, until it's brought over.
     auto *omagami = new Card;
@@ -546,7 +672,7 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     col->addWidget(omagami);
 
     // A tile for each part of Origami, saying how it is.
-    auto *tiles = new QuickTiles(s, client);
+    auto *tiles = new QuickTiles(client);
     tiles->setAccessibleName(tr("Jump to"));
     QObject::connect(tiles, &QuickTiles::chosen, tiles, go);
     col->addWidget(tiles);
@@ -559,7 +685,7 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     else
         hello = (hour < 5 ? tr("Up late, %1?") : hour < 7 ? tr("Up early, %1?") : hour < 12 ? tr("Good morning, %1!") : hour < 18 ? tr("Good afternoon, %1!") : tr("Good evening, %1!"))
                     .arg(name);
-    return page(hello, tr("Here's your desktop at a glance."), body);
+    return page(hello, tr("Select the background, bar or a window to customise it."), body);
 }
 
 namespace {
@@ -624,7 +750,7 @@ QWidget *coloursTabBody(Settings *s, OrigamiClient *client, const std::function<
     return body;
 }
 
-QWidget *barTabBody(Settings *s, OrigamiClient *client) {
+QWidget *barTabBody(Settings *s, OrigamiClient *client, QVBoxLayout *widgets, QVBoxLayout *behaviour) {
     auto *body = new QWidget;
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
@@ -670,7 +796,7 @@ QWidget *barTabBody(Settings *s, OrigamiClient *client) {
 
     auto *autohide = new FoldRow(Pages::tr("Tuck the bar away"), Pages::tr("It slides out of sight until the pointer reaches its edge."));
     bindFold(autohide->fold(), s, "bar.autohide");
-    col->addWidget(autohide);
+    behaviour->addWidget(autohide);
 
     // Geometry & behavior controls shared across Omarchy's native bar and the standalone bar.
     auto *tune = new QWidget;
@@ -734,22 +860,22 @@ QWidget *barTabBody(Settings *s, OrigamiClient *client) {
             actionChips->setCurrent(s->text(k));
     });
     actionRow->addWidget(actionChips, 0, Qt::AlignVCenter);
-    tuneCol->addWidget(actionCard);
+    behaviour->addWidget(actionCard);
 
     auto *activities = new FoldRow(Pages::tr("Island live activities"),
                                    Pages::tr("Show compact album art, equalizer, volume and now-playing banners right inside the floating island."));
     bindFold(activities->fold(), s, "bar.islandActivities");
-    tuneCol->addWidget(activities);
+    widgets->addWidget(activities);
 
     auto *clock24 = new FoldRow(Pages::tr("24-hour clock"),
                                 Pages::tr("Use 24-hour time on the bar and Island pill instead of AM/PM."));
     bindFold(clock24->fold(), s, "bar.clock24h");
-    tuneCol->addWidget(clock24);
+    widgets->addWidget(clock24);
 
     auto *showTitle = new FoldRow(Pages::tr("Focused window title"),
                                   Pages::tr("Show the active window title on Origami's standalone bar."));
     bindFold(showTitle->fold(), s, "bar.showTitle");
-    tuneCol->addWidget(showTitle);
+    widgets->addWidget(showTitle);
 
     const auto syncBarOptions = [s, widthDial, dials2Row, islandPosDial, islandCurveRow, actionCard, activities] {
         const QString st = s->text("bar.style");
@@ -816,7 +942,7 @@ QWidget *spotlightTabBody(Settings *s, OrigamiClient *client, const std::functio
     return body;
 }
 
-QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say, QVBoxLayout *snapping) {
     auto *body = new QWidget;
     // Scroll the page instead of compressing neighbouring cards during the reveal.
     body->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -826,17 +952,12 @@ QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<v
 
     col->addWidget(moduleRow(client, "origami.frames", Pages::tr("Frames on your desktop"),
                              Pages::tr("Use these gaps, corners and borders. Turning it off puts back Omarchy's own.")));
-    col->addWidget(moduleRow(client, "origami.organiser", Pages::tr("Frame organiser on Super + Ctrl + Alt + arrows"),
+    snapping->addWidget(moduleRow(client, "origami.organiser", Pages::tr("Frame organiser on Super + Ctrl + Alt + arrows"),
                              Pages::tr("Snap the focused frame to half the display, then a quarter, or all of it. Down from "
                                        "the whole display puts it back in the middle; Super + T tiles it again. Super + Z "
                                        "shows snap layouts, then offers your other frames to fill the rest; G there puts "
                                        "the frames you last snapped together back together. On niri the arrows "
                                        "make the focused column narrower, wider, the whole display or half of it.")));
-
-    // The displays the frames sit on, dropping down from one line.
-    auto *displays = new DisplayManager(client);
-    QObject::connect(displays, &DisplayManager::said, displays, say);
-    col->addWidget(displays);
 
     // Windows-like Floating-First vs Tiling desktop mode (Omagami-inspired)
     auto *modeWrap = new QWidget;
@@ -857,7 +978,7 @@ QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<v
     auto *edgeSnap = new FoldRow(Pages::tr("Drag to snap"),
                                  Pages::tr("Drop at either side for half the screen, a corner for a quarter, or the top to fill. Nearby windows also snap together."));
     bindFold(edgeSnap->fold(), s, "frames.edgeSnap");
-    modeCol->addWidget(edgeSnap);
+    snapping->addWidget(edgeSnap);
 
     auto *floatBars = new FoldRow(Pages::tr("Titlebar double-click & smooth snap motion"),
                                   Pages::tr("Double-click floating titlebars to maximize or restore, with smooth Omagami-style snap motion and stable cursor."));
@@ -923,7 +1044,7 @@ QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<v
     auto *own = new OwnLayouts(client);
     own->setObjectName(QStringLiteral("ownLayouts"));
     QObject::connect(own, &OwnLayouts::said, own, say);
-    col->addWidget(own);
+    snapping->addWidget(own);
     return body;
 }
 
@@ -995,7 +1116,7 @@ private:
     bool m_hovered = false;
 };
 
-QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say, QVBoxLayout *exceptions) {
     auto *body = new QWidget;
     // Let the page scroll before any of the glass controls are compressed.
     body->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -1220,7 +1341,7 @@ QWidget *glassTabBody(Settings *s, OrigamiClient *client, const std::function<vo
     solidToggles->addWidget(video, 1);
     solidCol->addLayout(solidToggles);
     solidCol->addWidget(new SolidApps(s, client));
-    col->addWidget(section(Pages::tr("Apps that stay solid"), solid,
+    exceptions->addWidget(section(Pages::tr("Apps that stay solid"), solid,
                            Pages::tr("Exclude these windows from transparency and Liquid effects.")));
     return body;
 }
@@ -1324,6 +1445,11 @@ QWidget *shortcutsTabBody(OrigamiClient *client, const std::function<void(const 
 }
 } // namespace
 
+void Pages::onTabChanged(QWidget *pageWidget, const std::function<void()> &callback) {
+    if (auto *deck = dynamic_cast<TabDeck *>(pageWidget->findChild<QWidget *>("tabDeck")))
+        deck->changed = callback;
+}
+
 bool Pages::selectTab(QWidget *pageWidget, const QString &tabId) {
     if (!pageWidget)
         return false;
@@ -1357,9 +1483,9 @@ QWidget *Pages::appearance(Settings *s, OrigamiClient *client, const std::functi
     QWidget *pg = tabbedPage(tr("Themes"),
                              tr("Choose, create, or schedule desktop themes."),
                              {{"themes", tr("Installed"), manager},
-                              {"browse", tr("Browse"), browseThemes(s, say, client)},
-                              {"studio", tr("Studio"), studio},
-                              {"schedule", tr("Switching"), themeOptions(s, client)}});
+                              {"browse", tr("Discover"), browseThemes(s, say, client)},
+                              {"studio", tr("Create"), studio},
+                              {"schedule", tr("Schedule"), themeOptions(s, client)}});
     QObject::connect(manager, &ThemeManager::edit, pg, [pg, studio](const QString &id) {
         Pages::selectTab(pg, QStringLiteral("studio"));
         studio->loadTheme(id);
@@ -1367,37 +1493,22 @@ QWidget *Pages::appearance(Settings *s, OrigamiClient *client, const std::functi
     return pg;
 }
 
-QWidget *Pages::style(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
-    return tabbedPage(tr("Style & Glass"),
-                      tr("Tune window glass, app colours, monospace fonts, icons, and lock & login screens."),
-                      {{"glass", tr("Glass"), glassTabBody(s, client, say)},
-                       {"colours", tr("Colours & Fonts"), coloursTabBody(s, client, say)},
-                       {"lock", tr("Lock & Login"), lockTabBody(s, client)}});
+QWidget *Pages::colours(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    return page(tr("Colours & Fonts"), tr("App colours, fonts and icons."), coloursTabBody(s, client, say));
 }
 
-QWidget *Pages::desktop(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
-    auto *shellsList = new ShellList(client);
-    QObject::connect(shellsList, &ShellList::said, shellsList, say);
-    auto *shellsBody = new QWidget;
-    auto *shellsCol = new QVBoxLayout(shellsBody);
-    shellsCol->setContentsMargins(0, 0, 0, 0);
-    shellsCol->setSpacing(14);
-    shellsCol->addWidget(section(tr("Custom shells"), shellsList,
-                                 tr("Custom shells from GitHub, each pinned to one exact commit. Built into Origami's own folder.")));
-    return tabbedPage(tr("Desktop"), tr("Arrange windows and displays, shape the bar, or run a custom desktop shell."),
-                      {{"frames", tr("Windows & Displays"), framesTabBody(s, client, say)},
-                       {"bar", tr("Bar"), barTabBody(s, client)},
-                       {"shells", tr("Shells"), shellsBody}});
+QWidget *Pages::profiles(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    return page(tr("Profiles"), tr("Save and restore desktop setups."), profilesTabBody(client, say));
 }
 
-QWidget *Pages::controls(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say,
-                         const std::function<void()> &trySpotlight) {
-    return tabbedPage(tr("Search & Keys"), tr("Configure Spotlight search and remap Origami and desktop shortcuts."),
-                      {{"spotlight", tr("Spotlight"), spotlightTabBody(s, client, trySpotlight)},
-                       {"shortcuts", tr("Shortcuts"), shortcutsTabBody(client, say)}});
+QWidget *Pages::displays(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
+    auto *manager = new DisplayManager(client);
+    QObject::connect(manager, &DisplayManager::said, manager, say);
+    manager->setOpen(true);
+    return page(tr("Displays"), tr("Arrange monitors and adjust resolution, scale and refresh rate."), manager);
 }
 
-QWidget *Pages::general(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say, const std::function<void()> &disable) {
+QWidget *Pages::general(Settings *s, const std::function<void()> &disable) {
     auto *advanced = new QWidget;
     auto *layout = new QVBoxLayout(advanced);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -1405,9 +1516,8 @@ QWidget *Pages::general(Settings *s, OrigamiClient *client, const std::function<
     QObject::connect(kill, &PaperButton::clicked, kill, disable);
     layout->addWidget(section(tr("Disable or remove Origami"), kill,
         tr("Disable Origami first. To uninstall, reopen it and choose Advanced → Remove Origami.")));
-    return tabbedPage(tr("Preferences"), tr("Customise Origami, manage saved setups and control the background service."),
-                      {{"preferences", tr("Interface"), preferencesTabBody(s)},
-                       {"profiles", tr("Profiles"), profilesTabBody(client, say)},
+    return tabbedPage(tr("Preferences"), tr("Customise Origami and control the background service."),
+                      {{"preferences", tr("General"), preferencesTabBody(s)},
                        {"advanced", tr("Advanced"), advanced}});
 }
 
@@ -1548,9 +1658,20 @@ QWidget *Pages::appColours(Settings *s, OrigamiClient *client) {
                    tr("Matugen builds a palette from your wallpaper or theme accent. Light and Dark keep the theme's accent."));
 }
 
+static QVBoxLayout *tabColumn() {
+    auto *column = new QVBoxLayout(new QWidget);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(14);
+    return column;
+}
+
 QWidget *Pages::bar(Settings *s, OrigamiClient *client) {
-    return page(tr("Bar"), tr("Shape it, then put it where you want it."), barTabBody(s, client),
-                tr("Changes reach Origami's bar as you make them."));
+    auto *widgets = tabColumn();
+    auto *behaviour = tabColumn();
+    return tabbedPage(tr("Bar & Island"), tr("Shape it, then put it where you want it."),
+                      {{"bar", tr("Style"), barTabBody(s, client, widgets, behaviour)},
+                       {"widgets", tr("Widgets"), widgets->parentWidget()},
+                       {"behaviour", tr("Behaviour"), behaviour->parentWidget()}});
 }
 
 QWidget *Pages::spotlight(Settings *s, OrigamiClient *client, const std::function<void()> &tryIt) {
@@ -1657,12 +1778,12 @@ QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::functi
     paletteCol->addWidget(colors);
 
     QWidget *pg = tabbedPage(tr("Wallpapers"),
-                             tr("Manage saved backgrounds, search across aggregators, or configure wallpaper sources."),
+                             tr("Choose a background, discover pictures or set up a slideshow."),
                              {{"library", tr("Library"), library},
                               {"pictures", tr("Discover"), discover},
-                              {"motion", tr("Slideshow & Motion"), motionPage},
+                              {"motion", tr("Motion"), motionPage},
                               {"palette", tr("Palette"), palette},
-                              {"sources", tr("Aggregators"), sources}});
+                              {"sources", tr("Sources"), sources}});
     QObject::connect(discover, &UnifiedDiscoverView::openAggregators, pg, [pg] {
         Pages::selectTab(pg, QStringLiteral("sources"));
     });
@@ -1677,13 +1798,17 @@ QWidget *Pages::shells(OrigamiClient *client, const std::function<void(const QSt
 }
 
 QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
-    return page(tr("Frames"), tr("Gaps, corners and borders, shaped by hand."), framesTabBody(s, client, say),
-                tr("Saved as you go, and on your desktop while Frames on your desktop is on."));
+    auto *snapping = tabColumn();
+    return tabbedPage(tr("Windows"), tr("Gaps, corners and borders, shaped by hand."),
+                      {{"frames", tr("Layout"), framesTabBody(s, client, say, snapping)},
+                       {"snapping", tr("Snapping"), snapping->parentWidget()}});
 }
 
 QWidget *Pages::glass(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
-    return page(tr("Glass"), tr("How much of the wallpaper shows through, and how it bends."), glassTabBody(s, client, say),
-                tr("Changes save automatically. Enable window effects and transparency to apply them to windows."));
+    auto *exceptions = tabColumn();
+    return tabbedPage(tr("Glass"), tr("How much of the wallpaper shows through, and how it bends."),
+                      {{"glass", tr("Appearance"), glassTabBody(s, client, say, exceptions)},
+                       {"exceptions", tr("App Exceptions"), exceptions->parentWidget()}});
 }
 
 QWidget *Pages::lock(Settings *s, OrigamiClient *client) {

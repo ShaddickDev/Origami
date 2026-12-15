@@ -52,24 +52,25 @@ No setup is needed after installing: turn things on from inside the app.
 
 ## Finding settings
 
-Use the sidebar search or press **Ctrl + K** to jump to a setting.
+On Home, select the background, bar or either window to customise it.
+Press **Ctrl + F** to search settings or **Ctrl + K** for Spotlight.
+Use **Alt + Left** and **Alt + Right** to retrace your steps.
 
 | Section | Pages |
 |---|---|
-| Appearance | Themes, Wallpapers |
-| Desktop | Windows & Displays, Bar |
-| Search & keys | Spotlight, Shortcuts |
-| System | Lock & Login, Preferences |
+| Appearance | Themes, Wallpapers, Glass, Colours & Fonts, Lock & Login |
+| Desktop | Bar & Island, Windows, Displays, Spotlight, Shortcuts |
+| System | Apps, Profiles, Shells, Preferences |
 
 Open **Themes → Installed** to search and apply themes. Use **…** on a card
-to edit or duplicate it in **Studio**. Hiding a built-in theme only changes
+to edit or duplicate it in **Create**. Hiding a built-in theme only changes
 this gallery. Deleting a personal theme moves its folder out of Omarchy’s
 theme list. Use **Restore** to bring either kind back. Switch away from the
 active theme before deleting it.
 
-**Browse** installs community themes from the catalog or a GitHub URL.
+**Discover** installs community themes from the catalog or a GitHub URL.
 Only install themes from sources you trust because they can run scripts.
-**Switching** controls day and night themes and the flyout, **Colours & fonts**
+**Schedule** controls day and night themes and the flyout, **Colours & fonts**
 adjusts app colours, icons and fonts, and **Glass** controls transparency.
 Wallpapers, Windows, Bar and Spotlight each have a sidebar entry.
 
@@ -86,12 +87,12 @@ background is protected until you select another one.
 
 In **Discover**, choose a Wallhaven picture and select **Save to library**
 to keep it without changing the desktop, or **Apply** to use it immediately.
-**Slideshow & Motion** rotates still pictures from the current theme, library
-or favourites. **Colours** controls the palette generated from the wallpaper.
+**Motion** rotates still pictures from the current theme, library
+or favourites. **Palette** controls the palette generated from the wallpaper.
 
 ## Turning Origami off
 
-Choose **Home → Kill Origami** and confirm. Origami saves which modules were
+Choose **Preferences → Advanced → Kill Origami** and confirm. Origami saves which modules were
 enabled, restores the previous desktop settings managed by those modules,
 stops its helpers and background service, and stays off across logins.
 Launch Origami and choose **Enable Origami** to restore that selection.
