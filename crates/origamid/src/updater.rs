@@ -474,11 +474,13 @@ if command -v flock >/dev/null 2>&1; then
   flock -n 9 || exit 0
 fi
 
+CARD_ID=0
+STAGE="Fetching source"
 notify() {{
   local summary="$1" body="$2" urgency="${{3:-normal}}"
   (( NOTIFY )) || return 0
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send -a Origami -i origami -u "$urgency" "$summary" "$body" >/dev/null 2>&1 || true
+    CARD_ID="$(notify-send -p -r "$CARD_ID" -a Origami -i origami -u "$urgency" -- "$summary" "$body" 2>/dev/null)" || CARD_ID=0
   fi
 }}
 
@@ -491,11 +493,19 @@ cleanup() {{
 trap cleanup EXIT
 
 on_error() {{
-  local tail_err=""
-  if [[ -f $LOG_FILE ]]; then
-    tail_err="$(tail -n 3 "$LOG_FILE" | tr '\n' ' ' | cut -c1-160)"
-  fi
-  notify "Origami update failed" "${{tail_err:-See $LOG_FILE}}" "critical"
+  trap - ERR
+  local detail
+  detail="$(grep -m1 -Ei 'fatal:|error(\[[^]]+\])?:|CMake Error|permission denied|no space left' "$LOG_FILE" || tail -n 1 "$LOG_FILE")"
+  detail="$(printf '%s' "$detail" | sed -E 's@^/[^:]+/@@' | cut -c1-160)"
+  echo "Update failed during $STAGE"
+  (( NOTIFY )) || return 0
+  command -v notify-send >/dev/null 2>&1 || return 0
+  # Release the update lock while the card waits for input.
+  (
+    action="$(notify-send -r "$CARD_ID" -a Origami -i origami -u critical \
+      -A 'log=View log' -- "Origami update failed · $STAGE" "$detail")" || exit 0
+    if [[ $action == log ]]; then xdg-open "$LOG_FILE"; fi
+  ) 9>&- >/dev/null 2>&1 &
 }}
 trap on_error ERR
 
@@ -528,6 +538,7 @@ NEW_SUBJECT=""
 
 # 1. NixOS profile install
 if [[ $PREFIX == /nix/store/* ]] || ([[ -r /etc/os-release ]] && grep -q '^ID=nixos' /etc/os-release); then
+  STAGE="Updating Nix profile"
   nix --extra-experimental-features "nix-command flakes" profile install "github:{repo}/$BRANCH#origami" --refresh || \
     nix --extra-experimental-features "nix-command flakes" profile upgrade origami
   restart_origami "$(command -v origamid || echo origamid)"
@@ -573,6 +584,9 @@ BUILD_DIR="$WORK/build"
 JOBS=$(( ($(nproc 2>/dev/null || echo 4) + 1) / 2 ))
 (( JOBS < 1 )) && JOBS=1
 
+STAGE="Configuring build"
+notify "Updating Origami…" "Building $BRANCH · ${{NEW_SHA:0:7}}"
+
 # D-Bus activation can omit rustup's bin directory from PATH.
 if ! command -v cargo >/dev/null 2>&1; then
   cargo_bin="${{CARGO_HOME:-$HOME/.cargo}}/bin"
@@ -585,15 +599,19 @@ fi
 
 cmake -S "$SRC" -B "$BUILD_DIR" \
   -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_TESTING=OFF \
   -DCMAKE_INSTALL_PREFIX="$INSTALL_PREFIX" \
   -DORIGAMI_SHIP_LIQUID_SOURCE=ON \
   -DORIGAMI_LIQUID_JOBS="$JOBS"
+STAGE="Building Origami"
 if command -v ionice >/dev/null 2>&1; then
   CARGO_BUILD_JOBS="$JOBS" nice -n 10 ionice -c 3 cmake --build "$BUILD_DIR" -j"$JOBS"
 else
   CARGO_BUILD_JOBS="$JOBS" nice -n 10 cmake --build "$BUILD_DIR" -j"$JOBS"
 fi
 
+STAGE="Installing Origami"
+notify "Updating Origami…" "Installing ${{NEW_SHA:0:7}} and restarting desktop services"
 stop_origami
 cmake --install "$BUILD_DIR"
 
@@ -709,6 +727,18 @@ fn extract_etag(headers: &str) -> Option<String> {
     None
 }
 
+fn update_body(status: &UpdateStatus) -> String {
+    let mut body = format!(
+        "{} · {} → {}",
+        status.branch, status.installed_short, status.latest_short
+    );
+    if !status.latest_subject.is_empty() {
+        body.push('\n');
+        body.push_str(&status.latest_subject);
+    }
+    body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
 /// Sends an interactive FreeDesktop desktop notification advertising an
 /// available GitHub push update with an **Update now** action button.
 pub async fn send_update_notification(
@@ -725,11 +755,7 @@ pub async fn send_update_notification(
     .await
     .map_err(|e| Error(format!("notifications proxy: {e}")))?;
 
-    let body = if status.latest_subject.is_empty() {
-        format!("New commit {} pushed to {}", status.latest_short, status.branch)
-    } else {
-        format!("{} · {}", status.latest_short, status.latest_subject)
-    };
+    let body = update_body(status);
     let actions: Vec<&str> = vec!["update", "Update now", "later", "Later"];
     let mut hints: HashMap<&str, zbus::Variant<'_>> = HashMap::new();
     hints.insert("desktop-entry", zbus::Variant::from("origami"));
@@ -869,6 +895,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_card_and_release_script() {
+        let home = tempfile::tempdir().unwrap();
+        let updater = Updater::new(Ctx::for_home(home.path()));
+        let mut status = updater.status();
+        status.branch = "main".into();
+        status.installed_short = "6ffc01c".into();
+        status.latest_short = "519fc46".into();
+        status.latest_subject = "Fix <shell> & bar".into();
+        assert_eq!(update_body(&status), "main · 6ffc01c → 519fc46\nFix &lt;shell&gt; &amp; bar");
+        let script = updater.build_update_script(true);
+        assert!(script.contains("-DBUILD_TESTING=OFF"));
+        assert!(Command::new("bash").args(["-n", "-c", &script]).status().unwrap().success());
+    }
 
     #[test]
     fn parses_github_commit_json_and_truncates_subject() {

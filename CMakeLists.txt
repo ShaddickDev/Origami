@@ -10,9 +10,12 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # The app is C++ only: Qt Widgets, every control drawn by hand. No QML.
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network Svg DBus Test OpenGL)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network Svg DBus OpenGL)
 
-enable_testing()
+include(CTest)
+if(BUILD_TESTING)
+  find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+endif()
 add_subdirectory(app)
 add_subdirectory(shell)
 

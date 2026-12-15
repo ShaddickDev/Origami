@@ -12,10 +12,12 @@ target_compile_options(origami_core PUBLIC -Wall -Wextra)
 add_executable(origami src/main.cpp src/resources.qrc)
 target_link_libraries(origami PRIVATE origami_core)
 
-add_executable(origami_tests tests/origami_tests.cpp src/resources.qrc)
-target_link_libraries(origami_tests PRIVATE origami_core Qt6::Test)
-add_test(NAME origami_tests COMMAND origami_tests)
-set_tests_properties(origami_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
+if(BUILD_TESTING)
+  add_executable(origami_tests tests/origami_tests.cpp src/resources.qrc)
+  target_link_libraries(origami_tests PRIVATE origami_core Qt6::Test)
+  add_test(NAME origami_tests COMMAND origami_tests)
+  set_tests_properties(origami_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
+endif()
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
