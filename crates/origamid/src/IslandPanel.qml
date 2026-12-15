@@ -23,8 +23,8 @@
       // only the shrinking sheet takes input so desktop clicks work immediately.
       mask: Region {
         item: barWindow.foldPanelOpen ? null : foldSheet
-        width: foldPanel.screenW
-        height: foldPanel.screenH
+        width: barWindow.foldPanelOpen ? foldPanel.screenW : foldSheet.width
+        height: barWindow.foldPanelOpen ? foldPanel.screenH : foldSheet.height
       }
 
       Binding {
@@ -67,6 +67,7 @@
           })
         } else {
           hoverCloseTimer.stop()
+          if (barWindow.foldPanelOpen) closePanel()
           morphTarget = 0
         }
       }

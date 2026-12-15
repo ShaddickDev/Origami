@@ -60,7 +60,9 @@ Item {
     out.sort((a, b) => a.id - b.id)
     if (out.length === 0 && activeWsId > 0)
       out.push({ id: activeWsId, name: String(activeWsId) })
-    return out.slice(0, 7)
+    const active = out.findIndex(ws => ws.id === activeWsId)
+    const first = Math.max(0, Math.min(active - 3, out.length - 7))
+    return out.slice(first, first + 7)
   }
 
   readonly property real span: vertical ? parent.height : parent.width
@@ -169,7 +171,7 @@ Item {
     id: hoverOpenTimer
     interval: 120
     onTriggered: {
-      if (foldPill.island && pillHover.hovered && root.foldIslandAction === "hover" && !foldPill.expanded && !root.foldDraggingBar) {
+      if (foldPill.island && pillHover.hovered && root.foldIslandAction === "hover" && !foldPill.expanded && !root.foldDraggingBar && !root.foldResizing) {
         foldPill.foldWidgetMode = false
         barWindow.foldPanelOpen = true
       }
@@ -276,6 +278,13 @@ Item {
         if (Math.abs(off - 0.5) < 0.04) off = 0.5
         root.foldLiveIslandOffset = off
       }
+    }
+    onCanceled: {
+      if (!dragged) return
+      dragged = false
+      root.foldDraggingBar = false
+      root.foldDragEdge = ""
+      root.foldLiveIslandOffset = -1
     }
     onReleased: (mouse) => {
       if (dragged) {
@@ -441,8 +450,11 @@ Item {
       // Centre: Crisp Clock or Live Song Banner
       Text {
         id: title
-        anchors.centerIn: parent
-        width: Math.max(0, Math.min(implicitWidth, parent.width - leftCluster.width - rightCluster.width - 18))
+        anchors.verticalCenter: parent.verticalCenter
+        readonly property real startX: leftCluster.x + leftCluster.width + 9
+        readonly property real endX: rightCluster.x - 9
+        width: Math.max(0, Math.min(implicitWidth, endX - startX))
+        x: Math.round(Math.max(startX, Math.min((parent.width - width) / 2, endX - width)))
         horizontalAlignment: Text.AlignHCenter
         text: foldPill.songMode ? foldPill.song : Qt.formatTime(now, root.foldClock24h ? "hh:mm" : "h:mm ap")
         property date now: new Date()

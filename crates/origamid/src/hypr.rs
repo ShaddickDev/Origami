@@ -242,6 +242,13 @@ fn frames(s: &Map<String, Value>) -> String {
                }},\n\
              }})\n"
         ));
+        if edge_snap {
+            out.push_str(
+                &include_str!("edge_snap.lua")
+                    .replace("__OUTER__", &gaps_out.to_string())
+                    .replace("__INNER__", &gaps_in.to_string()),
+            );
+        }
         if titlebars {
             out.push_str(
                 "-- Smooth snap transitions and double-click titlebar to maximize.\n\
@@ -511,6 +518,12 @@ mod tests {
         assert!(lua.contains("monitor_gap = 14,"), "{lua}");
         assert!(lua.contains("window_gap = 10,"), "{lua}");
         assert!(lua.contains("no_warps = true,"), "{lua}");
+        assert!(lua.contains("local outer, inner = 14, 8"));
+        let disabled = Generator::Frames.render(
+            &map(json!({"frames.mode": "floating", "frames.edgeSnap": false})),
+            &Found::default(),
+        );
+        assert!(!disabled.contains("mouse:272"));
         assert!(lua.contains("origamiSnap"), "{lua}");
         assert!(lua.contains("on_double_click"), "{lua}");
     }

@@ -60,6 +60,15 @@ pub struct Rect {
 }
 
 impl Rect {
+    // Hyprland positions the client below the external titlebar.
+    fn inset_top(self, pixels: f64) -> Self {
+        Self {
+            y: self.y + pixels,
+            h: (self.h - pixels).max(1.0),
+            ..self
+        }
+    }
+
     fn near(&self, o: &Rect) -> bool {
         let t = 12.0;
         (self.x - o.x).abs() <= t
@@ -178,9 +187,22 @@ fn gaps(settings: &Map<String, Value>) -> (f64, f64) {
     (get("frames.gapsOut", 10.0), get("frames.gapsIn", 5.0))
 }
 
+fn titlebar_height() -> f64 {
+    hyprctl_query(&["getoption", "plugin:hyprbars:bar_height"])
+        .ok()
+        .and_then(|v| v["int"].as_f64())
+        .unwrap_or(0.0)
+        .max(0.0)
+}
+
 fn hyprctl_json(what: &str) -> Result<Value> {
+    hyprctl_query(&[what])
+}
+
+fn hyprctl_query(args: &[&str]) -> Result<Value> {
     let out = std::process::Command::new("hyprctl")
-        .args(["-j", what])
+        .arg("-j")
+        .args(args)
         .output()
         .map_err(|e| Error(format!("could not run hyprctl: {e}")))?;
     serde_json::from_slice(&out.stdout).map_err(|_| Error("Hyprland didn't answer".into()))
@@ -535,10 +557,15 @@ pub fn restore_group_for(settings: &Map<String, Value>, address: Option<&str>) -
         free_area(monitor).ok_or_else(|| Error("Hyprland didn't say the display's size".into()))?;
     let (outer, inner) = gaps(settings);
 
+    let bar = titlebar_height();
     let place = |zone: usize, a: &str| -> Result<()> {
-        let f = *zones
-            .get(zone)
-            .ok_or_else(|| Error(format!("the {} layout has {} zones", group.layout, zones.len())))?;
+        let f = *zones.get(zone).ok_or_else(|| {
+            Error(format!(
+                "the {} layout has {} zones",
+                group.layout,
+                zones.len()
+            ))
+        })?;
         let client = clients
             .as_array()
             .into_iter()
@@ -561,7 +588,11 @@ pub fn restore_group_for(settings: &Map<String, Value>, address: Option<&str>) -
                 ));
             }
         }
-        cmds.extend(commands(a, floating, layout_rect(f, area, outer, inner)));
+        cmds.extend(commands(
+            a,
+            floating,
+            layout_rect(f, area, outer, inner).inset_top(bar),
+        ));
         cmds.push(format!("hl.dsp.focus({{ window = \"address:{a}\" }})"));
         hyprctl_batch(&cmds)
     };
@@ -654,12 +685,10 @@ pub fn put(
     let f = *zones
         .get(zone)
         .ok_or_else(|| Error(format!("the {name} layout has {} zones", zones.len())))?;
-    let active = hyprctl_json("activewindow")?;
-    let monitor_id = active.get("monitor").and_then(Value::as_i64);
     let target = match address {
         Some(a) if valid_address(a) => a.to_string(),
         Some(_) => return fail("that isn't a frame's address"),
-        None => active
+        None => hyprctl_json("activewindow")?
             .get("address")
             .and_then(Value::as_str)
             .filter(|a| valid_address(a))
@@ -667,12 +696,14 @@ pub fn put(
             .to_string(),
     };
     let clients = hyprctl_json("clients")?;
-    let floating = clients
+    let client = clients
         .as_array()
         .into_iter()
         .flatten()
         .find(|c| c.get("address").and_then(Value::as_str) == Some(target.as_str()))
-        .ok_or_else(|| Error("that frame has gone".into()))?
+        .ok_or_else(|| Error("that frame has gone".into()))?;
+    let monitor_id = client.get("monitor").and_then(Value::as_i64);
+    let floating = client
         .get("floating")
         .and_then(Value::as_bool)
         .unwrap_or(false);
@@ -687,7 +718,8 @@ pub fn put(
     let area =
         free_area(monitor).ok_or_else(|| Error("Hyprland didn't say the display's size".into()))?;
     let (outer, inner) = gaps(settings);
-    let mut cmds = commands(&target, floating, layout_rect(f, area, outer, inner));
+    let rect = layout_rect(f, area, outer, inner).inset_top(titlebar_height());
+    let mut cmds = commands(&target, floating, rect);
     cmds.push(format!("hl.dsp.focus({{ window = \"address:{target}\" }})"));
     hyprctl_batch(&cmds)
 }
@@ -737,15 +769,22 @@ pub fn move_focused(settings: &Map<String, Value>, dir: Dir) -> Result<Option<Zo
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let (outer, inner) = gaps(settings);
+    let bar = titlebar_height();
     let from = if floating {
-        zone_of(Rect { x, y, w, h }, area, outer, inner)
+        let client = Rect { x, y, w, h };
+        zone_of(client.inset_top(-bar), area, outer, inner)
+            .or_else(|| zone_of(client, area, outer, inner))
     } else {
         None
     };
     let Some(to) = next(from, dir) else {
         return Ok(from);
     };
-    let cmds = commands(address, floating, zone_rect(to, area, outer, inner));
+    let cmds = commands(
+        address,
+        floating,
+        zone_rect(to, area, outer, inner).inset_top(bar),
+    );
     hyprctl_batch(&cmds)?;
     Ok(Some(to))
 }
@@ -843,6 +882,10 @@ mod tests {
     fn zones_fill_the_display_with_its_gaps() {
         let l = zone_rect(Zone::Left, AREA, 10.0, 5.0);
         let r = zone_rect(Zone::Right, AREA, 10.0, 5.0);
+        let client = l.inset_top(30.0);
+        assert_eq!(client.y, 66.0);
+        assert_eq!(client.y + client.h, l.y + l.h);
+        assert_eq!(client.inset_top(-30.0), l);
         assert_eq!((l.x, l.y, l.h), (1930.0, 36.0, 1394.0));
         assert_eq!(r.x + r.w, AREA.x + AREA.w - 10.0);
         assert!(r.x - (l.x + l.w) >= 5.0);

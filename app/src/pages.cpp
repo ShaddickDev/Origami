@@ -845,8 +845,8 @@ QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<v
     bindPicker(modePicker, s, "frames.mode");
     modeCol->addWidget(modePicker);
 
-    auto *edgeSnap = new FoldRow(Pages::tr("Magnetic edge & window snapping"),
-                                 Pages::tr("Snap dragged floating windows cleanly to screen edges and neighbouring frames at your Frame gap."));
+    auto *edgeSnap = new FoldRow(Pages::tr("Drag to snap"),
+                                 Pages::tr("Drop at either side for half the screen, a corner for a quarter, or the top to fill. Nearby windows also snap together."));
     bindFold(edgeSnap->fold(), s, "frames.edgeSnap");
     modeCol->addWidget(edgeSnap);
 
