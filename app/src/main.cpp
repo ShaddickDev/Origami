@@ -225,9 +225,6 @@ int main(int argc, char *argv[]) {
                 "/io/github/shaddickdev/Origami", "io.github.shaddickdev.Origami.Ai1",
                 "CheckReleaseUpdate"), QDBus::NoBlock);
         };
-        auto *timer = new QTimer(&app);
-        QObject::connect(timer, &QTimer::timeout, &app, checkRelease);
-        timer->start(30 * 60 * 1000);
         QTimer::singleShot(3000, &app, checkRelease);
     }
 #endif

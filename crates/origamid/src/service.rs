@@ -1552,6 +1552,8 @@ pub fn serve(backend: Arc<dyn Backend>, desktop: Desktop, address: Option<&str>)
     // Watch GitHub pushes and post an interactive "Update now" notification.
     if address.is_none() {
         if let Ok(ctx) = Ctx::from_env() {
+            #[cfg(feature = "dev-ai")]
+            crate::ai_dev::watch_release_updates(ctx.clone());
             let updates = emitter.clone();
             let active_id = update_notify_id.clone();
             thread::spawn(move || {

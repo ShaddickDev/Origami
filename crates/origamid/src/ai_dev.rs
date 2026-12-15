@@ -3092,13 +3092,43 @@ fn install_file_atomic(src: &Path, dst: &Path, mode: u32) -> Result<()> {
 // Serialize automatic installs with the entire publish-and-install operation.
 static RELEASE_UPDATE: Mutex<()> = Mutex::new(());
 
+pub fn watch_release_updates(ctx: Ctx) {
+    if ["ORIGAMI_NO_UPDATE_CHECK", "ORIGAMI_OMARCHY_LOG", "ORIGAMI_RELOAD_LOG"]
+        .iter().any(|key| std::env::var_os(key).is_some())
+    {
+        return;
+    }
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(120));
+        if let Err(e) = check_release_update(&ctx) {
+            eprintln!("origamid: release update failed: {e}");
+        }
+    });
+}
+
 pub fn check_release_update(ctx: &Ctx) -> Result<()> {
     let Ok(_lock) = RELEASE_UPDATE.try_lock() else { return Ok(()) };
     let repo = find_origami_repo(&ctx.home).ok_or_else(|| Error("Origami repository not found".into()))?;
-    update_from_main(repo, &detect_install_prefix(ctx))
+    update_from_main(repo, &detect_install_prefix(ctx), main_ci_passed)
 }
 
-fn update_from_main(repo: PathBuf, prefix: &Path) -> Result<()> {
+fn main_ci_passed(repo: &Path, sha: &str) -> Result<bool> {
+    let gh = find_cli("gh").ok_or_else(|| Error("GitHub CLI unavailable".into()))?;
+    let endpoint = format!("repos/{{owner}}/{{repo}}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha={sha}&per_page=1");
+    let output = Command::new(gh)
+        .current_dir(repo)
+        .args(["api", &endpoint, "--jq", ".workflow_runs[0].conclusion"])
+        .env("PATH", augmented_path())
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| Error(e.to_string()))?;
+    if !output.status.success() {
+        return Err(Error(String::from_utf8_lossy(&output.stderr).into_owned()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim() == "success")
+}
+
+fn update_from_main(repo: PathBuf, prefix: &Path, passed: impl FnOnce(&Path, &str) -> Result<bool>) -> Result<()> {
     git_run(&repo, &["fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main"])?;
     let sha = git_run(&repo, &["rev-parse", "refs/remotes/origin/main"])?;
     if prefix.join("bin/origami").is_file()
@@ -3107,6 +3137,9 @@ fn update_from_main(repo: PathBuf, prefix: &Path) -> Result<()> {
         return Ok(());
     }
 
+    if !passed(&repo, &sha)? {
+        return Ok(());
+    }
     let path = std::env::temp_dir().join(format!("origami-update-{}-{}", std::process::id(),
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()));
     git_run(&repo, &["worktree", "add", "--detach", &path.to_string_lossy(), &sha])?;
@@ -3197,7 +3230,7 @@ fn install_release_origami_app(
 /// Commits any pending changes on the working branch (`dev`), exports a
 /// sanitized release tree with all Dev AI Prompter code stripped, verifies zero
 /// Dev AI Prompter artifacts remain, pushes only release changes to
-/// `origin/main` on GitHub, and installs the updated Release `origami` app.
+/// `origin/main` on GitHub, and leaves installation to the CI-gated updater.
 pub fn push_origami_main(
     ctx: &Ctx,
     commit_hint: &str,
@@ -3294,6 +3327,26 @@ pub fn push_origami_main(
         strip_dev_ai_from_tree(&wt_path)?;
         verify_no_dev_ai_artifacts(&wt_path)?;
 
+        // Compare the stripped UI against the previous release. Keep its previews
+        // across backend-only exports even if dev still has older screenshots.
+        git_run(&wt_path, &["add", "-A"])?;
+        let ui = git_run(&wt_path, &["diff", "--cached", "--name-only", "--", "app/src", "shell/src", "app/share", "data", "app/CMakeLists.txt", "shell/CMakeLists.txt"])?;
+        if ui.is_empty() {
+            git_run(&wt_path, &["checkout", "HEAD", "--", "docs/images"])?;
+        } else {
+            on_progress("Rendering GitHub previews from the release UI…");
+            let output = Command::new("bash")
+                .current_dir(&wt_path)
+                .args(["-c", include_str!("../../../app/dev/render-previews.sh")])
+                .env("ORIGAMID", std::env::current_exe().map_err(|e| Error(e.to_string()))?)
+                .env("PATH", augmented_path())
+                .output()
+                .map_err(|e| Error(e.to_string()))?;
+            if !output.status.success() {
+                return Err(Error(format!("Preview generation failed: {}", String::from_utf8_lossy(&output.stderr))));
+            }
+        }
+
         git_run(&wt_path, &["add", "-A"])?;
         let staged = git_cmd(&wt_path, &["diff", "--cached", "--name-only"]);
         let staged_files: Vec<&str> = staged.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -3319,15 +3372,7 @@ pub fn push_origami_main(
         Ok(Some(sha)) => {
             // Keep the working branch backed up on origin as well (best-effort).
             let _ = git_run(&repo, &["push", "origin", &orig_branch]);
-            let summary = match install_release_origami_app(&wt_path, &detect_install_prefix(ctx), on_progress) {
-                Ok(()) => format!(
-                    "Pushed {sha} to origin/main and updated local Origami app (Dev AI Prompter excluded)."
-                ),
-                Err(e) => format!(
-                    "Pushed {sha} to origin/main (Dev AI Prompter excluded); local Origami install failed: {}",
-                    e.0
-                ),
-            };
+            let summary = format!("Pushed {sha} to origin/main. Origami Dev checks every two minutes and installs the release after CI passes.");
             PushReport {
                 ok: true,
                 commit: sha,
@@ -3338,14 +3383,7 @@ pub fn push_origami_main(
         Ok(None) => {
             let _ = git_run(&repo, &["push", "origin", &orig_branch]);
             let sha = git_cmd(&repo, &["rev-parse", "--short", "origin/main"]);
-            let summary = match install_release_origami_app(&wt_path, &detect_install_prefix(ctx), on_progress) {
-                Ok(()) => format!(
-                    "origin/main ({sha}) is already up to date and local Origami app is updated; Dev AI Prompter stays on {orig_branch}."
-                ),
-                Err(e) => format!(
-                    "origin/main ({sha}) is unchanged; local Origami install failed: {}", e.0
-                ),
-            };
+            let summary = format!("origin/main ({sha}) is already up to date. Origami Dev checks every two minutes and installs the release after CI passes.");
             PushReport {
                 ok: true,
                 commit: sha,
@@ -3381,11 +3419,17 @@ add_custom_target(origami)
         git(&["-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "release"]);
         git(&["checkout", "-b", "dev"]);
         fs::write(&source, "local edits").unwrap();
-        update_from_main(repo.clone(), &prefix).unwrap();
+        let expected = git(&["rev-parse", "main"]);
+        update_from_main(repo.clone(), &prefix, |_, sha| {
+            assert_eq!(sha, expected);
+            Ok(false)
+        }).unwrap();
+        assert!(!prefix.join("bin/origami").exists());
+        update_from_main(repo.clone(), &prefix, |_, _| Ok(true)).unwrap();
         let binary = prefix.join("bin/origami");
         assert_eq!(fs::read_to_string(&binary).unwrap(), "release");
         let before = fs::metadata(&binary).unwrap().modified().unwrap();
-        update_from_main(repo.clone(), &prefix).unwrap();
+        update_from_main(repo.clone(), &prefix, |_, _| panic!("already installed")).unwrap();
         assert_eq!(fs::metadata(binary).unwrap().modified().unwrap(), before);
         assert_eq!(fs::read_to_string(source).unwrap(), "local edits");
         assert_eq!(git(&["branch", "--show-current"]), "dev");
