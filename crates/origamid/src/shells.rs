@@ -198,12 +198,8 @@ pub fn shipped_dirs() -> Vec<PathBuf> {
 pub fn recipes() -> Vec<Recipe> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    // Embed the reviewed pin even in daemon-only installs. Ignore stale
-    // recipes left in share/ by older releases.
     if std::env::var_os("ORIGAMI_SHELLS").is_none() {
-        let tide = include_str!("../../../shells/tide-island/shell.toml");
-        return vec![Recipe::parse(tide, Path::new("tide-island/shell.toml"))
-            .expect("invalid built-in Tide Island recipe")];
+        return out;
     }
     for dir in shipped_dirs() {
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -222,33 +218,53 @@ pub fn recipes() -> Vec<Recipe> {
     out
 }
 
+pub(crate) fn import_id(input: &str) -> Result<String> {
+    Ok(github(input)?.id)
+}
+
 fn github(input: &str) -> Result<Recipe> {
     let invalid = || {
         Error("Paste a GitHub repository URL, git clone URL or gh repo clone owner/repo. Additional commands are blocked.".into())
     };
     let words: Vec<_> = input.split_ascii_whitespace().collect();
     let path = match words.as_slice() {
-        [url] | ["git", "clone", url] | ["gh", "repo", "clone", url] => url
-            .strip_prefix("https://github.com/")
-            .or_else(|| url.strip_prefix("git@github.com:"))
-            .unwrap_or(url),
+        [url] | ["git", "clone", url] | ["gh", "repo", "clone", url] | ["gh", "install", url] => {
+            url.strip_prefix("https://github.com/")
+                .or_else(|| url.strip_prefix("git@github.com:"))
+                .unwrap_or(url)
+        }
         // Recognise raw GitHub installer links without downloading the script.
         [tool, rest @ ..] if matches!(*tool, "curl" | "wget" | "bash" | "sh") => {
-            let mut urls = rest.iter().filter_map(|w| {
-                w.trim_matches(['"', '\'', ')'])
-                    .strip_prefix("https://raw.githubusercontent.com/")
-            });
-            let raw = urls.next().ok_or_else(invalid)?;
-            if urls.next().is_some() {
-                return Err(invalid());
+            let mut found = None;
+            for word in rest {
+                let url = word.trim_matches(['"', '\'', ')']);
+                let raw = if let Some(path) = url.strip_prefix("https://raw.githubusercontent.com/")
+                {
+                    path
+                } else if let Some(path) = url.strip_prefix("https://github.com/") {
+                    if !path
+                        .splitn(3, '/')
+                        .nth(2)
+                        .is_some_and(|p| p.starts_with("releases/"))
+                    {
+                        return Err(invalid());
+                    }
+                    path
+                } else {
+                    continue;
+                };
+                let mut parts = raw.split('/');
+                let owner = parts.next().ok_or_else(invalid)?;
+                let repo = parts.next().ok_or_else(invalid)?;
+                if parts.count() < 2 {
+                    return Err(invalid());
+                }
+                let path = &raw[..owner.len() + 1 + repo.len()];
+                if found.replace(path).is_some_and(|old| old != path) {
+                    return Err(invalid());
+                }
             }
-            let mut parts = raw.split('/');
-            let owner = parts.next().ok_or_else(invalid)?;
-            let repo = parts.next().ok_or_else(invalid)?;
-            if parts.count() < 2 {
-                return Err(invalid());
-            }
-            &raw[..owner.len() + 1 + repo.len()]
+            found.ok_or_else(invalid)?
         }
         _ => return Err(invalid()),
     };
@@ -271,9 +287,18 @@ fn github(input: &str) -> Result<Recipe> {
     if !valid_id(&id) {
         return Err(invalid());
     }
+    let repo = format!("https://github.com/{owner}/{name}");
+    // Reuse dependency metadata only for the exact upstream repository.
+    let tide = Recipe::parse(
+        include_str!("../../../shells/tide-island/shell.toml"),
+        Path::new("tide-island/shell.toml"),
+    )?;
+    if tide.repo.eq_ignore_ascii_case(&repo) {
+        return Ok(tide);
+    }
     Ok(Recipe {
         name: name.into(),
-        repo: format!("https://github.com/{owner}/{name}"),
+        repo,
         run: format!("bin/{id}"),
         id,
         build: Build::Cmake,
@@ -286,21 +311,54 @@ fn valid_hash(hash: &str) -> bool {
 }
 
 pub fn check(input: &str) -> Result<String> {
-    let r = github(input)?;
+    let r = resolve(input)?;
+    Ok(format!("{} {}", r.repo, r.commit))
+}
+
+fn resolve(input: &str) -> Result<Recipe> {
+    let mut r = github(input)?;
+    let mut refs = vec![String::from("HEAD")];
+    if input.contains("/releases/latest/download/") {
+        let slug = r.repo.trim_start_matches("https://github.com/");
+        let url = format!("https://api.github.com/repos/{slug}/releases/latest");
+        let response = Command::new("curl")
+            .args(["-q", "-fsS", "--max-time", "12", &url])
+            .output()
+            .map_err(|e| Error(e.to_string()))?;
+        let release: serde_json::Value =
+            serde_json::from_slice(&response.stdout).unwrap_or_default();
+        let tag = release["tag_name"]
+            .as_str()
+            .filter(|t| response.status.success() && !t.is_empty() && !t.contains(['*', '?', '[']))
+            .ok_or_else(|| Error(format!("Cannot resolve the latest release of {slug}")))?;
+        refs = vec![format!("refs/tags/{tag}"), format!("refs/tags/{tag}^{{}}")];
+    }
     let output = Command::new("git")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["ls-remote", "--exit-code", &r.repo, "HEAD"])
+        .args(["ls-remote", "--exit-code", &r.repo])
+        .args(&refs)
         .output()
         .map_err(|e| Error(e.to_string()))?;
     let response = String::from_utf8_lossy(&output.stdout);
-    let hash = response.split_whitespace().next().unwrap_or_default();
+    // Prefer the commit behind an annotated tag over its tag object.
+    let hash = refs
+        .iter()
+        .rev()
+        .find_map(|reference| {
+            response.lines().find_map(|line| {
+                let (hash, name) = line.split_once('\t')?;
+                (name == reference).then_some(hash)
+            })
+        })
+        .unwrap_or_default();
     if !output.status.success() || !valid_hash(hash) {
         return fail(format!(
             "Cannot read {}. Check the address and connection.",
             r.repo
         ));
     }
-    Ok(format!("{} {hash}", r.repo))
+    r.commit = hash.into();
+    Ok(r)
 }
 
 fn installed_packages(names: &[String]) -> BTreeSet<String> {
@@ -472,31 +530,44 @@ impl Origami {
         let reg = self.shell_reg();
         self.sources(&reg)
             .into_iter()
-            .map(|r| {
-                let needs = r.resolved_needs();
-                let have = installed_packages(&needs);
-                let inst = reg.shells.iter().find(|s| s.id == r.id);
-                Offered {
-                    missing: needs
-                        .iter()
-                        .filter(|n| !have.contains(*n))
-                        .cloned()
-                        .collect(),
-                    fits: self.fits(&r),
-                    installed: inst.is_some(),
-                    update: inst.is_some_and(|s| s.commit != r.commit),
-                    running: inst.is_some() && running(&r.id),
-                    at_login: inst.is_some_and(|s| s.at_login),
-                    id: r.id,
-                    name: r.name,
-                    description: r.description,
-                    repo: r.repo,
-                    commit: r.commit,
-                    licence: r.licence,
-                    needs,
-                }
-            })
+            .map(|r| self.offer(r, &reg))
             .collect()
+    }
+
+    pub fn preview_shell(&self, input: &str) -> Result<Offered> {
+        let r = resolve(input)?;
+        let reg = self.shell_reg();
+        if reg.shells.iter().any(|s| s.id == r.id)
+            && !self.recipe(&r.id)?.repo.eq_ignore_ascii_case(&r.repo)
+        {
+            return fail("Another repository already uses this shell name");
+        }
+        Ok(self.offer(r, &reg))
+    }
+
+    fn offer(&self, r: Recipe, reg: &Registry) -> Offered {
+        let needs = r.resolved_needs();
+        let have = installed_packages(&needs);
+        let inst = reg.shells.iter().find(|s| s.id == r.id);
+        Offered {
+            missing: needs
+                .iter()
+                .filter(|n| !have.contains(*n))
+                .cloned()
+                .collect(),
+            fits: self.fits(&r),
+            installed: inst.is_some(),
+            update: inst.is_some_and(|s| s.commit != r.commit),
+            running: inst.is_some() && running(&r.id),
+            at_login: inst.is_some_and(|s| s.at_login),
+            id: r.id,
+            name: r.name,
+            description: r.description,
+            repo: r.repo,
+            commit: r.commit,
+            licence: r.licence,
+            needs,
+        }
     }
 
     /// Fetches the pinned commit and builds it. Missing packages stop it
@@ -508,12 +579,21 @@ impl Origami {
     }
 
     pub fn import_shell(&mut self, input: &str, commit: &str) -> Result<Vec<String>> {
+        self.import_with_packages(input, commit, &[])
+    }
+
+    pub fn import_with_packages(
+        &mut self,
+        input: &str,
+        commit: &str,
+        packages: &[String],
+    ) -> Result<Vec<String>> {
         let mut r = github(input)?;
         if !valid_hash(commit) {
             return fail("Expected a full Git commit hash");
         }
         r.commit = commit.into();
-        self.install_source(r, &[], true)
+        self.install_source(r, packages, true)
     }
 
     fn install_source(
@@ -572,6 +652,7 @@ impl Origami {
         let built = self.fetch_and_build(&mut r, import, &fresh, &mut report);
         if let Err(e) = built {
             let _ = fs::remove_dir_all(&fresh);
+            let _ = fs::remove_dir(&dir);
             return Err(e);
         }
         // The new build replaces the old in one step; a running shell is
@@ -701,25 +782,57 @@ impl Origami {
                 }
             }
             Build::Cmake => {
+                // Imported build scripts must only write to staging or temporary storage.
+                let cmake = |args: &[&str]| {
+                    if !import {
+                        return run("cmake", args, None);
+                    }
+                    let stage = root.to_string_lossy();
+                    let mut sandbox = vec![
+                        "--die-with-parent",
+                        "--unshare-all",
+                        "--ro-bind",
+                        "/",
+                        "/",
+                        "--dev",
+                        "/dev",
+                        "--proc",
+                        "/proc",
+                        "--tmpfs",
+                        "/tmp",
+                        "--bind",
+                        &stage,
+                        &stage,
+                        "--chdir",
+                        &stage,
+                        "--clearenv",
+                        "--setenv",
+                        "PATH",
+                        "/usr/bin:/bin",
+                        "--setenv",
+                        "HOME",
+                        "/tmp",
+                        "--",
+                        "cmake",
+                    ];
+                    sandbox.extend_from_slice(args);
+                    run("bwrap", &sandbox, None)
+                };
                 let build = root.join("build").to_string_lossy().into_owned();
                 let prefix = root.join("prefix").to_string_lossy().into_owned();
                 let jobs = std::thread::available_parallelism()
                     .map_or(2, |n| n.get().min(3))
                     .to_string();
-                run(
-                    "cmake",
-                    &[
-                        "-S",
-                        &src_s,
-                        "-B",
-                        &build,
-                        &format!("-DCMAKE_INSTALL_PREFIX={prefix}"),
-                        "-DCMAKE_BUILD_TYPE=Release",
-                    ],
-                    None,
-                )?;
-                run("cmake", &["--build", &build, "--parallel", &jobs], None)?;
-                run("cmake", &["--install", &build], None)?;
+                cmake(&[
+                    "-S",
+                    &src_s,
+                    "-B",
+                    &build,
+                    &format!("-DCMAKE_INSTALL_PREFIX={prefix}"),
+                    "-DCMAKE_BUILD_TYPE=Release",
+                ])?;
+                cmake(&["--build", &build, "--parallel", &jobs])?;
+                cmake(&["--install", &build])?;
                 fs::remove_dir_all(root.join("build")).at(root)?;
                 if !root.join("prefix").join(&r.run).is_file() {
                     return fail(format!("{}: the build has no {}", r.name, r.run));
@@ -780,7 +893,13 @@ impl Origami {
         .zip(["", ".config", ".cache", ".local/share", ".local/state"])
         .map(|(k, p)| format!("--setenv={k}={}", home.join(p).display()))
         .collect::<Vec<_>>();
+        let writable = format!("--property=ReadWritePaths={}", home.display());
         let mut args = vec!["--user", "--collect", "--quiet", "--unit", &unit];
+        args.extend([
+            "--property=ProtectSystem=strict",
+            "--property=PrivateTmp=yes",
+            &writable,
+        ]);
         args.extend(vars.iter().map(String::as_str));
         args.push("--");
         args.extend(cmd.iter().map(String::as_str));
@@ -993,6 +1112,28 @@ mod tests {
         // A beginning without an end leaves the file alone.
         fs::write(&lua, "-- Tide Island shortcuts: begin\nhl.bind(9)\n").unwrap();
         assert_eq!(unhook(&lua, &block).unwrap(), None);
+    }
+
+    #[test]
+    fn installer_text_only_identifies_one_repository() {
+        let block = "curl -fLO https://github.com/enhaoswen/Tide-island/releases/latest/download/tide-island-source.tar.xz
+curl -fLO https://github.com/enhaoswen/Tide-island/releases/latest/download/SHA256SUMS
+sha256sum --check SHA256SUMS
+tar -xf tide-island-source.tar.xz
+cd Tide-island-*
+./install.sh";
+        let r = github(block).unwrap();
+        assert_eq!(r.id, "tide-island");
+        assert!(r.needs.contains(&"cliphist".to_string()));
+        assert!(github(&format!(
+            "{block} https://github.com/other/repo/releases/latest"
+        ))
+        .is_err());
+        assert!(github("gh repo clone foo/bar && echo hi").is_err());
+        assert_eq!(
+            github("gh install foo/bar").unwrap().repo,
+            "https://github.com/foo/bar"
+        );
     }
 
     #[test]

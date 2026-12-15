@@ -556,8 +556,46 @@ void DBusOrigamiClient::refreshShells() {
             return;
         bool ok = false;
         const auto list = parseShells(reply.value().toUtf8(), &ok);
-        if (ok)
-            setShells(list);
+        if (ok) {
+            m_installedShells = list;
+            displayShells();
+        }
+    });
+}
+
+void DBusOrigamiClient::displayShells() {
+    auto list = m_installedShells;
+    if (!m_preview.id.isEmpty()) {
+        list.removeIf([this](const Shell &s) { return s.id == m_preview.id; });
+        list.prepend(m_preview);
+    }
+    setShells(list);
+}
+
+void DBusOrigamiClient::checkShell(const QString &input) {
+    if (!busyShell().isEmpty())
+        return;
+    if (input.isEmpty() && m_preview.id.isEmpty())
+        return;
+    m_preview = {};
+    displayShells();
+    if (input.isEmpty())
+        return;
+    setBusyShell("@check");
+    auto msg = QDBusMessage::createMethodCall(kService, kPath, kShells, "Check");
+    msg << input;
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 30000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        QDBusPendingReply<QString> reply = *w;
+        setBusyShell({});
+        if (reply.isError()) {
+            emit shellChecked(reply.error().message());
+            return;
+        }
+        m_preview = parseShells(reply.value().toUtf8()).value(0);
+        displayShells();
+        emit shellChecked(m_preview.id.isEmpty() ? tr("Invalid shell details.") : QString());
     });
 }
 
@@ -578,7 +616,10 @@ void DBusOrigamiClient::installShell(const QString &id, const QStringList &got) 
     if (!busyShell().isEmpty())
         return;
     setBusyShell(id);
-    shellCall(this, "Install", {id, got}, [this, id](const QString &e) { onShellChanged(id, false, e, {}); });
+    const bool importing = m_preview.id == id;
+    const QVariantList args = importing ? QVariantList{m_preview.repo, m_preview.commit, got} : QVariantList{id, got};
+    shellCall(this, importing ? "Import" : "Install", args,
+              [this, id](const QString &e) { onShellChanged(id, false, e, {}); });
 }
 
 void DBusOrigamiClient::removeShell(const QString &id) {
@@ -616,6 +657,8 @@ void DBusOrigamiClient::shellLeftovers(const QString &id, std::function<void(QSt
 void DBusOrigamiClient::onShellChanged(const QString &id, bool ok, const QString &error, const QStringList &report) {
     if (busyShell() == id)
         setBusyShell({});
+    if (ok && m_preview.id == id)
+        m_preview = {};
     emit shellDone(id, ok, error, report);
     refreshShells();
 }

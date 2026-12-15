@@ -900,6 +900,27 @@ private slots:
         QVERIFY(!ok);
     }
 
+    void shellCommandsAreReviewedOnRequest() {
+        struct Client : DemoOrigamiClient {
+            QString reviewed;
+            void checkShell(const QString &input) override { reviewed = input; }
+        } client;
+        ShellList list(&client);
+        auto *input = list.findChild<QPlainTextEdit *>();
+        QVERIFY(input);
+        auto *review = input->parentWidget()->findChild<PaperButton *>();
+        QVERIFY(review);
+        QVERIFY(!review->isEnabled());
+        const QString commands = "curl -fLO https://github.com/test/isle/releases/latest/download/source.tar.xz\n./install.sh";
+        input->setPlainText(commands);
+        QVERIFY(review->isEnabled());
+        QVERIFY(client.reviewed.isEmpty());
+        emit review->clicked();
+        QCOMPARE(client.reviewed, commands);
+        input->clear();
+        QVERIFY(client.reviewed.isEmpty());
+    }
+
     void shellsAskBeforeInstallingAndRemoving() {
         DemoOrigamiClient client;
         ShellList list(&client);
@@ -2132,7 +2153,8 @@ private slots:
             QCOMPARE(window.pageId(window.page()), QString("lock"));
             QCOMPARE(window.currentTab(), QString("lock"));
             QVERIFY(window.pageCount() >= 15);
-            QVERIFY(!window.pages()->page(0)->findChild<UptimeClock *>());
+            QVERIFY(window.pages()->page(0)->findChild<UptimeClock *>());
+            QVERIFY(window.pages()->page(0)->findChild<ThemeNow *>());
             auto *field = window.findChild<QLineEdit *>("settingsSearch");
             QVERIFY(field);
             for (const auto &[query, destination] : QList<QPair<QString, QString>>{

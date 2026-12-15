@@ -312,6 +312,7 @@ public:
     // The shell being fetched, built, started or removed, or empty.
     QString busyShell() const { return m_busyShell; }
     virtual void refreshShells() {}
+    virtual void checkShell(const QString &) {}
     // `got`: packages just installed for it, remembered so they can go with it.
     virtual void installShell(const QString &id, const QStringList &got) = 0;
     virtual void removeShell(const QString &id) = 0;
@@ -422,6 +423,7 @@ signals:
     void catalogProblem(const QString &error);
     void catalogThemeDone(const QString &slug, bool installed, bool ok, const QString &error);
     // A shell action finished: what it did, or why it couldn't.
+    void shellChecked(const QString &error);
     void shellDone(const QString &id, bool ok, const QString &error, const QStringList &report);
     // The terminal installing or removing packages closed.
     void packagesDone(bool ok);
@@ -550,6 +552,7 @@ public:
     void arrangeDisplays(const QString &layout) override;
     void refreshDisplays() override;
     void refreshShells() override;
+    void checkShell(const QString &input) override;
     void refreshColors() override;
     void setColorsMode(const QString &mode, const QStringList &got) override;
     void colorsLeftovers(std::function<void(QStringList)> done) override;
@@ -629,6 +632,9 @@ private slots:
     void refreshModulesSlot();
 
 private:
+    Shell m_preview;
+    QList<Shell> m_installedShells;
+    void displayShells();
     void refresh();
     void connected();
     void refreshModules();

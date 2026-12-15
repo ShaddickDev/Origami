@@ -625,6 +625,23 @@ QWidget *Pages::home(Settings *s, OrigamiClient *client, const std::function<voi
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
 
+    // Up time beside the theme being worn.
+    auto *top = new QHBoxLayout;
+    top->setSpacing(14);
+    auto *upCard = new Card;
+    auto *upCol = new QVBoxLayout(upCard);
+    upCol->setContentsMargins(18, 18, 18, 16);
+    upCol->addWidget(new UptimeClock(client));
+    top->addWidget(upCard, 2);
+    auto *nowCard = new Card;
+    auto *nowCol = new QVBoxLayout(nowCard);
+    nowCol->setContentsMargins(24, 18, 24, 16);
+    auto *now = new ThemeNow(client);
+    QObject::connect(now, &ThemeNow::browse, now, [go] { go("themes"); });
+    nowCol->addWidget(now);
+    top->addWidget(nowCard, 3);
+    col->addLayout(top);
+
     col->addWidget(new DesktopPreview(s, client, go));
     auto *recent = new Ink({}, 14, QFont::DemiBold, Ink::Soft);
     recent->setTextFormat(Qt::PlainText);
@@ -1793,8 +1810,8 @@ QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::functi
 QWidget *Pages::shells(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *list = new ShellList(client);
     QObject::connect(list, &ShellList::said, list, say);
-    return page(tr("Shells"), tr("Custom shells from GitHub, each pinned to one exact commit."), list,
-                tr("Built into Origami's own folder, never into the system. Removing one leaves nothing of it behind."));
+    return page(tr("Shells"), tr("Paste a GitHub link or install commands to review a shell."), list,
+                tr("Origami builds the reviewed commit in a private folder. Pasted commands are never run. Only install code you trust."));
 }
 
 QWidget *Pages::frames(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {

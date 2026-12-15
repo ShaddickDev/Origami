@@ -122,7 +122,7 @@
   built into Origami's own folder. It says what a shell needs and asks
   before installing packages (pacman, in a terminal). Start and stop it,
   start it at login, update it, and remove it with everything it left,
-  offering the packages nothing else needs. The first is Tide Island.
+  offering the packages nothing else needs. Paste the source again to check for updates.
   See [shells/README.md](../shells/README.md).
 - **Follows Omarchy:** the theme, the language (right-to-left included) and
   the frame rounding, all live.

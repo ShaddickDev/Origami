@@ -1,6 +1,9 @@
 #include "shellcard.h"
 
+#include <algorithm>
+
 #include <QHBoxLayout>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
@@ -239,14 +242,56 @@ void ShellCard::refresh() {
     const QSignalBlocker quiet(m_atLogin);
     m_atLogin->setChecked(s.atLogin);
     m_atLogin->setEnabled(free);
+    emit actionsChanged();
 }
 
 ShellList::ShellList(OrigamiClient *client, QWidget *parent) : QWidget(parent), m_client(client) {
     auto *col = new QVBoxLayout(this);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
-    m_empty = new Ink(tr("No shells to offer yet. Start origamid to see them."), 13, QFont::Normal, Ink::Soft);
-    col->addWidget(m_empty);
+    auto *panel = new Card;
+    auto *form = new QVBoxLayout(panel);
+    form->setContentsMargins(24, 20, 24, 20);
+    form->setSpacing(12);
+    form->addWidget(new Ink(tr("Add a shell"), 18, QFont::Bold));
+    auto *input = new QPlainTextEdit;
+    input->setAccessibleName(tr("GitHub link or install commands"));
+    input->setPlaceholderText(QStringLiteral("gh repo clone owner/repo"));
+    input->setFixedHeight(input->fontMetrics().lineSpacing() * 6 + 20);
+    form->addWidget(input);
+    auto *check = new PaperButton(tr("Review shell"), true);
+    form->addWidget(check, 0, Qt::AlignLeft);
+    auto *problem = new Ink({}, 13, QFont::Normal, Ink::Soft);
+    problem->setTextFormat(Qt::PlainText);
+    problem->setWordWrap(true);
+    problem->hide();
+    form->addWidget(problem);
+    col->addWidget(panel);
+    const auto sync = [this, client, input, check] {
+        const bool idle = client->busyShell().isEmpty() &&
+                          std::none_of(m_cards.cbegin(), m_cards.cend(), [](ShellCard *c) {
+                              return c->waitingPackages() || !c->asking().isEmpty();
+                          });
+        input->setReadOnly(!idle);
+        check->setEnabled(idle && !input->toPlainText().trimmed().isEmpty());
+        check->setText(client->busyShell() == "@check" ? tr("Checking…") : tr("Review shell"));
+    };
+    connect(input, &QPlainTextEdit::textChanged, this, [client, problem, sync] {
+        problem->hide();
+        client->checkShell({});
+        sync();
+    });
+    connect(check, &PaperButton::clicked, this, [client, input, problem] {
+        problem->hide();
+        client->checkShell(input->toPlainText().trimmed());
+    });
+    connect(client, &OrigamiClient::shellChecked, this, [problem](const QString &error) {
+        problem->setText(error);
+        problem->setVisible(!error.isEmpty());
+    });
+    connect(client, &OrigamiClient::shellsChanged, this, sync);
+    connect(this, &ShellList::actionsChanged, this, sync);
+    sync();
     connect(client, &OrigamiClient::shellsChanged, this, &ShellList::rebuild);
     rebuild();
 }
@@ -265,15 +310,17 @@ void ShellList::rebuild() {
     for (const auto &s : m_client->shells())
         ids << s.id;
     for (int i = int(m_cards.size()) - 1; i >= 0; --i)
-        if (!ids.contains(m_cards[i]->id()))
+        if (!ids.contains(m_cards[i]->id()) && m_cards[i]->asking().isEmpty())
             delete m_cards.takeAt(i);
     auto *col = static_cast<QVBoxLayout *>(layout());
     for (const QString &id : ids)
         if (!card(id)) {
             auto *c = new ShellCard(m_client, id);
             connect(c, &ShellCard::said, this, &ShellList::said);
+            connect(c, &ShellCard::actionsChanged, this, &ShellList::actionsChanged);
+            for (const auto &key : {"yes", "no"})
+                connect(c->button(key), &PaperButton::clicked, this, &ShellList::rebuild, Qt::QueuedConnection);
             m_cards << c;
-            col->addWidget(c);
+            col->insertWidget(ids.indexOf(id) + 1, c);
         }
-    m_empty->setVisible(m_cards.isEmpty());
 }

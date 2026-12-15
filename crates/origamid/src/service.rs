@@ -931,6 +931,25 @@ impl ShellsService {
         serde_json::to_string(&list).map_err(|e| fdo::Error::Failed(e.to_string()))
     }
 
+    async fn check(&self, input: String) -> fdo::Result<String> {
+        let preview = modules_async(move |o| o.preview_shell(&input)).await?;
+        serde_json::to_string(&[preview]).map_err(|e| fdo::Error::Failed(e.to_string()))
+    }
+
+    fn import(
+        &self,
+        repo: String,
+        commit: String,
+        got: Vec<String>,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let id = crate::shells::import_id(&repo).map_err(|e| fdo::Error::InvalidArgs(e.0))?;
+        shell_in_background(emitter, id, move |o| {
+            o.import_with_packages(&repo, &commit, &got)
+        });
+        Ok(())
+    }
+
     /// Fetches and builds a shell; `got` names the packages the app just
     /// installed for it. Returns at once.
     fn install(

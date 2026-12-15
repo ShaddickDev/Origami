@@ -21,6 +21,7 @@ public:
     ShellCard(OrigamiClient *client, const QString &id, QWidget *parent = nullptr);
     QString id() const { return m_id; }
     // The question being asked, or empty.
+    bool waitingPackages() const { return m_waitingPackages; }
     QString asking() const;
     // Buttons by what they do: "install", "start", "stop", "update", "remove",
     // and "yes" / "no" while asking.
@@ -29,6 +30,7 @@ public:
     void refresh();
 
 signals:
+    void actionsChanged();
     void said(const QString &message, bool problem);
 
 private:
@@ -63,11 +65,11 @@ public:
     ShellCard *card(const QString &id) const;
 
 signals:
+    void actionsChanged();
     void said(const QString &message, bool problem);
 
 private:
     void rebuild();
     OrigamiClient *m_client;
     QList<ShellCard *> m_cards;
-    Ink *m_empty;
 };

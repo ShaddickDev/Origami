@@ -214,8 +214,8 @@ run desktop commands.
   (Swap / Replace), unbinding, and one-click reset.
 - **Colours from the wallpaper:** Matugen palettes for Origami alone or the
   whole desktop, following the wallpaper.
-- **Shells:** install custom shells from GitHub (Tide Island first), pinned
-  to a commit, and remove them without a trace.
+- **Shells:** paste GitHub commands, review the commit and install a shell.
+  Remove its managed files and login entry together.
 - **Follows Omarchy:** theme, language and rounding, live.
 
 More about each in [docs/features.md](docs/features.md); what's new in

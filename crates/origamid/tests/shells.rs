@@ -345,10 +345,10 @@ fn tide_removal_preserves_standalone_settings() {
         String::from_utf8(out.stdout).unwrap()
     };
     let list: serde_json::Value = serde_json::from_str(&shell(&["list"])).unwrap();
-    assert_eq!(list[0]["id"], "tide-island");
+    assert_eq!(list, serde_json::json!([]));
     fs::write(
         state.join("shells.json"),
-        serde_json::json!({"shells":[{"id":"tide-island","commit":list[0]["commit"]}]}).to_string(),
+        serde_json::json!({"shells":[{"id":"tide-island","commit":"b8932f4a45ef1ab9b3d4b4807e37c010d457a334"}]}).to_string(),
     )
     .unwrap();
     shell(&["remove", "tide-island"]);
@@ -371,4 +371,37 @@ fn install_rejects_a_redirected_shell_directory() {
     let (ok, message) = w.origamid(&["shell", "install", "tidal"], "quickshell cliphist");
     assert!(!ok && message.contains("symbolic link"), "{message}");
     assert!(w.path("external/next").exists());
+}
+
+#[test]
+fn command_import_pins_and_removes_a_private_shell() {
+    let w = World::new();
+    w.repos();
+    let repo = w.path("repos/drift");
+    fs::write(repo.join("shell.qml"), "// reviewed").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "review"]);
+    fs::write(
+        w.path("home/.gitconfig"),
+        format!(
+            "[url \"file://{}\"]\n insteadOf = https://github.com/test/drift\n",
+            repo.display()
+        ),
+    )
+    .unwrap();
+    let preview = w.ok(&["shell", "check", "gh repo clone test/drift"]);
+    let hash = preview.split_whitespace().nth(1).unwrap();
+    assert_eq!(hash, git(&repo, &["rev-parse", "HEAD"]));
+    fs::write(repo.join("shell.qml"), "// changed").unwrap();
+    git(&repo, &["commit", "-qam", "later"]);
+    w.ok(&["shell", "import", "test/drift", hash]);
+    let dir = w.path("home/.local/share/origami/shells/drift");
+    assert_eq!(
+        fs::read_to_string(dir.join("current/src/shell.qml")).unwrap(),
+        "// reviewed"
+    );
+    assert_eq!(w.list()[0]["commit"], hash);
+    w.ok(&["shell", "remove", "drift"]);
+    assert!(!dir.exists());
+    assert_eq!(w.list(), serde_json::json!([]));
 }

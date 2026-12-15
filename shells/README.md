@@ -1,8 +1,15 @@
 # Shells
 
-Custom shells Origami can install, one folder each with a `shell.toml`
-recipe. A recipe pins a shell to one exact commit, so what's installed is
-always what was read here, never whatever the project pushed since.
+Paste a GitHub URL, `gh repo clone owner/repo`, or GitHub download commands
+into Shells. Review the source and pinned commit before installing. OrigamiD
+reads the repository from the text and never executes the pasted script.
+It supports root-level `shell.qml` projects and CMake projects that install
+`bin/<lowercase-repository-name>`. Imported CMake builds use Bubblewrap.
+Only install trusted projects. Shells can access desktop services and
+removal covers files managed by Origami.
+
+The default list contains installed shells. Set `ORIGAMI_SHELLS` to load
+additional local recipes. Each directory contains a `shell.toml` file.
 
 ```toml
 id = "tide-island"            # lowercase, digits and dashes
@@ -38,7 +45,7 @@ end = "-- Tide Island shortcuts: end."
   else, and its source's `.git` dropped.
 - **Start and stop:** as the user service `origami-shell-<id>`, so it never
   outlives being stopped. **At login** adds an autostart entry.
-- **Update:** when a new Origami ships a recipe with a newer commit. Built
+- **Update:** review the repository again to check for a new commit. Built
   beside the old one and swapped in only once it built.
 - **Remove:** stops it, takes away its build, its `own` folders, its
   autostart entry and its `unhook` lines, then offers to remove the packages
