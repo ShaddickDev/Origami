@@ -1864,7 +1864,7 @@ QWidget *Pages::wallpapers(Settings *s, OrigamiClient *client, const std::functi
 QWidget *Pages::shells(OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *list = new ShellList(client);
     QObject::connect(list, &ShellList::said, list, say);
-    return page(tr("Shells"), tr("Paste a GitHub link or install commands to review a shell."), list,
+    return page(tr("Shells"), tr("Paste a GitHub link or install commands. For a custom launcher, use owner/repo#path/to/launcher."), list,
                 tr("Origami builds the reviewed commit in a private folder. Pasted commands are never run. Only install code you trust."));
 }
 

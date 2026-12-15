@@ -633,6 +633,7 @@ private slots:
 
 private:
     Shell m_preview;
+    QString m_previewInput;
     QList<Shell> m_installedShells;
     void displayShells();
     void refresh();

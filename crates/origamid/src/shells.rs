@@ -21,6 +21,7 @@ pub enum Build {
     Cmake,
     /// Nothing to build: Quickshell runs the folder as it is.
     Qml,
+    Launcher,
 }
 
 /// Lines the shell may add to one of the user's files, such as a `source`
@@ -98,6 +99,15 @@ fn plain_rel(p: &str) -> bool {
 }
 
 impl Recipe {
+    fn matches_install(&self, installed: &Installed) -> bool {
+        installed.commit == self.commit
+            && (self.build == Build::Cmake
+                || installed
+                    .source
+                    .as_ref()
+                    .is_some_and(|old| old.build == self.build && old.run == self.run))
+    }
+
     pub fn load(dir: &Path) -> Result<Recipe> {
         let file = dir.join("shell.toml");
         let text = fs::read_to_string(&file).at(&file)?;
@@ -225,6 +235,33 @@ pub(crate) fn import_id(input: &str) -> Result<String> {
 const TIDE_NEW: &str = "https://github.com/enhaoswen/Tide-Island-New";
 
 fn github(input: &str) -> Result<Recipe> {
+    if let Some((repo, path)) = input
+        .split_once('#')
+        .filter(|_| !input.contains(char::is_whitespace))
+    {
+        if !plain_rel(path)
+            || path == "."
+            || !path
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        {
+            return fail("Expected a relative launcher path inside the repository");
+        }
+        let mut r = github(repo)?;
+        r.description = format!("Launcher: {path}");
+        if Path::new(path)
+            .file_name()
+            .is_some_and(|n| n == "shell.qml")
+        {
+            r.build = Build::Qml;
+            r.run = path.strip_suffix("/shell.qml").unwrap_or(".").into();
+            r.needs = vec!["quickshell".into()];
+        } else {
+            r.build = Build::Launcher;
+            r.run = path.into();
+        }
+        return Ok(r);
+    }
     let invalid = || {
         Error("Paste a GitHub repository URL, git clone URL or gh repo clone owner/repo. Additional commands are blocked.".into())
     };
@@ -316,6 +353,45 @@ fn github(input: &str) -> Result<Recipe> {
         build: Build::Cmake,
         ..Default::default()
     })
+}
+
+fn executable(root: &Path, path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        && path
+            .canonicalize()
+            .is_ok_and(|p| root.canonicalize().is_ok_and(|base| p.starts_with(base)))
+}
+
+fn qml_directory(src: &Path) -> Result<String> {
+    if src.join("shell.qml").is_file() {
+        return Ok(".".into());
+    }
+    let mut dirs = vec![src.to_owned()];
+    let mut found = None;
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir).at(&dir)? {
+            let entry = entry.at(&dir)?;
+            let kind = entry.file_type().at(&dir)?;
+            if kind.is_dir() {
+                dirs.push(entry.path());
+            } else if kind.is_file() && entry.file_name() == "shell.qml" {
+                if found.is_some() {
+                    return fail(
+                        "Multiple shells found. Select one with owner/repo#path/to/shell.qml",
+                    );
+                }
+                found = Some(
+                    dir.strip_prefix(src)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+    }
+    found.ok_or_else(|| Error("No shell.qml or CMakeLists.txt. Specify an executable with owner/repo#path/to/launcher".into()))
 }
 
 fn valid_hash(hash: &str) -> bool {
@@ -569,7 +645,7 @@ impl Origami {
                 .collect(),
             fits: self.fits(&r),
             installed: inst.is_some(),
-            update: inst.is_some_and(|s| s.commit != r.commit),
+            update: inst.is_some_and(|s| !r.matches_install(s)),
             running: inst.is_some() && running(&r.id),
             at_login: inst.is_some_and(|s| s.at_login),
             id: r.id,
@@ -651,7 +727,7 @@ impl Origami {
             r.own = old.own;
             r.unhook = old.unhook;
         }
-        if was.as_ref().is_some_and(|s| s.commit == r.commit) {
+        if was.as_ref().is_some_and(|s| r.matches_install(s)) {
             return Ok(vec![format!("{} is already installed", r.name)]);
         }
         let mut report = Vec::new();
@@ -783,13 +859,28 @@ impl Origami {
         }
         fs::remove_dir_all(src.join(".git")).at(&src)?;
         report.push(format!("fetched {} {}", r.repo, &r.commit[..12]));
-        if import && !src.join("CMakeLists.txt").is_file() {
+        if import && r.build == Build::Cmake && !src.join("CMakeLists.txt").is_file() {
             r.build = Build::Qml;
-            r.run = ".".into();
+            r.run = qml_directory(&src)?;
         }
         match r.build {
+            Build::Launcher => {
+                if !executable(&src, &src.join(&r.run)) {
+                    return fail(format!(
+                        "{} must be an executable inside the repository",
+                        r.run
+                    ));
+                }
+            }
             Build::Qml => {
-                if !src.join(&r.run).join("shell.qml").is_file() {
+                let entry = src.join(&r.run).join("shell.qml");
+                if !entry.is_file()
+                    || (import
+                        && !entry
+                            .canonicalize()
+                            .at(&entry)?
+                            .starts_with(src.canonicalize().at(&src)?))
+                {
                     return fail(format!("{}: no shell.qml in {}", r.name, r.run));
                 }
             }
@@ -857,7 +948,23 @@ impl Origami {
                 cmake(&["--build", &build, "--parallel", &jobs])?;
                 cmake(&["--install", &build])?;
                 fs::remove_dir_all(root.join("build")).at(root)?;
-                if !root.join("prefix").join(&r.run).is_file() {
+                let prefix = root.join("prefix");
+                if import && !executable(&prefix, &prefix.join(&r.run)) {
+                    let bin = prefix.join("bin");
+                    let mut candidates = fs::read_dir(&bin)
+                        .at(&bin)?
+                        .filter_map(|e| e.ok())
+                        .filter(|e| executable(&prefix, &e.path()));
+                    let Some(entry) = candidates.next().filter(|_| candidates.next().is_none())
+                    else {
+                        return fail(format!(
+                            "{}: expected {} or a single executable in bin",
+                            r.name, r.run
+                        ));
+                    };
+                    r.run = format!("bin/{}", entry.file_name().to_string_lossy());
+                }
+                if !prefix.join(&r.run).is_file() {
                     return fail(format!("{}: the build has no {}", r.name, r.run));
                 }
                 report.push(format!("built {}", r.name));
@@ -869,6 +976,11 @@ impl Origami {
     fn command_for(&self, r: &Recipe) -> Vec<String> {
         let current = self.shell_dir(&r.id).join("current");
         match r.build {
+            Build::Launcher => vec![current
+                .join("src")
+                .join(&r.run)
+                .to_string_lossy()
+                .into_owned()],
             Build::Cmake => vec![current
                 .join("prefix")
                 .join(&r.run)
@@ -923,6 +1035,14 @@ impl Origami {
             "--property=PrivateTmp=yes",
             &writable,
         ]);
+        let working;
+        if r.build == Build::Launcher {
+            working = format!(
+                "--working-directory={}",
+                self.shell_dir(id).join("current/src").display()
+            );
+            args.push(&working);
+        }
         args.extend(vars.iter().map(String::as_str));
         args.push("--");
         args.extend(cmd.iter().map(String::as_str));

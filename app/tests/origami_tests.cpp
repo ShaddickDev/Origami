@@ -909,6 +909,7 @@ private slots:
         ShellList list(&client);
         auto *input = list.findChild<QPlainTextEdit *>();
         QVERIFY(input);
+        QVERIFY(input->height() <= input->fontMetrics().lineSpacing() * 3);
         auto *review = input->parentWidget()->findChild<PaperButton *>();
         QVERIFY(review);
         QVERIFY(!review->isEnabled());

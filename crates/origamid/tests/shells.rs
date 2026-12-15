@@ -405,3 +405,42 @@ fn command_import_pins_and_removes_a_private_shell() {
     assert!(!dir.exists());
     assert_eq!(w.list(), serde_json::json!([]));
 }
+
+#[test]
+fn custom_launcher_and_nested_shell_are_managed() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new();
+    w.repos();
+    let repo = w.path("repos/drift");
+    let launcher = repo.join("ui/start");
+    fs::write(&launcher, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "launcher"]);
+    let hash = git(&repo, &["rev-parse", "HEAD"]);
+    fs::write(
+        w.path("home/.gitconfig"),
+        format!(
+            "[url \"file://{}\"]\n insteadOf = https://github.com/test/drift\n",
+            repo.display()
+        ),
+    )
+    .unwrap();
+    w.ok(&["shell", "import", "test/drift", &hash]);
+    let dir = w.path("home/.local/share/origami/shells/drift");
+    assert!(dir.join("current/src/ui/shell.qml").is_file());
+    for bad in ["../start", "/bin/sh", "ui/missing"] {
+        assert!(
+            !w.origamid(
+                &["shell", "import", &format!("test/drift#{bad}"), &hash],
+                ""
+            )
+            .0
+        );
+    }
+    w.ok(&["shell", "check", "test/drift#ui/start"]);
+    w.ok(&["shell", "import", "test/drift#ui/start", &hash]);
+    assert_eq!(w.list()[0]["description"], "Launcher: ui/start");
+    w.ok(&["shell", "remove", "drift"]);
+    assert!(!dir.exists());
+}

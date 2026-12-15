@@ -581,6 +581,7 @@ void DBusOrigamiClient::checkShell(const QString &input) {
     displayShells();
     if (input.isEmpty())
         return;
+    m_previewInput = input;
     setBusyShell("@check");
     auto msg = QDBusMessage::createMethodCall(kService, kPath, kShells, "Check");
     msg << input;
@@ -617,7 +618,7 @@ void DBusOrigamiClient::installShell(const QString &id, const QStringList &got) 
         return;
     setBusyShell(id);
     const bool importing = m_preview.id == id;
-    const QVariantList args = importing ? QVariantList{m_preview.repo, m_preview.commit, got} : QVariantList{id, got};
+    const QVariantList args = importing ? QVariantList{m_previewInput, m_preview.commit, got} : QVariantList{id, got};
     shellCall(this, importing ? "Import" : "Install", args,
               [this, id](const QString &e) { onShellChanged(id, false, e, {}); });
 }

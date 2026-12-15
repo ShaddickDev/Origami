@@ -4,7 +4,7 @@
   "GitHub link or install commands": "GitHub link or install commands",
   "Checking…": "Checking…",
   "Add a shell": "Add a shell",
-  "Paste a GitHub link or install commands to review a shell.": "Paste a GitHub link or install commands to review a shell.",
+  "Paste a GitHub link or install commands. For a custom launcher, use owner/repo#path/to/launcher.": "Paste a GitHub link or install commands. For a custom launcher, use owner/repo#path/to/launcher.",
   "Origami builds the reviewed commit in a private folder. Pasted commands are never run. Only install code you trust.": "Origami builds the reviewed commit in a private folder. Pasted commands are never run. Only install code you trust.",
   " and %1 more": " and %1 more",
   " · %1 changed": " · %1 changed",

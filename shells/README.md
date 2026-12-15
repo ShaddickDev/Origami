@@ -3,8 +3,16 @@
 Paste a GitHub URL, `gh repo clone owner/repo`, or GitHub download commands
 into Shells. Review the source and pinned commit before installing. OrigamiD
 reads the repository from the text and never executes the pasted script.
-It supports root-level `shell.qml` projects and CMake projects that install
-`bin/<lowercase-repository-name>`. Imported CMake builds use Bubblewrap.
+Origami finds a root or unique nested `shell.qml`. For CMake projects it
+looks for `bin/<lowercase-repository-name>`, then a single executable in
+the installation's `bin` directory. Imported CMake builds use Bubblewrap.
+
+Use `owner/repo#ui/shell.qml` to select a specific Quickshell configuration
+or `owner/repo#scripts/start` to run an executable from the checkout.
+An explicit launcher skips the CMake build and runs from the repository
+root when you press Start. Its runtime dependencies must be available.
+Use Remove on the installed card to stop it and delete its managed files.
+
 Only install trusted projects. Shells can access desktop services and
 removal covers files managed by Origami.
 
