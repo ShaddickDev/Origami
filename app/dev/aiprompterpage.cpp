@@ -1206,18 +1206,12 @@ void AiPrompterPage::pushToMain() {
         startGithubSignIn();
         return;
     }
-    QString commitHint;
-    for (int i = int(m_messages.size()) - 1; i >= 0; --i) {
-        if (m_messages[i].role == QLatin1String("user") && !m_messages[i].content.trimmed().isEmpty()) {
-            commitHint = m_messages[i].content.trimmed();
-            break;
-        }
-    }
     m_pushingMain = true;
     m_pushProgress = QStringLiteral("Preparing push to origin/main…");
     updateGithubControls();
     updateStatus();
-    m_client->pushOrigamiMain(commitHint);
+    // Let the daemon summarize staged files. Chat text may contain private details.
+    m_client->pushOrigamiMain(QString());
 }
 
 QString AiPrompterPage::githubButtonText() const {

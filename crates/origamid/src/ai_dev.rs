@@ -3293,6 +3293,12 @@ pub fn push_origami_main(
         return fail("Could not resolve current git HEAD.".into());
     }
 
+    on_progress("Pushing development changes to origin/dev…");
+    let dev_ref = format!("{source_head}:refs/heads/dev");
+    if let Err(e) = git_run(&repo, &["push", "origin", &dev_ref]) {
+        return fail(format!("Could not push dev. Release stopped. {}", push_error(e.0).0));
+    }
+
     on_progress("Fetching origin/main…");
     if let Err(e) = git_run(&repo, &["fetch", "origin", "main"]) {
         return fail(e.0);
@@ -3370,8 +3376,6 @@ pub fn push_origami_main(
 
     match export_res {
         Ok(Some(sha)) => {
-            // Keep the working branch backed up on origin as well (best-effort).
-            let _ = git_run(&repo, &["push", "origin", &orig_branch]);
             let summary = format!("Pushed {sha} to origin/main. Origami Dev checks every two minutes and installs the release after CI passes.");
             PushReport {
                 ok: true,
@@ -3381,7 +3385,6 @@ pub fn push_origami_main(
             }
         }
         Ok(None) => {
-            let _ = git_run(&repo, &["push", "origin", &orig_branch]);
             let sha = git_cmd(&repo, &["rev-parse", "--short", "origin/main"]);
             let summary = format!("origin/main ({sha}) is already up to date. Origami Dev checks every two minutes and installs the release after CI passes.");
             PushReport {

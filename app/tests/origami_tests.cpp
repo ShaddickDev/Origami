@@ -2197,7 +2197,7 @@ private slots:
         page.pushToMain();
         QVERIFY(client.calls.contains(QStringLiteral("ghLogin")));
         QCOMPARE(page.githubButtonText(), QStringLiteral("GH: @ShaddickDev"));
-        QVERIFY(client.calls.contains(QStringLiteral("ghPushMain Polish glass sidebar")));
+        QVERIFY(client.calls.contains(QStringLiteral("ghPushMain ")));
     }
 
     void aiPrompterAcceptsClipboardScreenshotsAndSendsThem() {
