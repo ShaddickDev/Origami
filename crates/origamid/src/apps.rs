@@ -356,8 +356,8 @@ pub fn palette(settings: &Map<String, Value>, home: &Path) -> Option<Palette> {
                 role("surface_container_high").unwrap_or(header)
             } else {
                 let primary = role("browser_primary").unwrap_or(accent);
-                // Dark Material primaries are bright foregrounds. Tint the frame surface instead.
-                if light { primary } else { mix(window, primary, 0.18) }
+                // Tint the frame surface so the primary keeps its hue without reversing the mode.
+                mix(window, primary, 0.18)
             };
             return Some(Palette {
                 light,
@@ -667,7 +667,10 @@ mod tests {
             let expected = crate::colors::matugen_roles_from_hex(
                 home.path(), "#32966e", light, "tonal-spot",
             ).unwrap();
-            assert_eq!(browser_hex(&settings, home.path()).unwrap(), expected["primary"].trim_start_matches('#'));
+            let window = palette(&settings, home.path()).unwrap().window;
+            let seed = hex(&format!("#{}", browser_hex(&settings, home.path()).unwrap())).unwrap();
+            assert_eq!(seed, mix(window, hex(&expected["primary"]).unwrap(), 0.18));
+            assert_eq!(luminance(seed) > 0.5, light);
         }
     }
 
