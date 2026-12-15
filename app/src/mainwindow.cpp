@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <QLineEdit>
 #include <QListWidget>
-#include "wallpaperpage.h"
+#include <QLabel>
 #include <QShortcut>
 #include <QVBoxLayout>
 #include <utility>
@@ -57,15 +57,54 @@ MainWindow::MainWindow(Settings *settings, OrigamiClient *client, QWidget *paren
     m_homeSearch = new QWidget(this);
     auto *searchCol = new QVBoxLayout(m_homeSearch);
     searchCol->setContentsMargins(0, 0, 0, 0);
-    auto *field = paperField(tr("Search settings"), m_homeSearch);
-    field->setPlaceholderText(tr("Search settings — try blur, gaps or keyboard"));
-    field->setMinimumHeight(46);
+    auto *field = new QLineEdit(m_homeSearch);
+    field->setAccessibleName(tr("Search settings"));
+    field->setPlaceholderText(tr("Search Origami settings…"));
+    field->setFixedHeight(54);
     field->setObjectName("settingsSearch");
     field->setClearButtonEnabled(true);
-    auto *prompt = new QHBoxLayout;
-    prompt->addWidget(field, 1);
-    prompt->addWidget(new Ink(tr("Ctrl + F"), 13, QFont::DemiBold, Ink::Soft));
-    searchCol->addLayout(prompt);
+    auto *prompt = new QHBoxLayout(field);
+    prompt->setContentsMargins(16, 0, 14, 0);
+    auto *lens = new QLabel(field);
+    lens->setAttribute(Qt::WA_TransparentForMouseEvents);
+    prompt->addWidget(lens);
+    prompt->addStretch();
+    auto *shortcut = new QLabel(tr("Ctrl + F"), field);
+    shortcut->setAttribute(Qt::WA_TransparentForMouseEvents);
+    prompt->addWidget(shortcut, 0, Qt::AlignVCenter);
+    const auto restyleSearch = [field, lens, shortcut] {
+        const auto &st = Style::get();
+        field->setFont(st.font(16));
+        field->setStyleSheet(QStringLiteral(
+            "QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 16px; }"
+            "QLineEdit:hover { border-color: %4; } QLineEdit:focus { border-color: %5; }")
+            .arg(st.paper().name(), st.ink().name(), st.cardBorder().name(),
+                 st.inkFaint().name(), st.accent().name()));
+        auto palette = field->palette();
+        palette.setColor(QPalette::PlaceholderText, st.inkSoft());
+        field->setPalette(palette);
+        QPixmap icon(44, 44);
+        icon.setDevicePixelRatio(2);
+        icon.fill(Qt::transparent);
+        QPainter painter(&icon);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(st.accent(), 2, Qt::SolidLine, Qt::RoundCap));
+        painter.drawEllipse(QRectF(2, 2, 14, 14));
+        painter.drawLine(14, 14, 20, 20);
+        painter.end();
+        lens->setPixmap(icon);
+        shortcut->setFont(st.font(12, QFont::DemiBold));
+        shortcut->setStyleSheet(QStringLiteral(
+            "background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 4px 8px;")
+            .arg(st.paperHi().name(), st.inkSoft().name(), st.cardBorder().name()));
+        field->setTextMargins(48, 0, shortcut->sizeHint().width() + 24, 0);
+    };
+    restyleSearch();
+    connect(&Style::get(), &Style::changed, field, restyleSearch);
+    connect(field, &QLineEdit::textChanged, shortcut, [shortcut](const QString &text) {
+        shortcut->setVisible(text.isEmpty());
+    });
+    searchCol->addWidget(field);
     auto *results = new QListWidget;
     results->setFrameShape(QFrame::NoFrame);
     results->setStyleSheet("QListWidget {background: transparent;} QListWidget::item {padding: 8px;}");
