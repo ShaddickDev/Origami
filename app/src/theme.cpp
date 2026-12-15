@@ -43,6 +43,19 @@ double luminance(const QColor &c) {
 
 } // namespace
 
+QColor Theme::readableAccent(QColor accent, const QColor &background) {
+    const double bg = luminance(background);
+    const int step = bg > .179 ? -1 : 1;
+    const int hue = accent.hslHue(), saturation = accent.hslSaturation();
+    for (int l = accent.lightness() + step; l >= 0 && l <= 255; l += step) {
+        const double ink = luminance(accent);
+        if ((qMax(bg, ink) + .05) / (qMin(bg, ink) + .05) >= 4.5)
+            break;
+        accent = QColor::fromHsl(hue, saturation, l).toRgb();
+    }
+    return accent;
+}
+
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
     : QObject(parent),
       m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
@@ -222,6 +235,8 @@ void Theme::reload() {
         if (own.colors.contains("background") && own.colors.contains("accent"))
             palette = own;
     }
+    if (palette.colors.contains("background") && palette.colors.contains("accent"))
+        palette.colors["accent"] = readableAccent(palette.colors.value("accent"), palette.colors.value("background"));
     const bool light = palette.colors.isEmpty() ? false : palette.light;
     if (palette.colors != m_colors || light != m_light) {
         m_colors = palette.colors;

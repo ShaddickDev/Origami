@@ -197,6 +197,20 @@ struct MatugenCache {
     roles: BTreeMap<String, String>,
 }
 
+// Area averaging gives every part of the wallpaper equal weight. Matugen's
+// image seed can instead favour a small, highly saturated patch of sky.
+fn wallpaper_average(path: &Path) -> Option<String> {
+    let output = std::process::Command::new("magick")
+        .args(["-[0]", "-colorspace", "sRGB", "-scale", "1x1!", "-depth", "8", "rgb:-"])
+        .stdin(std::fs::File::open(path).ok()?)
+        .output()
+        .ok()?;
+    match output.stdout.as_slice() {
+        [r, g, b] if output.status.success() => Some(css((*r, *g, *b))),
+        _ => None,
+    }
+}
+
 fn matugen_roles_cached(
     settings: &Map<String, Value>,
     home: &Path,
@@ -226,7 +240,7 @@ fn matugen_roles_cached(
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| (d.as_secs(), d.subsec_nanos()))
             .unwrap_or((0, 0));
-        format!("img:{}:{len}:{secs}:{nanos}:{light}:{mtype}", pic.display())
+        format!("img-avg1:{}:{len}:{secs}:{nanos}:{light}:{mtype}", pic.display())
     } else {
         format!("hex:{seed_hex}:{light}:{mtype}")
     };
@@ -242,7 +256,17 @@ fn matugen_roles_cached(
     }
 
     let roles = if let Some(ref pic) = bg_picture {
-        crate::colors::matugen_roles_from_image(&cache_dir, pic, light, mtype, 0).ok()?
+        let mut roles = crate::colors::matugen_roles_from_image(&cache_dir, pic, light, mtype, 0).ok()?;
+        if mtype != "monochrome" {
+            if let Some(seed) = wallpaper_average(pic) {
+                let browser = crate::colors::matugen_roles_from_hex(&cache_dir, &seed, light, mtype)
+                    .ok()
+                    .and_then(|mut palette| palette.remove("primary"))
+                    .unwrap_or(seed);
+                roles.insert("browser_primary".into(), browser);
+            }
+        }
+        roles
     } else {
         crate::colors::matugen_roles_from_hex(&cache_dir, &seed_hex, light, mtype).ok()?
     };
@@ -331,9 +355,9 @@ pub fn palette(settings: &Map<String, Value>, home: &Path) -> Option<Palette> {
             let browser_seed = if matugen_type(settings) == "monochrome" {
                 role("surface_container_high").unwrap_or(header)
             } else {
-                role("source_color")
-                    .or_else(|| role("primary_container"))
-                    .unwrap_or(accent)
+                let primary = role("browser_primary").unwrap_or(accent);
+                // Dark Material primaries are bright foregrounds. Tint the frame surface instead.
+                if light { primary } else { mix(window, primary, 0.18) }
             };
             return Some(Palette {
                 light,
@@ -623,6 +647,28 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("colors.toml"), colors).unwrap();
         home
+    }
+
+    #[test]
+    fn browser_averages_the_entire_wallpaper_in_both_modes() {
+        if !crate::colors::available() || std::process::Command::new("magick").arg("-version").output().is_err() {
+            return;
+        }
+        let home = home_with("accent = #ff8800");
+        let current = home.path().join(".local/state/omarchy/current");
+        let picture = current.join("background");
+        std::fs::write(&picture, b"P3\n2 1\n255\n0 100 60 100 200 160\n").unwrap();
+        assert_eq!(wallpaper_average(&picture).as_deref(), Some("#32966e"));
+        let settings = map(json!({"apps.scheme": "matugen"}));
+        for light in [false, true] {
+            if light {
+                std::fs::write(current.join("theme/light.mode"), "").unwrap();
+            }
+            let expected = crate::colors::matugen_roles_from_hex(
+                home.path(), "#32966e", light, "tonal-spot",
+            ).unwrap();
+            assert_eq!(browser_hex(&settings, home.path()).unwrap(), expected["primary"].trim_start_matches('#'));
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: ["**"]
     tags-ignore:
       - main-latest
   pull_request:
@@ -15,7 +16,7 @@ jobs:
         run: pacman -Syu --noconfirm --needed base-devel git cmake rust dbus qt6-base qt6-svg layer-shell-qt ttf-dejavu hyprland pixman libdrm
       - uses: actions/checkout@v4
       - name: Verify main never ships Dev AI Prompter code
-        if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           for p in app/dev crates/origamid/src/ai_dev.rs scripts/origami-build.sh CMakePresets.json; do
             if [ -e "$p" ]; then

@@ -1422,7 +1422,15 @@ bool DBusOrigamiClient::start() {
     return QProcess::startDetached(exe, {"serve"});
 }
 
+static QList<OrigamiClient::Wallpaper> demoWallpapers(int page);
+
 DemoOrigamiClient::DemoOrigamiClient(QObject *parent) : OrigamiClient(parent) {
+    if (qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT")) {
+        QList<SavedWallpaper> saved;
+        for (const auto &wall : demoWallpapers(1))
+            saved << SavedWallpaper{wall.id, wall.thumb, wall.page, saved.isEmpty(), {}};
+        setSavedWallpapers(saved);
+    }
     // ORIGAMI_DEMO_LIQUID picks Liquid's state, to look at each.
     setDemoLiquid(qEnvironmentVariable("ORIGAMI_DEMO_LIQUID", QStringLiteral("ready")));
     // ORIGAMI_DEMO_OMAGAMI=1 shows the card that brings an Omagami setup over.
