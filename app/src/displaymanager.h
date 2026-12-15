@@ -49,7 +49,10 @@ private:
     QString m_selected, m_dragging;
     QList<OrigamiClient::Display> m_live;
     QPointF m_grab;
-    QPoint m_start;
+    QPointF m_offset;
+    QRect m_target;
+    void updateDrag(QPointF pos);
+    void finishDrag(bool commit);
 };
 
 // A drop-down list, drawn by hand: shows the choice, and on a click (or
@@ -164,5 +167,5 @@ private:
     int m_left = 0;
     std::function<void()> m_undo;
     bool m_undoing = false;
-    Spring m_drop{this, 320, 30};
+    Spring m_drop{this, 256, 32};
 };

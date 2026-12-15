@@ -18,7 +18,6 @@
 #include <pwd.h>
 #include <unistd.h>
 
-#include "appcolours.h"
 #include "appspage.h"
 #include "barplacer.h"
 #include "chrome.h"
@@ -107,6 +106,9 @@ public:
             return false;
         m_current = id;
         m_active = chosen;
+        // Reserve the scrollbar width before Displays expands past the viewport.
+        if (m_scroll)
+            m_scroll->setVerticalScrollBarPolicy(id == "frames" ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAsNeeded);
         m_bar->setCurrent(id);
         for (const Tab &t : m_tabs)
             t.body->setVisible(t.body == chosen);
@@ -170,6 +172,10 @@ QWidget *tabbedPage(const QString &title, const QString &subtitle, const QList<T
     }
     col->addSpacing(16);
     auto *deck = new TabDeck(tabs, scroll);
+    if (deck->current() == "frames") {
+        col->setVerticalSizeConstraint(QLayout::SetFixedSize);
+        deck->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    }
     col->addWidget(deck);
     col->addStretch(1);
 
@@ -811,6 +817,8 @@ QWidget *spotlightTabBody(Settings *s, OrigamiClient *client, const std::functio
 
 QWidget *framesTabBody(Settings *s, OrigamiClient *client, const std::function<void(const QString &, bool)> &say) {
     auto *body = new QWidget;
+    // Scroll the page instead of compressing neighbouring cards during the reveal.
+    body->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     auto *col = new QVBoxLayout(body);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(14);
@@ -1427,9 +1435,17 @@ QWidget *Pages::appColours(Settings *s, OrigamiClient *client) {
     auto *col = new QVBoxLayout(box);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(12);
-    col->addWidget(moduleRow(client, "origami.apps", tr("Origami's app colours"),
-                             tr("GTK, Qt and Chromium-family browsers (Chrome, Chromium, Brave, Edge, Vivaldi and Helium) "
-                                "in the colours picked here. Turning it off gives them back to the theme.")));
+    auto *use = new FoldRow(tr("Origami's app colours"),
+                            tr("Turn off to use system colours for GTK, Qt and Chromium browsers."));
+    use->setObjectName("appColoursToggle");
+    col->addWidget(use);
+    QObject::connect(use->fold(), &FoldSwitch::toggled, box, [s, client](bool on) {
+        const QString current = s->text("apps.scheme");
+        if (on && current != "light" && current != "dark" && current != "matugen")
+            s->set("apps.scheme", "matugen");
+        if (client->module("origami.apps").enabled != on)
+            client->setModule("origami.apps", on);
+    });
     auto *scheme = new SpecimenPicker;
     scheme->setObjectName("appScheme");
     scheme->setAccessibleName(tr("App colours"));
@@ -1441,10 +1457,6 @@ QWidget *Pages::appColours(Settings *s, OrigamiClient *client) {
         return fallback;
     };
     QList<SpecimenPicker::Option> options;
-    options.append({"system", Settings::appSchemeName("system"), [](QPainter &p, const QRectF &r, bool c) {
-                        const Style &st = Style::get();
-                        paintAppScheme(p, r, c, st.paper(), st.paperHi(), st.ink(), st.accent());
-                    }});
     options.append({"matugen", Settings::appSchemeName("matugen"), [themeOwn](QPainter &p, const QRectF &r, bool c) {
                         const Style &st = Style::get();
                         const QColor accent = themeOwn("accent", st.accent());
@@ -1460,16 +1472,6 @@ QWidget *Pages::appColours(Settings *s, OrigamiClient *client) {
                     }});
     options.append({"dark", Settings::appSchemeName("dark"), [](QPainter &p, const QRectF &r, bool c) {
                         paintAppScheme(p, r, c, QColor("#1b1b1f"), QColor("#242429"), QColor("#e8e8eb"), Style::get().accent());
-                    }});
-    options.append({"custom", Settings::appSchemeName("custom"), [s, themeOwn](QPainter &p, const QRectF &r, bool c) {
-                        const Style &st = Style::get();
-                        const auto pick = [s](const char *key, const QColor &theirs) {
-                            const QColor mine(s->text(key));
-                            return mine.isValid() ? mine : theirs;
-                        };
-                        const QColor bg = pick("apps.background", themeOwn("background", st.paper()));
-                        const QColor fg = pick("apps.foreground", themeOwn("foreground", st.ink()));
-                        paintAppScheme(p, r, c, Style::mix(bg, fg, 0.04), bg, fg, pick("apps.accent", themeOwn("accent", st.accent())));
                     }});
     scheme->setOptions(options);
     bindPicker(scheme, s, "apps.scheme");
@@ -1534,25 +1536,25 @@ QWidget *Pages::appColours(Settings *s, OrigamiClient *client) {
     bindFold(browserRow->fold(), s, "apps.browser");
     col->addWidget(browserRow);
 
-    auto *custom = new AppColours(s, client);
-    custom->setObjectName("appCustom");
-    col->addWidget(custom);
-    const auto syncPanels = [s, custom, matugenBox, browserRow, scheme] {
+    const auto syncPanels = [s, client, use, matugenBox, browserRow, scheme] {
+        const auto module = client->module("origami.apps");
         const QString sc = s->text("apps.scheme");
-        matugenBox->setVisible(sc == "matugen");
-        custom->setVisible(sc == "custom");
-        browserRow->setVisible(sc != "system");
-        scheme->update();
+        const bool active = module.enabled && sc != "system";
+        use->fold()->setChecked(active);
+        use->setEnabled(client->status() == OrigamiClient::Status::Ready && client->busyModule().isEmpty() && module.fits);
+        scheme->setVisible(active);
+        matugenBox->setVisible(active && sc == "matugen");
+        browserRow->setVisible(active);
     };
+    QObject::connect(client, &OrigamiClient::modulesChanged, box, syncPanels);
+    QObject::connect(client, &OrigamiClient::statusChanged, box, syncPanels);
     syncPanels();
-    QObject::connect(s, &Settings::changed, custom, [syncPanels](const QString &k) {
+    QObject::connect(s, &Settings::changed, box, [syncPanels](const QString &k) {
         if (k.startsWith("apps."))
             syncPanels();
     });
     return section(tr("App colours"), box,
-                   tr("System follows the theme, as Omarchy sets apps up. Matugen builds a full Material You palette "
-                      "for GTK, Qt and browsers from your wallpaper or accent. Light and Dark keep the theme's accent; "
-                      "Custom takes yours."));
+                   tr("Matugen builds a palette from your wallpaper or theme accent. Light and Dark keep the theme's accent."));
 }
 
 QWidget *Pages::bar(Settings *s, OrigamiClient *client) {

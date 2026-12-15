@@ -796,6 +796,35 @@ private slots:
         QVERIFY(scales.contains(1.1));
     }
 
+    void displayDragKeepsCanvasStable() {
+        DemoOrigamiClient client;
+        DisplayArranger canvas(&client);
+        canvas.resize(900, 220);
+        canvas.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&canvas));
+        QSignalSpy arranged(&canvas, &DisplayArranger::arranged);
+        const QRectF left = canvas.tileRect("DP-1");
+        const QRectF right = canvas.tileRect("HDMI-A-1");
+        const QPoint grab = left.center().toPoint();
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, grab);
+        QTest::mouseMove(&canvas, grab + QPoint(2, 1));
+        QCOMPARE(canvas.tileRect("DP-1"), left);
+        const QPoint delta(180, 70);
+        QTest::mouseMove(&canvas, grab + delta);
+        QCOMPARE(canvas.tileRect("DP-1"), left.translated(delta));
+        QCOMPARE(canvas.tileRect("HDMI-A-1"), right);
+        QTest::keyClick(&canvas, Qt::Key_Escape);
+        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, grab + delta);
+        QCOMPARE(canvas.tileRect("DP-1"), left);
+        QCOMPARE(arranged.count(), 0);
+
+        QTest::mousePress(&canvas, Qt::LeftButton, {}, grab);
+        QTest::mouseMove(&canvas, grab + QPoint(0, 40));
+        QCOMPARE(arranged.count(), 0);
+        QTest::mouseRelease(&canvas, Qt::LeftButton, {}, grab + QPoint(0, 40));
+        QCOMPARE(arranged.count(), 1);
+    }
+
     void displaysSnapEdgeToEdge() {
         DemoOrigamiClient client;
         auto all = client.displays();
@@ -950,28 +979,39 @@ private slots:
         auto *scheme = host.findChild<SpecimenPicker *>("appScheme");
         auto *matugenBox = host.findChild<QWidget *>("appMatugen");
         auto *browserRow = host.findChild<QWidget *>("appBrowserRow");
-        auto *custom = host.findChild<AppColours *>("appCustom");
-        QVERIFY(scheme && matugenBox && browserRow && custom);
-        // System by default: apps follow the theme, nothing extra to pick.
-        QCOMPARE(scheme->current(), QString("system"));
+        auto *toggle = host.findChild<FoldRow *>("appColoursToggle");
+        QVERIFY(scheme && matugenBox && browserRow && toggle);
+        QVERIFY(!scheme->isVisible());
         QVERIFY(!matugenBox->isVisible());
         QVERIFY(!browserRow->isVisible());
-        QVERIFY(!custom->isVisible());
-        // Matugen (index 1): shows Material You source/style controls and browser toggle.
-        QTest::mouseClick(scheme, Qt::LeftButton, {}, scheme->cardRect(1).center().toPoint());
+        QTest::mouseClick(toggle->fold(), Qt::LeftButton);
         QCOMPARE(s.text("apps.scheme"), QString("matugen"));
         QVERIFY(matugenBox->isVisible());
         QVERIFY(browserRow->isVisible());
-        QVERIFY(!custom->isVisible());
         QCOMPARE(s.text("apps.matugenSource"), QString("wallpaper"));
         QCOMPARE(s.text("apps.matugenType"), QString("tonal-spot"));
         QVERIFY(s.boolValue("apps.browser"));
-        // Custom (index 4): shows custom swatches & browser toggle, hides Matugen options.
-        QTest::mouseClick(scheme, Qt::LeftButton, {}, scheme->cardRect(4).center().toPoint());
-        QCOMPARE(s.text("apps.scheme"), QString("custom"));
+        for (int index : {1, 2, 0}) {
+            QTest::mouseClick(scheme, Qt::LeftButton, {}, scheme->cardRect(index).center().toPoint());
+            QCOMPARE(s.text("apps.scheme"), QStringList({"matugen", "light", "dark"}).at(index));
+            QCOMPARE(matugenBox->isVisible(), index == 0);
+        }
+        QTest::mouseClick(toggle->fold(), Qt::LeftButton);
+        QVERIFY(!client.module("origami.apps").enabled);
+        QVERIFY(!scheme->isVisible());
+        QVERIFY(!browserRow->isVisible());
         QVERIFY(!matugenBox->isVisible());
-        QVERIFY(browserRow->isVisible());
-        QVERIFY(custom->isVisible());
+    }
+
+    void customColourEditor() {
+        QTemporaryDir dir;
+        Settings s(dir.filePath("settings.json"));
+        DemoOrigamiClient client;
+        AppColours editor(&s, &client);
+        auto *custom = &editor;
+        custom->resize(950, 400);
+        custom->show();
+        QVERIFY(QTest::qWaitForWindowExposed(custom));
         // A swatch picks the theme's colour; the first is the theme's own again.
         QVERIFY(custom->shown() > 2);
         QTest::mouseClick(custom, Qt::LeftButton, {}, custom->swatchRect(2, 2).center().toPoint());
@@ -1378,6 +1418,65 @@ private slots:
         QVERIFY(client.calls.last().startsWith("useSavedWallpaper"));
         QTest::keyClick(&view, Qt::Key_Escape);
         QCOMPARE(done.size(), 3);
+    }
+
+    void displayDropdownMovesFollowingCardsTogether() {
+        DemoOrigamiClient client;
+        std::unique_ptr<QWidget> page(Pages::desktop(m_settings, &client, [](const QString &, bool) {}));
+        auto *manager = page->findChild<DisplayManager *>();
+        QVERIFY(manager);
+        auto *column = manager->parentWidget()->layout();
+        const int index = column->indexOf(manager);
+        QVERIFY(index > 0 && index + 1 < column->count());
+        auto *above = column->itemAt(index - 1)->widget();
+        auto *below = column->itemAt(index + 1)->widget();
+        page->resize(1026, 1386);
+        page->show();
+        QVERIFY(QTest::qWaitForWindowExposed(page.get()));
+        QTest::qWait(30);
+        const QRect before(above->mapTo(page.get(), QPoint()), above->size());
+        const QRect after = below->geometry();
+        const int closed = manager->height();
+        m_settings->set("interface.motion", "full");
+        for (bool open : {true, false}) {
+            int previous = manager->height();
+            manager->setOpen(open);
+            for (int frame = 0; frame < 40; ++frame) {
+                QTest::qWait(15);
+                QCOMPARE(QRect(above->mapTo(page.get(), QPoint()), above->size()), before);
+                QCOMPARE(below->geometry(), after.translated(0, manager->height() - closed));
+                QVERIFY(open ? manager->height() >= previous : manager->height() <= previous);
+                previous = manager->height();
+            }
+            QVERIFY(open ? previous > closed : previous == closed);
+        }
+        m_settings->set("interface.motion", "off");
+    }
+
+    void displayDropdownKeepsControlsStable() {
+        DemoOrigamiClient client;
+        DisplayManager manager(&client);
+        manager.resize(800, 700);
+        manager.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&manager));
+        manager.setOpen(true);
+        QTRY_VERIFY(manager.arranger()->isVisible());
+        QCoreApplication::processEvents();
+        const QRect preview = manager.arranger()->geometry();
+        const QRect rotation = manager.rotations()->geometry();
+        m_settings->set("interface.motion", "full");
+        manager.setOpen(false);
+        QTRY_VERIFY(manager.rotations()->visibleRegion().isEmpty());
+        QVERIFY(manager.arranger()->isVisible());
+        QCOMPARE(manager.arranger()->geometry(), preview);
+        QCOMPARE(manager.rotations()->geometry(), rotation);
+        manager.setOpen(true);
+        QTRY_VERIFY(!manager.rotations()->visibleRegion().isEmpty());
+        QCOMPARE(manager.arranger()->geometry(), preview);
+        QCOMPARE(manager.rotations()->geometry(), rotation);
+        manager.setOpen(false);
+        QTRY_VERIFY(!manager.arranger()->isVisible());
+        m_settings->set("interface.motion", "off");
     }
 
     void displayChangesAskToBeKept() {

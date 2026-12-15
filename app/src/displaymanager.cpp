@@ -47,8 +47,14 @@ DisplayArranger::DisplayArranger(OrigamiClient *client, QWidget *parent) : Tacti
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     connect(client, &OrigamiClient::displaysChanged, this, [this] {
-        if (m_dragging.isEmpty())
-            m_live = m_client->displays();
+        if (!m_dragging.isEmpty()) {
+            const auto &next = m_client->displays();
+            if (next.size() == m_live.size() && std::equal(next.begin(), next.end(), m_live.cbegin(),
+                    [](const Screen &a, const Screen &b) { return a.name == b.name && layoutRect(a) == layoutRect(b); }))
+                return;
+            finishDrag(false);
+        }
+        m_live = m_client->displays();
         bool still = false;
         for (const Screen &d : m_live)
             still |= d.name == m_selected;
@@ -93,7 +99,8 @@ QTransform DisplayArranger::view() const {
 QRectF DisplayArranger::tileRect(const QString &name) const {
     for (const Screen &d : m_live)
         if (d.name == name)
-            return view().mapRect(QRectF(layoutRect(d))).adjusted(2, 2, -2, -2);
+            return view().mapRect(QRectF(layoutRect(d))).adjusted(2, 2, -2, -2)
+                .translated(name == m_dragging ? m_offset : QPointF());
     return {};
 }
 
@@ -118,10 +125,15 @@ QPoint DisplayArranger::snap(const QList<OrigamiClient::Display> &all, const QSt
     const int w = size.width(), h = size.height();
     // Edges line up when they come close.
     const auto align = [](int v, const QList<int> &marks, int reach) {
-        for (int m : marks)
-            if (qAbs(v - m) <= reach)
-                return m;
-        return v;
+        int nearest = v;
+        for (int m : marks) {
+            const int distance = qAbs(v - m);
+            if (distance <= reach) {
+                nearest = m;
+                reach = distance;
+            }
+        }
+        return nearest;
     };
     QPoint best;
     qint64 bestDist = -1;
@@ -165,15 +177,16 @@ QString DisplayArranger::layout(const QList<OrigamiClient::Display> &all) {
 }
 
 void DisplayArranger::mousePressEvent(QMouseEvent *event) {
+    if (event->button() != Qt::LeftButton || !m_dragging.isEmpty())
+        return;
     const QString name = at(event->position());
     if (name.isEmpty())
         return;
     select(name);
+    if (m_live.size() < 2)
+        return;
     m_dragging = name;
     m_grab = event->position();
-    for (const Screen &d : m_live)
-        if (d.name == name)
-            m_start = QPoint(d.x, d.y);
     setCursor(Qt::ClosedHandCursor);
 }
 
@@ -182,31 +195,64 @@ void DisplayArranger::mouseMoveEvent(QMouseEvent *event) {
         setCursor(at(event->position()).isEmpty() ? Qt::ArrowCursor : Qt::OpenHandCursor);
         return;
     }
-    const QTransform inv = view().inverted();
-    const QPointF delta = inv.map(event->position()) - inv.map(m_grab);
-    const QPoint want = m_start + delta.toPoint();
-    for (Screen &d : m_live)
+    updateDrag(event->position());
+}
+
+void DisplayArranger::updateDrag(QPointF pos) {
+    // Keep the fitted layout fixed until release. Only the preview snaps.
+    const QPointF delta = pos - m_grab;
+    if (m_target.isEmpty() && delta.manhattanLength() < 4)
+        return;
+    m_offset = delta;
+    const qreal scale = view().m11();
+    for (const Screen &d : std::as_const(m_live)) {
         if (d.name == m_dragging) {
-            const QPoint p = m_live.size() > 1 ? snap(m_live, m_dragging, want) : m_start;
-            d.x = p.x();
-            d.y = p.y();
+            const QPoint want = QPoint(d.x, d.y) + (delta / scale).toPoint();
+            m_target = QRect(snap(m_live, m_dragging, want), d.logical());
+            break;
         }
+    }
     update();
 }
 
-void DisplayArranger::mouseReleaseEvent(QMouseEvent *) {
-    if (m_dragging.isEmpty())
+void DisplayArranger::mouseReleaseEvent(QMouseEvent *event) {
+    if (m_dragging.isEmpty() || event->button() != Qt::LeftButton)
         return;
+    updateDrag(event->position());
+    finishDrag(true);
+}
+
+void DisplayArranger::finishDrag(bool commit) {
+    const QString name = m_dragging;
+    const QRect target = m_target;
     m_dragging.clear();
-    setCursor(Qt::OpenHandCursor);
-    const QString now = layout(m_live), before = layout(m_client->displays());
+    m_offset = {};
+    m_target = {};
+    unsetCursor();
+    update();
+    if (!commit || target.isEmpty())
+        return;
+    const QString before = layout(m_live);
+    for (Screen &d : m_live) {
+        if (d.name == name) {
+            d.x = target.x();
+            d.y = target.y();
+            break;
+        }
+    }
+    const QString now = layout(m_live);
     if (now != before) {
-        Burst::from(this, tileRect(m_selected).center());
+        Burst::from(this, tileRect(name).center());
         emit arranged(now);
     }
 }
 
 void DisplayArranger::keyPressEvent(QKeyEvent *event) {
+    if (!m_dragging.isEmpty()) {
+        if (event->key() == Qt::Key_Escape)
+            finishDrag(false);
+        return;
+    }
     if (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right || event->key() == Qt::Key_Up
         || event->key() == Qt::Key_Down) {
         // Arrows move between displays in reading order.
@@ -233,7 +279,26 @@ void DisplayArranger::paintEvent(QPaintEvent *) {
         return;
     }
     const qreal rad = qMin<qreal>(qMax<qreal>(st.radius(), 4), 10);
-    for (const Screen &d : m_live) {
+    QList<QPointF> dots;
+    const QPointF shift = m_offset * -0.22;
+    for (qreal y = std::fmod(shift.y(), 18.0) - 9; y < height(); y += 18)
+        for (qreal x = std::fmod(shift.x(), 18.0) - 9; x < width(); x += 18)
+            dots.append(QPointF(x, y));
+    p.setPen(QPen(st.line(), 2, Qt::SolidLine, Qt::RoundCap));
+    p.drawPoints(dots.constData(), dots.size());
+
+    auto tiles = m_live;
+    if (!m_target.isEmpty()) {
+        for (int i = 0; i < tiles.size(); ++i) {
+            if (tiles.at(i).name == m_dragging) {
+                tiles.move(i, tiles.size() - 1);
+                break;
+            }
+        }
+        p.setPen(QPen(st.accent(), 2, Qt::DashLine));
+        p.drawRoundedRect(view().mapRect(QRectF(m_target)).adjusted(2, 2, -2, -2), rad, rad);
+    }
+    for (const Screen &d : std::as_const(tiles)) {
         const QRectF r = tileRect(d.name);
         const bool on = d.name == m_selected;
         const bool held = d.name == m_dragging;
@@ -756,7 +821,14 @@ DisplayManager::DisplayManager(OrigamiClient *client, QWidget *parent) : QWidget
     connect(keepButton, &PaperButton::clicked, this, &DisplayManager::keep);
     m_ask->hide();
     body->addWidget(m_ask);
-    col->addWidget(m_body);
+    // Clip the reveal without compressing the arrangement and control rows.
+    auto *reveal = new QWidget;
+    reveal->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto *clip = new QVBoxLayout(reveal);
+    clip->setContentsMargins(0, 0, 0, 0);
+    clip->setSizeConstraint(QLayout::SetNoConstraint);
+    clip->addWidget(m_body, 0, Qt::AlignTop);
+    col->addWidget(reveal);
 
     m_tick.setInterval(1000);
     connect(&m_tick, &QTimer::timeout, this, [this] {
@@ -766,19 +838,31 @@ DisplayManager::DisplayManager(OrigamiClient *client, QWidget *parent) : QWidget
             m_askText->setText(tr("Keep these display settings? Going back in %n s", "", m_left));
     });
 
-    connect(&m_drop, &Spring::changed, this, [this](qreal v) {
-        const qreal t = qBound<qreal>(0, v, 1);
-        m_body->setMaximumHeight(int(t * m_body->sizeHint().height()));
-        m_body->setVisible(t > 0.001);
-    });
-    connect(&m_drop, &Spring::settled, this, [this] {
-        // Once open, let m_body grow freely (e.g. when the confirmation bar appears).
+    const auto updateReveal = [this, reveal](qreal value) {
+        const int fullHeight = m_body->sizeHint().height();
+        m_body->setMinimumHeight(fullHeight);
+        const int height = qRound(qBound<qreal>(0, value, 1) * fullHeight);
+        reveal->setMaximumHeight(height);
+        reveal->setVisible(height > 0);
+        // Propagate the new height to the scroll content in this frame. Queued
+        // layout requests can otherwise leave each ancestor a frame behind.
+        QWidget *content = reveal;
+        while (QWidget *parent = content->parentWidget()) {
+            if (!parent->layout())
+                break;
+            content = parent;
+            content->layout()->invalidate();
+        }
+        content->layout()->activate();
+    };
+    connect(&m_drop, &Spring::changed, this, updateReveal);
+    connect(&m_drop, &Spring::settled, this, [this, reveal] {
+        // Allow the confirmation row to change the open height.
+        m_body->setMinimumHeight(0);
         if (m_open)
-            m_body->setMaximumHeight(QWIDGETSIZE_MAX);
+            reveal->setMaximumHeight(QWIDGETSIZE_MAX);
     });
-    m_drop.snap(0);
-    m_body->setMaximumHeight(0);
-    m_body->hide();
+    updateReveal(0);
 
     connect(client, &OrigamiClient::displaysChanged, this, &DisplayManager::refresh);
     connect(m_arranger, &DisplayArranger::selectedChanged, this, &DisplayManager::refresh);
@@ -838,8 +922,6 @@ void DisplayManager::setOpen(bool open) {
     m_open = open;
     if (open)
         m_client->refreshDisplays();
-    else if (m_body->isVisible())
-        m_body->setMaximumHeight(m_body->height());
     m_drop.setTarget(open ? 1 : 0);
 }
 
