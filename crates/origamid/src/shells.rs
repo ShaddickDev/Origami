@@ -1,14 +1,4 @@
-//! The shell manager: custom shells (Quickshell configs and the programs
-//! beside them) installed from GitHub, pinned to a commit, run, updated and
-//! removed without a trace.
-//!
-//! A shell is described by a recipe Origami ships (`shells/<id>/shell.toml`):
-//! where it comes from and the exact commit, how it's built, the packages it
-//! needs, the folders it keeps its own settings in, and the lines it may add
-//! to the user's compositor config. Everything it builds lives in Origami's
-//! own folder; anything outside goes through the change log, or is a folder
-//! or line the recipe names as the shell's own.
-
+//! User-selected GitHub shells and explicitly configured local recipes.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,10 +13,11 @@ use crate::fsx;
 use crate::module::Origami;
 use crate::packages::{self, PackageManager};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Build {
     /// `cmake` configure, build and install into the shell's own prefix.
+    #[default]
     Cmake,
     /// Nothing to build: Quickshell runs the folder as it is.
     Qml,
@@ -34,7 +25,7 @@ pub enum Build {
 
 /// Lines the shell may add to one of the user's files, such as a `source`
 /// of its own shortcuts: removed on uninstall, nothing else in the file.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Unhook {
     pub file: String,
@@ -48,7 +39,7 @@ pub struct Unhook {
     pub end: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
     pub id: String,
@@ -110,8 +101,12 @@ impl Recipe {
     pub fn load(dir: &Path) -> Result<Recipe> {
         let file = dir.join("shell.toml");
         let text = fs::read_to_string(&file).at(&file)?;
+        Self::parse(&text, &file)
+    }
+
+    fn parse(text: &str, file: &Path) -> Result<Recipe> {
         let r: Recipe =
-            toml::from_str(&text).map_err(|e| Error(format!("{}: {e}", file.display())))?;
+            toml::from_str(text).map_err(|e| Error(format!("{}: {e}", file.display())))?;
         if !valid_id(&r.id) {
             return fail(format!(
                 "{:?}: a shell id is lowercase words joined by dashes",
@@ -203,6 +198,13 @@ pub fn shipped_dirs() -> Vec<PathBuf> {
 pub fn recipes() -> Vec<Recipe> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
+    // Embed the reviewed pin even in daemon-only installs. Ignore stale
+    // recipes left in share/ by older releases.
+    if std::env::var_os("ORIGAMI_SHELLS").is_none() {
+        let tide = include_str!("../../../shells/tide-island/shell.toml");
+        return vec![Recipe::parse(tide, Path::new("tide-island/shell.toml"))
+            .expect("invalid built-in Tide Island recipe")];
+    }
     for dir in shipped_dirs() {
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
@@ -220,14 +222,87 @@ pub fn recipes() -> Vec<Recipe> {
     out
 }
 
-fn recipe(id: &str) -> Result<Recipe> {
-    recipes()
-        .into_iter()
-        .find(|r| r.id == id)
-        .ok_or_else(|| Error(format!("there is no shell called {id:?}")))
+fn github(input: &str) -> Result<Recipe> {
+    let invalid = || {
+        Error("Paste a GitHub repository URL, git clone URL or gh repo clone owner/repo. Additional commands are blocked.".into())
+    };
+    let words: Vec<_> = input.split_ascii_whitespace().collect();
+    let path = match words.as_slice() {
+        [url] | ["git", "clone", url] | ["gh", "repo", "clone", url] => url
+            .strip_prefix("https://github.com/")
+            .or_else(|| url.strip_prefix("git@github.com:"))
+            .unwrap_or(url),
+        // Recognise raw GitHub installer links without downloading the script.
+        [tool, rest @ ..] if matches!(*tool, "curl" | "wget" | "bash" | "sh") => {
+            let mut urls = rest.iter().filter_map(|w| {
+                w.trim_matches(['"', '\'', ')'])
+                    .strip_prefix("https://raw.githubusercontent.com/")
+            });
+            let raw = urls.next().ok_or_else(invalid)?;
+            if urls.next().is_some() {
+                return Err(invalid());
+            }
+            let mut parts = raw.split('/');
+            let owner = parts.next().ok_or_else(invalid)?;
+            let repo = parts.next().ok_or_else(invalid)?;
+            if parts.count() < 2 {
+                return Err(invalid());
+            }
+            &raw[..owner.len() + 1 + repo.len()]
+        }
+        _ => return Err(invalid()),
+    };
+    let path = path.trim_end_matches('/');
+    let (owner, name) = path
+        .strip_suffix(".git")
+        .unwrap_or(path)
+        .split_once('/')
+        .ok_or_else(invalid)?;
+    if ![owner, name].iter().all(|s| {
+        !s.is_empty()
+            && s.len() <= 100
+            && !s.starts_with(['.', '-'])
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    }) {
+        return Err(invalid());
+    }
+    let id = name.to_ascii_lowercase().replace(['_', '.'], "-");
+    if !valid_id(&id) {
+        return Err(invalid());
+    }
+    Ok(Recipe {
+        name: name.into(),
+        repo: format!("https://github.com/{owner}/{name}"),
+        run: format!("bin/{id}"),
+        id,
+        build: Build::Cmake,
+        ..Default::default()
+    })
 }
 
-/// Installed packages for the host distro, or a made-up list for tests.
+fn valid_hash(hash: &str) -> bool {
+    hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn check(input: &str) -> Result<String> {
+    let r = github(input)?;
+    let output = Command::new("git")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["ls-remote", "--exit-code", &r.repo, "HEAD"])
+        .output()
+        .map_err(|e| Error(e.to_string()))?;
+    let response = String::from_utf8_lossy(&output.stdout);
+    let hash = response.split_whitespace().next().unwrap_or_default();
+    if !output.status.success() || !valid_hash(hash) {
+        return fail(format!(
+            "Cannot read {}. Check the address and connection.",
+            r.repo
+        ));
+    }
+    Ok(format!("{} {hash}", r.repo))
+}
+
 fn installed_packages(names: &[String]) -> BTreeSet<String> {
     packages::installed_packages(names)
 }
@@ -244,6 +319,8 @@ pub struct Installed {
     /// Started at login.
     #[serde(default)]
     pub at_login: bool,
+    #[serde(default)]
+    pub source: Option<Recipe>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -337,6 +414,17 @@ impl Origami {
         self.ctx.data.join("shells").join(id)
     }
 
+    fn checked_shell_dir(&self, id: &str) -> Result<PathBuf> {
+        if !valid_id(id) {
+            return fail("Invalid shell id");
+        }
+        let dir = self.shell_dir(id);
+        if fsx::is_symlink(&self.ctx.data.join("shells")) || fsx::is_symlink(&dir) {
+            return fail("Refusing to manage a shell through a symbolic link");
+        }
+        Ok(dir)
+    }
+
     fn fits(&self, r: &Recipe) -> bool {
         r.compositors.is_empty()
             || r.compositors
@@ -344,9 +432,45 @@ impl Origami {
                 .any(|c| *c == self.session.compositor.to_string())
     }
 
+    fn sources(&self, reg: &Registry) -> Vec<Recipe> {
+        let mut list = recipes();
+        for entry in &reg.shells {
+            if !valid_id(&entry.id) || list.iter().any(|r| r.id == entry.id) {
+                continue;
+            }
+            // Old registries only stored an id. Read an old installed recipe for that id alone.
+            let mut source = entry
+                .source
+                .clone()
+                .or_else(|| {
+                    shipped_dirs().iter().find_map(|d| {
+                        Recipe::load(&d.join(&entry.id))
+                            .ok()
+                            .filter(|r| r.id == entry.id)
+                    })
+                })
+                .unwrap_or_else(|| Recipe {
+                    id: entry.id.clone(),
+                    name: entry.id.clone(),
+                    run: format!("bin/{}", entry.id),
+                    ..Default::default()
+                });
+            source.commit = entry.commit.clone();
+            list.push(source);
+        }
+        list
+    }
+
+    fn recipe(&self, id: &str) -> Result<Recipe> {
+        self.sources(&self.shell_reg())
+            .into_iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| Error(format!("unknown shell {id}")))
+    }
+
     pub fn shells(&self) -> Vec<Offered> {
         let reg = self.shell_reg();
-        recipes()
+        self.sources(&reg)
             .into_iter()
             .map(|r| {
                 let needs = r.resolved_needs();
@@ -379,7 +503,27 @@ impl Origami {
     /// before anything is fetched: the app installs them first, with the
     /// user's go-ahead, and says which were installed (`packages`).
     pub fn shell_install(&mut self, id: &str, packages: &[String]) -> Result<Vec<String>> {
-        let r = recipe(id)?;
+        let r = self.recipe(id)?;
+        self.install_source(r, packages, false)
+    }
+
+    pub fn import_shell(&mut self, input: &str, commit: &str) -> Result<Vec<String>> {
+        let mut r = github(input)?;
+        if !valid_hash(commit) {
+            return fail("Expected a full Git commit hash");
+        }
+        r.commit = commit.into();
+        self.install_source(r, &[], true)
+    }
+
+    fn install_source(
+        &mut self,
+        mut r: Recipe,
+        packages: &[String],
+        import: bool,
+    ) -> Result<Vec<String>> {
+        let key = r.id.clone();
+        let id = key.as_str();
         r.validate(&self.ctx)?;
         if !self.fits(&r) {
             return fail(format!(
@@ -402,17 +546,30 @@ impl Origami {
         self.begin()?;
         let mut reg = self.shell_reg();
         let was = reg.shells.iter().find(|s| s.id == id).cloned();
+        if import && recipes().iter().any(|recipe| recipe.id == id) {
+            return fail(
+                "Use Install for a catalog shell to keep its reviewed commit and dependencies",
+            );
+        }
+        if import && was.is_some() {
+            let old = self.recipe(id)?;
+            if !old.repo.eq_ignore_ascii_case(&r.repo) {
+                return fail("Another repository already uses this shell name");
+            }
+            r.own = old.own;
+            r.unhook = old.unhook;
+        }
         if was.as_ref().is_some_and(|s| s.commit == r.commit) {
             return Ok(vec![format!("{} is already installed", r.name)]);
         }
         let mut report = Vec::new();
-        let dir = self.shell_dir(id);
+        let dir = self.checked_shell_dir(id)?;
         let fresh = dir.join("next");
         if fresh.exists() {
             fs::remove_dir_all(&fresh).at(&fresh)?;
         }
         fs::create_dir_all(&fresh).at(&fresh)?;
-        let built = self.fetch_and_build(&r, &fresh, &mut report);
+        let built = self.fetch_and_build(&mut r, import, &fresh, &mut report);
         if let Err(e) = built {
             let _ = fs::remove_dir_all(&fresh);
             return Err(e);
@@ -424,31 +581,71 @@ impl Origami {
             self.shell_stop(id)?;
         }
         let current = dir.join("current");
-        if current.exists() {
-            fs::remove_dir_all(&current).at(&current)?;
+        let previous = dir.join("previous");
+        let old_reg = self.shell_reg();
+        let swap = (|| -> Result<()> {
+            if previous.exists() && current.exists() {
+                fs::remove_dir_all(&previous).at(&previous)?;
+            }
+            if current.exists() {
+                fs::rename(&current, &previous).at(&current)?;
+            }
+            fs::rename(&fresh, &current).at(&current)?;
+            Ok(())
+        })();
+        if let Err(e) = swap {
+            if !current.exists() && previous.exists() {
+                fs::rename(&previous, &current).at(&current)?;
+            }
+            if restart {
+                self.shell_start(id)?;
+            }
+            return Err(e);
         }
-        fs::rename(&fresh, &current).at(&current)?;
         let mut entry = was.unwrap_or_else(|| Installed {
             id: id.into(),
             ..Default::default()
         });
+        entry.source = Some(r.clone());
         entry.commit = r.commit.clone();
-        for p in packages.iter().filter(|p| r.needs.contains(p)) {
+        for p in packages.iter().filter(|p| needs.contains(p)) {
             if !entry.packages.contains(p) {
                 entry.packages.push(p.clone());
             }
         }
         reg.shells.retain(|s| s.id != id);
         reg.shells.push(entry);
-        self.save_shell_reg(&reg)?;
-        report.push(format!("installed {} at {}", r.name, &r.commit[..12]));
-        if restart {
-            report.extend(self.shell_start(id)?);
+        let activate = self.save_shell_reg(&reg).and_then(|_| {
+            if restart {
+                report.extend(self.shell_start(id)?);
+            }
+            Ok(())
+        });
+        if let Err(e) = activate {
+            fs::remove_dir_all(&current).at(&current)?;
+            if previous.exists() {
+                fs::rename(&previous, &current).at(&current)?;
+            }
+            self.save_shell_reg(&old_reg)?;
+            if restart {
+                self.shell_start(id)?;
+            }
+            return Err(e);
         }
+        if previous.exists() {
+            fs::remove_dir_all(&previous).at(&previous)?;
+        }
+        report.push(format!("installed {} at {}", r.name, &r.commit[..12]));
         Ok(report)
     }
 
-    fn fetch_and_build(&self, r: &Recipe, root: &Path, report: &mut Vec<String>) -> Result<()> {
+    fn fetch_and_build(
+        &self,
+        r: &mut Recipe,
+        import: bool,
+        root: &Path,
+        report: &mut Vec<String>,
+    ) -> Result<()> {
         let src = root.join("src");
         let src_s = src.to_string_lossy().into_owned();
         // A fresh repository fetching exactly the pinned commit: no branch
@@ -493,6 +690,10 @@ impl Origami {
         }
         fs::remove_dir_all(src.join(".git")).at(&src)?;
         report.push(format!("fetched {} {}", r.repo, &r.commit[..12]));
+        if import && !src.join("CMakeLists.txt").is_file() {
+            r.build = Build::Qml;
+            r.run = ".".into();
+        }
         match r.build {
             Build::Qml => {
                 if !src.join(&r.run).join("shell.qml").is_file() {
@@ -503,7 +704,7 @@ impl Origami {
                 let build = root.join("build").to_string_lossy().into_owned();
                 let prefix = root.join("prefix").to_string_lossy().into_owned();
                 let jobs = std::thread::available_parallelism()
-                    .map_or(4, |n| n.get())
+                    .map_or(2, |n| n.get().min(3))
                     .to_string();
                 run(
                     "cmake",
@@ -551,7 +752,7 @@ impl Origami {
 
     /// Runs it as a passing systemd user unit: nothing is written for it.
     pub fn shell_start(&mut self, id: &str) -> Result<Vec<String>> {
-        let r = recipe(id)?;
+        let r = self.recipe(id)?;
         if !self.shell_reg().shells.iter().any(|s| s.id == id) {
             return fail(format!("{} isn't installed", r.name));
         }
@@ -563,7 +764,25 @@ impl Origami {
         }
         let cmd = self.command_for(&r);
         let unit = unit(id);
-        let mut args = vec!["--user", "--collect", "--quiet", "--unit", &unit, "--"];
+        let home = self.checked_shell_dir(id)?.join("home");
+        if fsx::is_symlink(&home) {
+            return fail("Refusing to use a linked shell home");
+        }
+        fs::create_dir_all(&home).at(&home)?;
+        let vars = [
+            "HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+        ]
+        .iter()
+        .zip(["", ".config", ".cache", ".local/share", ".local/state"])
+        .map(|(k, p)| format!("--setenv={k}={}", home.join(p).display()))
+        .collect::<Vec<_>>();
+        let mut args = vec!["--user", "--collect", "--quiet", "--unit", &unit];
+        args.extend(vars.iter().map(String::as_str));
+        args.push("--");
         args.extend(cmd.iter().map(String::as_str));
         run("systemd-run", &args, None)?;
         Ok(vec![format!("started {}", r.name)])
@@ -573,7 +792,10 @@ impl Origami {
         if logged(&format!("stop shell {id}")) {
             return Ok(vec![format!("stopped {id}")]);
         }
-        if running(id) && run_quiet("systemctl", &["--user", "stop", &unit(id)]) {
+        if running(id) {
+            if !run_quiet("systemctl", &["--user", "stop", &unit(id)]) {
+                return fail("Could not stop the shell");
+            }
             return Ok(vec![format!("stopped {id}")]);
         }
         Ok(Vec::new())
@@ -581,7 +803,7 @@ impl Origami {
 
     /// Starts it at login (an autostart entry through the change log), or not.
     pub fn shell_at_login(&mut self, id: &str, on: bool) -> Result<Vec<String>> {
-        let r = recipe(id)?;
+        let r = self.recipe(id)?;
         self.begin()?;
         let mut reg = self.shell_reg();
         let Some(entry) = reg.shells.iter_mut().find(|s| s.id == id) else {
@@ -611,7 +833,8 @@ impl Origami {
     /// packages installed for it that nothing else needs are in
     /// [`Origami::shell_leftover_packages`] beforehand.
     pub fn shell_remove(&mut self, id: &str) -> Result<Vec<String>> {
-        let r = recipe(id).ok();
+        let dir = self.checked_shell_dir(id)?;
+        let r = self.recipe(id).ok();
         self.begin()?;
         let mut reg = self.shell_reg();
         if !reg.shells.iter().any(|s| s.id == id) {
@@ -639,7 +862,6 @@ impl Origami {
                 }
             }
         }
-        let dir = self.shell_dir(id);
         if dir.exists() {
             fs::remove_dir_all(&dir).at(&dir)?;
         }
@@ -660,7 +882,7 @@ impl Origami {
             .shells
             .iter()
             .filter(|s| s.id != id)
-            .filter_map(|s| recipe(&s.id).ok())
+            .filter_map(|s| self.recipe(&s.id).ok())
             .flat_map(|r| r.resolved_needs())
             .collect();
         let unneeded = packages::unneeded_packages();

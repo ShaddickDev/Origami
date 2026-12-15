@@ -722,7 +722,7 @@
   "Remove %1": "Remove %1",
   "Remove %1 selected item(s)?": "Remove %1 selected item(s)?",
   "Remove %1?": "Remove %1?",
-  "Remove %1? It's stopped, and its build, its own settings and any lines it added to your desktop's config are taken out. Nothing else of yours is touched.": "Remove %1? It's stopped, and its build, its own settings and any lines it added to your desktop's config are taken out. Nothing else of yours is touched.",
+  "Remove %1? Origami will stop it and remove its managed files, settings and login entry.": "Remove %1? Origami will stop it and remove its managed files, settings and login entry.",
   "Remove Matugen": "Remove Matugen",
   "Remove Matugen (installed by Origami)": "Remove Matugen (installed by Origami)",
   "Remove Origami": "Remove Origami",

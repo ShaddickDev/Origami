@@ -1,0 +1,45 @@
+# Tide Island, a dynamic island for Hyprland and niri on Quickshell, with a
+# C++ backend and a settings app: https://github.com/enhaoswen/Tide-island
+id = "tide-island"
+name = "Tide Island"
+description = "A dynamic island for Hyprland and niri: media, notifications, workspaces, controls and lyrics in one pill that grows."
+repo = "https://github.com/enhaoswen/Tide-island"
+# 1.0.52 and the seekable expanded player (#58).
+commit = "b8932f4a45ef1ab9b3d4b4807e37c010d457a334"
+licence = "GPL-3.0-only"
+compositors = ["hyprland", "niri"]
+build = "cmake"
+run = "bin/tide-island"
+# Its package's depends, plus what building it needs.
+needs = [
+    "quickshell", "qt6-base", "qt6-declarative", "qt6-websockets", "qt6-5compat",
+    "qt6-wayland", "qt6-connectivity", "qt6-svg", "wireplumber", "pipewire",
+    "dbus", "xdg-utils", "libpulse", "brightnessctl", "upower", "bluez",
+    "bluez-utils", "cliphist", "wl-clipboard", "cmake", "python",
+]
+# Its own settings, and the thumbnails it caches.
+own = ["~/.config/tide-island", "~/.cache/quickshell/dynamic_island"]
+
+# Its settings app can add its shortcuts to the compositor's config: a
+# source line in hyprland.conf, a marked block in hyprland.lua, an include in
+# niri's config.kdl. Only those lines are taken out again.
+[[unhook]]
+file = "~/.config/hypr/hyprland.conf"
+marker = "tide-island/hyprland-shortcuts.conf"
+
+[[unhook]]
+file = "~/.config/hypr/hyprland.conf"
+marker = "# Tide Island shortcut"
+
+[[unhook]]
+file = "~/.config/hypr/hyprland.lua"
+begin = "-- Tide Island shortcuts: begin"
+end = "-- Tide Island shortcuts: end."
+
+[[unhook]]
+file = "~/.config/niri/config.kdl"
+marker = "tide-island/niri-shortcuts.kdl"
+
+[[unhook]]
+file = "~/.config/niri/config.kdl"
+marker = "// Tide Island shortcut bindings"

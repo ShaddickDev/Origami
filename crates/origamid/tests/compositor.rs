@@ -427,7 +427,7 @@ fn dbus_desktop_themes_and_uptime() {
             .env("ORIGAMI_UPTIME_FILE", h.join("uptime"))
             .env(
                 "ORIGAMI_SHELLS",
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shells"),
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shells"),
             )
             .env("ORIGAMI_FAKE_PACKAGES", "quickshell")
             .env("ORIGAMI_CURL", "/bin/false")

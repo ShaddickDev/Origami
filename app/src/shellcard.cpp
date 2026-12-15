@@ -176,8 +176,7 @@ void ShellCard::install() {
 
 void ShellCard::remove() {
     const Shell s = m_client->shell(m_id);
-    ask(tr("Remove %1? It's stopped, and its build, its own settings and any lines it added to your desktop's config "
-           "are taken out. Nothing else of yours is touched.")
+    ask(tr("Remove %1? Origami will stop it and remove its managed files, settings and login entry.")
             .arg(s.name),
         tr("Remove"), tr("Keep it"), [this] {
             // Asked before it goes: afterwards nothing remembers them.
@@ -225,7 +224,8 @@ void ShellCard::refresh() {
                     : s.installed ? tr("Working on it…")
                                   : tr("Fetching and building %1. This can take a few minutes…").arg(s.name));
     m_actions->setVisible(!asking);
-    const bool free = !busy && !otherBusy && !m_waitingPackages && s.fits;
+    const bool idle = !busy && !otherBusy && !m_waitingPackages;
+    const bool free = idle && s.fits;
     m_buttons["install"]->setVisible(!s.installed);
     m_buttons["start"]->setVisible(s.installed && !s.running);
     m_buttons["stop"]->setVisible(s.installed && s.running);
@@ -233,6 +233,8 @@ void ShellCard::refresh() {
     m_buttons["remove"]->setVisible(s.installed);
     for (PaperButton *b : std::as_const(m_buttons))
         b->setEnabled(free);
+    m_buttons["remove"]->setEnabled(idle);
+    m_buttons["stop"]->setEnabled(idle);
     m_loginRow->setVisible(s.installed && !asking);
     const QSignalBlocker quiet(m_atLogin);
     m_atLogin->setChecked(s.atLogin);
