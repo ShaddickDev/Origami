@@ -120,6 +120,16 @@ void Rail::glyph(QPainter &p, const QString &id, const QRectF &b, const QColor &
         p.drawRoundedRect(QRectF(P(0.55, 0.14), P(0.88, 0.47)), 2, 2);
         p.drawRoundedRect(QRectF(P(0.12, 0.53), P(0.45, 0.86)), 2, 2);
         p.drawRoundedRect(QRectF(P(0.55, 0.53), P(0.88, 0.86)), 2, 2);
+#ifdef ORIGAMI_DEV_BUILD
+    } else if (id == "ai") {
+        QPainterPath star;
+        star.moveTo(P(0.50, 0.08));
+        star.quadTo(P(0.54, 0.46), P(0.92, 0.50));
+        star.quadTo(P(0.54, 0.54), P(0.50, 0.92));
+        star.quadTo(P(0.46, 0.54), P(0.08, 0.50));
+        star.quadTo(P(0.46, 0.46), P(0.50, 0.08));
+        p.drawPath(star);
+#endif
     } else if (id == "shortcuts" || id == "controls") {
         p.drawRoundedRect(QRectF(P(0.08, 0.26), P(0.92, 0.74)), 2, 2);
         for (int i = 0; i < 4; ++i)

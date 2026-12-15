@@ -6,6 +6,8 @@
 //! service ([`service`]). Wave 4 adds the desktop around it ([`desktop`]):
 //! uptime and Omarchy's themes. See docs/plan.md.
 
+#[cfg(feature = "dev-ai")]
+pub mod ai_dev;
 pub mod app_manager;
 pub mod apps;
 pub mod colors;

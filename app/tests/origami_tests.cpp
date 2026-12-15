@@ -18,6 +18,16 @@
 
 #include "appcolours.h"
 #include "appspage.h"
+#ifdef ORIGAMI_DEV_BUILD
+#include <QBuffer>
+#include <QClipboard>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
+#include <QPlainTextEdit>
+#include "aiprompterpage.h"
+#endif
 #include "disabled.h"
 #include "barplacer.h"
 #include "chrome.h"
@@ -2087,6 +2097,283 @@ private slots:
         }
     }
 
+#ifdef ORIGAMI_DEV_BUILD
+    void aiPrompterListsModelsAndAppliesActions() {
+        DemoOrigamiClient client;
+        AiPrompterPage page(&client);
+        page.resize(820, 620);
+        page.show();
+        QVERIFY(client.aiModels().size() >= 3);
+        page.selectModel(QStringLiteral("claude:sonnet"));
+        page.sendText(QStringLiteral("Switch to floating frames"));
+        QCOMPARE(page.messageCount(), 2);
+        QCOMPARE(page.lastActionsCount(), 1);
+        QSignalSpy reloadSpy(&page, &AiPrompterPage::settingsReloadNeeded);
+        page.applyActionsAt(1);
+        QCOMPARE(reloadSpy.count(), 1);
+        QVERIFY(client.calls.contains(QStringLiteral("aiAction set_setting")));
+    }
+
+    void aiPrompterComposerAcceptsShortcutCharsAndSendsOnEnter() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Settings settings(dir.filePath("settings.json"));
+        DemoOrigamiClient client;
+        MainWindow window(&settings, &client);
+        window.show();
+        window.ShowPage(QStringLiteral("ai"));
+        QCOMPARE(window.pageId(window.page()), QStringLiteral("ai"));
+
+        auto *prompter = window.findChild<AiPrompterPage *>();
+        QVERIFY(prompter != nullptr);
+        auto *input = prompter->inputField();
+        QVERIFY(input != nullptr);
+        input->setFocus();
+        QApplication::processEvents();
+
+        // Typing characters bound to MainWindow shortcuts (q, 1, /, ?) must go into the composer
+        // instead of closing the window, switching pages, or opening Spotlight/Help.
+        QTest::keyClicks(input, QStringLiteral("quick 1/2?"));
+        QVERIFY(window.isVisible());
+        QCOMPARE(window.pageId(window.page()), QStringLiteral("ai"));
+        QCOMPARE(input->toPlainText(), QStringLiteral("quick 1/2?"));
+
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(prompter->messageCount(), 2);
+        QVERIFY(input->toPlainText().isEmpty());
+        QVERIFY(client.calls.last().contains(QStringLiteral("quick 1/2?")));
+    }
+
+    void aiPrompterShowsLiveProgressAndTriggersAutoUpdate() {
+        DemoOrigamiClient client;
+        client.aiAutoComplete = false;
+        AiPrompterPage page(&client);
+        page.resize(820, 620);
+        page.show();
+        page.selectModel(QStringLiteral("agy:gemini-4-neon-medium"));
+        QVERIFY(page.sendText(QStringLiteral("Reorganize sidebar nav")));
+        QCOMPARE(page.messageCount(), 1);
+        QCOMPARE(page.liveProgressText(), QStringLiteral("Starting agent…"));
+
+        // Live progress lines update the single-line feed in place for the active request only.
+        emit client.aiPromptProgress(QStringLiteral("other-req"), QStringLiteral("Should be ignored"));
+        QCOMPARE(page.liveProgressText(), QStringLiteral("Starting agent…"));
+
+        emit client.aiPromptProgress(client.lastAiRequestId, QStringLiteral("  Building   origami-dev… \n"));
+        QCOMPARE(page.liveProgressText(), QStringLiteral("Building origami-dev…"));
+
+        emit client.aiPromptProgress(client.lastAiRequestId, QStringLiteral("All 67 Qt tests pass in the Dev build."));
+        QCOMPARE(page.liveProgressText(), QStringLiteral("All 67 Qt tests pass in the Dev build."));
+
+        // Finishing with devRebuildReady automatically invokes applyDevUpdate.
+        OrigamiClient::AiReply reply;
+        reply.requestId = client.lastAiRequestId;
+        reply.ok = true;
+        reply.provider = QStringLiteral("agy");
+        reply.model = QStringLiteral("gemini-4-neon-medium");
+        reply.reply = QStringLiteral("Updated the sidebar.");
+        reply.devRebuildReady = true;
+        emit client.aiPromptFinished(reply);
+
+        QCOMPARE(page.messageCount(), 2);
+        QVERIFY(page.liveProgressText().isEmpty());
+        QVERIFY(client.calls.contains(QStringLiteral("aiDevUpdate ai")));
+    }
+
+    void aiPrompterGithubBrowserSignInAndPushToMain() {
+        DemoOrigamiClient client;
+        client.demoGithubLoggedIn = false;
+        AiPrompterPage page(&client);
+        page.resize(960, 640);
+        page.show();
+
+        QCOMPARE(page.githubButtonText(), QStringLiteral("Sign in GitHub"));
+        page.selectModel(QStringLiteral("agy:gemini-4-neon-medium"));
+        QVERIFY(page.sendText(QStringLiteral("Polish glass sidebar")));
+
+        // Clicking Push to main while signed out starts browser sign-in and then pushes to main.
+        page.pushToMain();
+        QVERIFY(client.calls.contains(QStringLiteral("ghLogin")));
+        QCOMPARE(page.githubButtonText(), QStringLiteral("GH: @ShaddickDev"));
+        QVERIFY(client.calls.contains(QStringLiteral("ghPushMain Polish glass sidebar")));
+    }
+
+    void aiPrompterAcceptsClipboardScreenshotsAndSendsThem() {
+        DemoOrigamiClient client;
+        AiPrompterPage page(&client);
+        page.resize(820, 620);
+        page.show();
+        page.selectModel(QStringLiteral("agy:gemini-4-neon-medium"));
+
+        auto *input = page.inputField();
+        QVERIFY(input != nullptr);
+        input->setFocus();
+        QApplication::processEvents();
+
+        auto *cb = QGuiApplication::clipboard();
+        QVERIFY(cb != nullptr);
+
+        // 1. Standard QImage clipboard paste via Ctrl+V.
+        QImage shot1(64, 48, QImage::Format_ARGB32);
+        shot1.fill(QColor(0x28, 0x56, 0x9a));
+        cb->setImage(shot1);
+        QTest::keyClick(input, Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(page.pendingImageCount(), 1);
+        QVERIFY(input->toPlainText().isEmpty());
+        const QString firstPath = page.pendingImagePaths().first();
+        QVERIFY(QFileInfo::exists(firstPath));
+
+        // 2. Raw image/png MIME payload (as produced by Wayland screenshot tools) via Ctrl+Shift+V.
+        QImage shot2(32, 32, QImage::Format_ARGB32);
+        shot2.fill(QColor(0xd0, 0x45, 0x62));
+        QByteArray pngBytes;
+        QBuffer buf(&pngBytes);
+        QVERIFY(buf.open(QIODevice::WriteOnly));
+        QVERIFY(shot2.save(&buf, "PNG"));
+        auto *rawMime = new QMimeData;
+        rawMime->setData(QStringLiteral("image/png"), pngBytes);
+        cb->setMimeData(rawMime);
+        QTest::keyClick(input, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(page.pendingImageCount(), 2);
+
+        // Removing the first attachment deletes its temporary PNG and keeps the second.
+        page.removePendingImage(0);
+        QCOMPARE(page.pendingImageCount(), 1);
+        QVERIFY(!QFileInfo::exists(firstPath));
+        const QString keptPath = page.pendingImagePaths().first();
+        QVERIFY(QFileInfo::exists(keptPath));
+
+        // Sending with empty text still submits the attached screenshot.
+        QTest::keyClick(input, Qt::Key_Return);
+        QCOMPARE(page.pendingImageCount(), 0);
+        QCOMPARE(page.messageCount(), 2);
+        QCOMPARE(client.lastAiImages, QStringList{keptPath});
+
+        // Plain text paste via Ctrl+V continues to work normally.
+        cb->setText(QStringLiteral("check bar padding"));
+        QTest::keyClick(input, Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(input->toPlainText(), QStringLiteral("check bar padding"));
+        QCOMPARE(page.pendingImageCount(), 0);
+
+        // Clearing chat removes owned attachment files cleanly.
+        page.clearChat();
+        QVERIFY(!QFileInfo::exists(keptPath));
+        cb->clear();
+    }
+
+    void aiPrompterHidesPreviousPromptsOnNewPrompt() {
+        DemoOrigamiClient client;
+        AiPrompterPage page(&client);
+        page.resize(820, 620);
+        page.show();
+        page.selectModel(QStringLiteral("agy:gemini-4-neon-medium"));
+
+        auto feedTexts = [&page]() {
+            QStringList out;
+            for (const auto *card : page.findChildren<QWidget *>(QStringLiteral("aiMessageCard"))) {
+                for (const auto *label : card->findChildren<QLabel *>())
+                    out.append(label->text());
+            }
+            return out.join(QLatin1Char('\n'));
+        };
+
+        // First prompt: current turn visible, no previous prompts hidden.
+        QVERIFY(page.sendText(QStringLiteral("First prompt unique alpha")));
+        QCOMPARE(page.messageCount(), 2);
+        QCOMPARE(page.visibleMessageCount(), 2);
+        QCOMPARE(page.previousPromptCount(), 0);
+        QVERIFY(!page.isHistoryExpanded());
+        QCOMPARE(page.findChildren<QWidget *>(QStringLiteral("aiMessageCard")).size(), 2);
+        QVERIFY(page.findChild<QWidget *>(QStringLiteral("aiHistoryBar")) == nullptr);
+        QVERIFY(feedTexts().contains(QStringLiteral("First prompt unique alpha")));
+
+        // Second prompt: first prompt & reply are automatically hidden behind the compact history bar.
+        QVERIFY(page.sendText(QStringLiteral("Second prompt unique beta")));
+        QCOMPARE(page.messageCount(), 4);
+        QCOMPARE(page.visibleMessageCount(), 2);
+        QCOMPARE(page.previousPromptCount(), 1);
+        QVERIFY(!page.isHistoryExpanded());
+        QCOMPARE(page.findChildren<QWidget *>(QStringLiteral("aiMessageCard")).size(), 2);
+        QVERIFY(page.findChild<QWidget *>(QStringLiteral("aiHistoryBar")) != nullptr);
+        QVERIFY(!feedTexts().contains(QStringLiteral("First prompt unique alpha")));
+        QVERIFY(feedTexts().contains(QStringLiteral("Second prompt unique beta")));
+
+        // Expanding history reveals earlier prompts on demand.
+        page.setHistoryExpanded(true);
+        QVERIFY(page.isHistoryExpanded());
+        QCOMPARE(page.visibleMessageCount(), 4);
+        QCOMPARE(page.findChildren<QWidget *>(QStringLiteral("aiMessageCard")).size(), 4);
+        QVERIFY(feedTexts().contains(QStringLiteral("First prompt unique alpha")));
+        QVERIFY(feedTexts().contains(QStringLiteral("Second prompt unique beta")));
+
+        // Starting another prompt automatically re-hides all previous prompts.
+        QVERIFY(page.sendText(QStringLiteral("Third prompt unique gamma")));
+        QCOMPARE(page.messageCount(), 6);
+        QCOMPARE(page.visibleMessageCount(), 2);
+        QCOMPARE(page.previousPromptCount(), 2);
+        QVERIFY(!page.isHistoryExpanded());
+        QCOMPARE(page.findChildren<QWidget *>(QStringLiteral("aiMessageCard")).size(), 2);
+        QVERIFY(!feedTexts().contains(QStringLiteral("First prompt unique alpha")));
+        QVERIFY(!feedTexts().contains(QStringLiteral("Second prompt unique beta")));
+        QVERIFY(feedTexts().contains(QStringLiteral("Third prompt unique gamma")));
+
+        // New chat resets everything cleanly.
+        page.clearChat();
+        QCOMPARE(page.messageCount(), 0);
+        QCOMPARE(page.visibleMessageCount(), 0);
+        QCOMPARE(page.previousPromptCount(), 0);
+        QVERIFY(!page.isHistoryExpanded());
+        QVERIFY(page.findChild<QWidget *>(QStringLiteral("aiHistoryBar")) == nullptr);
+    }
+
+    void aiPrompterPersistsAutoApplyAcrossRestart() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString sessionPath = dir.filePath(QStringLiteral("dev-ai-chat.json"));
+
+        {
+            DemoOrigamiClient client;
+            AiPrompterPage page(&client, nullptr, sessionPath);
+            page.resize(820, 620);
+            page.show();
+            QVERIFY(!page.isAutoApply());
+            page.setAutoApply(true);
+            QVERIFY(page.isAutoApply());
+            page.selectModel(QStringLiteral("claude:sonnet"));
+            QVERIFY(page.sendText(QStringLiteral("Switch to floating frames")));
+            // Auto-apply immediately applies proposed actions on reply.
+            QVERIFY(client.calls.contains(QStringLiteral("aiAction set_setting")));
+        }
+
+        // Simulate Origami Dev restart: Auto-apply stays ON and persists across New chat.
+        {
+            DemoOrigamiClient client;
+            AiPrompterPage page(&client, nullptr, sessionPath);
+            QVERIFY(page.isAutoApply());
+            QCOMPARE(page.messageCount(), 2);
+            page.clearChat();
+            QCOMPARE(page.messageCount(), 0);
+            QVERIFY(page.isAutoApply());
+        }
+
+        // Restarting after New chat still keeps Auto-apply ON.
+        {
+            DemoOrigamiClient client;
+            AiPrompterPage page(&client, nullptr, sessionPath);
+            QVERIFY(page.isAutoApply());
+            QCOMPARE(page.messageCount(), 0);
+            page.setAutoApply(false);
+            QVERIFY(!page.isAutoApply());
+        }
+
+        // Turning Auto-apply OFF persists across the next restart too.
+        {
+            DemoOrigamiClient client;
+            AiPrompterPage page(&client, nullptr, sessionPath);
+            QVERIFY(!page.isAutoApply());
+        }
+    }
+#endif
 };
 
 QTEST_MAIN(OrigamiTests)

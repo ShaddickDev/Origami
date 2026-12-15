@@ -268,6 +268,10 @@ fn frames(s: &Map<String, Value>) -> String {
 }
 
 fn self_glass_class() -> &'static str {
+    #[cfg(feature = "dev-ai")]
+    {
+        return "^(origami|origami-dev)$";
+    }
     #[allow(unreachable_code)]
     "^origami$"
 }
