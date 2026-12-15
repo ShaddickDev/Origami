@@ -2185,6 +2185,20 @@ private slots:
             window.ShowPage("home");
             auto *preview = window.findChild<QWidget *>("desktopPreview");
             QVERIFY(preview);
+            const int mid = preview->width() / 2;
+            const int row = preview->height() - 31;
+            const auto snapshot = [preview](QPoint point) {
+                QTest::mouseMove(preview, point);
+                return preview->grab().toImage();
+            };
+            const auto idle = snapshot({mid, 120});
+            for (QPoint point : {QPoint(mid, 26), QPoint(mid / 2, 120),
+                                 QPoint(mid + mid / 2, 120), QPoint(mid - 110, row),
+                                 QPoint(mid + 78, row)}) {
+                QVERIFY(snapshot(point) != idle);
+                QCOMPARE(snapshot({mid, 120}), idle);
+            }
+            QCOMPARE(snapshot({mid - 189, row - 16}), idle);
             QTest::mouseClick(preview, Qt::LeftButton, {}, QPoint(preview->width()/4, 120));
             QCOMPARE(window.pageId(window.page()), "glass");
             auto *glassRoot = window.pages()->page(window.page());

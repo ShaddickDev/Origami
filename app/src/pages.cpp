@@ -564,24 +564,34 @@ private:
                  "search", compact ? QString() : hint}};
     }
 
-    QString target(QPointF point) const {
-        for (const auto &region : regions())
-            if (region.box.contains(point)) return region.id;
-        return "wallpapers";
+    qreal radiusFor(const Region &region) const {
+        if (region.id == "bar")
+            return qMin(region.box.width(), region.box.height())
+                   * m_settings->intValue("bar.roundness") / 200.0;
+        if (region.id == "wallpapers" || region.id == "search") return 17;
+        return m_settings->intValue("frames.rounding");
+    }
+
+    QString target(const QList<Region> &items, QPointF point) const {
+        for (const auto &region : items) {
+            if (!region.box.contains(point)) continue;
+            QPainterPath shape;
+            const auto radius = radiusFor(region);
+            shape.addRoundedRect(region.box, radius, radius);
+            if (shape.contains(point)) return region.id;
+        }
+        return {};
     }
 
     void mouseReleaseEvent(QMouseEvent *event) override {
-        if (event->button() == Qt::LeftButton && rect().contains(event->pos()))
-            m_go(target(event->position()));
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos())) {
+            const auto id = target(regions(), event->position());
+            m_go(id.isEmpty() ? QStringLiteral("wallpapers") : id);
+        }
     }
-    void mouseMoveEvent(QMouseEvent *event) override {
-        m_hover = target(event->position());
-        update();
-    }
-    void leaveEvent(QEvent *) override {
-        m_hover.clear();
-        update();
-    }
+    void enterEvent(QEnterEvent *) override { update(); }
+    void mouseMoveEvent(QMouseEvent *) override { update(); }
+    void leaveEvent(QEvent *) override { update(); }
     void paintEvent(QPaintEvent *) override {
         const auto &st = Style::get();
         QPainter p(this);
@@ -601,13 +611,13 @@ private:
             p.drawImage(QRect(QPoint((width()-scaled.width())/2, (height()-scaled.height())/2), scaled), image);
         }
         p.setFont(st.font(14, QFont::DemiBold));
-        for (const auto &region : regions()) {
+        const auto items = regions();
+        const auto hovered = underMouse() ? target(items, mapFromGlobal(QCursor::pos())) : QString();
+        for (const auto &region : items) {
             const bool bar = region.id == "bar";
             const bool pill = region.id == "wallpapers" || region.id == "search";
-            const bool hot = m_hover == region.id;
-            const qreal radius = bar ? qMin(region.box.width(), region.box.height())
-                                         * m_settings->intValue("bar.roundness") / 200.0
-                                     : pill ? 17 : m_settings->intValue("frames.rounding");
+            const bool hot = hovered == region.id;
+            const qreal radius = radiusFor(region);
             const qreal opacity = region.id == "glass" && m_settings->boolValue("glass.enabled")
                                       ? m_settings->intValue("glass.opacity") / 100.0 : 0.96;
             p.save();
@@ -660,7 +670,6 @@ private:
 
     Settings *m_settings;
     std::function<void(const QString &)> m_go;
-    QString m_hover;
 };
 }
 

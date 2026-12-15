@@ -222,6 +222,8 @@ pub(crate) fn import_id(input: &str) -> Result<String> {
     Ok(github(input)?.id)
 }
 
+const TIDE_NEW: &str = "https://github.com/enhaoswen/Tide-Island-New";
+
 fn github(input: &str) -> Result<Recipe> {
     let invalid = || {
         Error("Paste a GitHub repository URL, git clone URL or gh repo clone owner/repo. Additional commands are blocked.".into())
@@ -288,6 +290,16 @@ fn github(input: &str) -> Result<Recipe> {
         return Err(invalid());
     }
     let repo = format!("https://github.com/{owner}/{name}");
+    if repo.eq_ignore_ascii_case(TIDE_NEW) {
+        return Ok(Recipe {
+            id,
+            repo,
+            name: "Tide Island New".into(),
+            run: "bin/Tide-island".into(),
+            build: Build::Cmake,
+            ..Default::default()
+        });
+    }
     // Reuse dependency metadata only for the exact upstream repository.
     let tide = Recipe::parse(
         include_str!("../../../shells/tide-island/shell.toml"),
@@ -823,14 +835,25 @@ impl Origami {
                 let jobs = std::thread::available_parallelism()
                     .map_or(2, |n| n.get().min(3))
                     .to_string();
-                cmake(&[
+                let prefix_arg = format!("-DCMAKE_INSTALL_PREFIX={prefix}");
+                let mut configure = vec![
                     "-S",
                     &src_s,
                     "-B",
                     &build,
-                    &format!("-DCMAKE_INSTALL_PREFIX={prefix}"),
+                    &prefix_arg,
                     "-DCMAKE_BUILD_TYPE=Release",
-                ])?;
+                ];
+                let (hook_arg, resources_arg);
+                if import && r.repo.eq_ignore_ascii_case(TIDE_NEW) {
+                    let hook = root.join("tide.cmake");
+                    fs::write(&hook, include_str!("tide-island-new.cmake")).at(&hook)?;
+                    hook_arg = format!("-DCMAKE_PROJECT_Tide-island_INCLUDE={}", hook.display());
+                    let resources = root.with_file_name("current").join("src/resource");
+                    resources_arg = format!("-DORIGAMI_RESOURCES={}", resources.display());
+                    configure.extend([hook_arg.as_str(), resources_arg.as_str()]);
+                }
+                cmake(&configure)?;
                 cmake(&["--build", &build, "--parallel", &jobs])?;
                 cmake(&["--install", &build])?;
                 fs::remove_dir_all(root.join("build")).at(root)?;
@@ -1071,6 +1094,17 @@ fn unhook(path: &Path, u: &Unhook) -> Result<Option<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tide_rewrite_has_its_own_launcher() {
+        let r = github("https://github.com/enhaoswen/Tide-Island-New.git").unwrap();
+        assert_eq!(r.id, "tide-island-new");
+        assert_eq!(r.run, "bin/Tide-island");
+        assert_eq!(
+            github("other/Tide-Island-New").unwrap().run,
+            "bin/tide-island-new"
+        );
+    }
 
     #[test]
     fn unhook_takes_only_the_shells_lines() {
