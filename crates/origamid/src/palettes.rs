@@ -522,33 +522,37 @@ impl Palettes {
     /// Writes the palette as a theme of the user's and puts it on.
     pub fn install(&self, slug: &str) -> Result<String> {
         let (source, p) = self.find(slug)?;
+        let lock = self.desktop.lock_themes()?;
+        if self.desktop.archive_dir().join(&p.id).try_exists()? {
+            return fail(format!("restore {} from your archived themes first", p.id));
+        }
         let dir = self.desktop.user_themes().join(&p.id);
-        if dir.exists() && !dir.join(MARK).exists() {
+        if dir.is_symlink() || (dir.exists() && !dir.join(MARK).exists()) {
             return fail(format!("a theme called {} is already yours", p.id));
         }
         match source {
             Source::Tinted => {
                 ThemeSources::new(self.ctx.clone(), self.desktop.clone())
-                    .convert_base16(&p.file)?;
+                    .convert_locked(&p.file, &lock)?;
             }
             Source::Noctalia => {
                 fs::create_dir_all(&dir).at(&dir)?;
-                fs::write(dir.join("colors.toml"), p.colors_toml(source)).at(&dir)?;
-                fs::write(
-                    dir.join("README.md"),
+                crate::fsx::write_atomic(&dir.join("colors.toml"), p.colors_toml(source).as_bytes(), 0o644)?;
+                crate::fsx::write_atomic(
+                    &dir.join("README.md"),
                     format!(
                         "# {}\n\nA palette from Noctalia's community collection ({}),\n\
                          converted for Omarchy by Origami. The collection states no licence.\n",
                         p.name,
                         source.repository()
-                    ),
-                )
-                .at(&dir)?;
-                fs::write(dir.join(MARK), "").at(&dir)?;
+                    ).as_bytes(),
+                    0o644,
+                )?;
+                crate::fsx::write_atomic(&dir.join(MARK), b"", 0o644)?;
             }
         }
         if p.light {
-            fs::write(dir.join("light.mode"), "").at(&dir)?;
+            crate::fsx::write_atomic(&dir.join("light.mode"), b"", 0o644)?;
         } else {
             let _ = fs::remove_file(dir.join("light.mode"));
         }
@@ -559,6 +563,7 @@ impl Palettes {
     /// Removes a palette's theme Origami wrote (never the one in use).
     pub fn remove(&self, slug: &str) -> Result<()> {
         let (_, p) = self.find(slug)?;
+        let _lock = self.desktop.lock_themes()?;
         let dir = self.desktop.user_themes().join(&p.id);
         if !dir.join(MARK).exists() {
             return fail(format!("{} isn't a theme Origami converted", p.id));

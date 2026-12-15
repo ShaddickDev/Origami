@@ -586,6 +586,10 @@ fn a_profile_brings_back_settings_and_modules() {
 #[test]
 fn app_colours_reach_gtk_and_qt_and_leave_no_trace() {
     let home = Home::new(true);
+    // Matugen may populate ~/.cache/origami. Uninstall owns that subtree
+    // only, and must preserve the shared cache root and other apps' files.
+    fs::create_dir_all(home.path(".cache")).unwrap();
+    fs::write(home.path(".cache/other-app"), "keep").unwrap();
     let theme = home.path(".local/state/omarchy/current/theme");
     fs::create_dir_all(&theme).unwrap();
     fs::write(theme.join("colors.toml"), "accent = \"#ff8800\"\n").unwrap();

@@ -47,6 +47,17 @@ pub struct Themes {
     pub omarchy: bool,
     pub current: Option<String>,
     pub themes: Vec<Theme>,
+    pub archived: Vec<String>,
+}
+
+pub(crate) struct ThemeLock(fs::File);
+
+impl Drop for ThemeLock {
+    fn drop(&mut self) {
+        // A concurrent fork can retain a duplicate descriptor until exec.
+        // Release the lock now so the next request can start immediately.
+        let _ = self.0.unlock();
+    }
 }
 
 impl Desktop {
@@ -112,10 +123,10 @@ impl Desktop {
                 omarchy: false,
                 current: None,
                 themes: Vec::new(),
+                archived: self.archived_themes(),
             });
         };
-        let out = run_output(omarchy, &["theme", "list", "--folders"])
-            .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        let out = theme_output(omarchy, &["list", "--folders"], false)?;
         if !out.status.success() {
             return Err(Error(format!(
                 "omarchy theme list failed: {}",
@@ -133,10 +144,11 @@ impl Desktop {
             omarchy: true,
             current,
             themes,
+            archived: self.archived_themes(),
         })
     }
 
-    fn theme(&self, id: &str, current: Option<&str>) -> Option<Theme> {
+    pub(crate) fn theme(&self, id: &str, current: Option<&str>) -> Option<Theme> {
         let user_dir = self.home.join(".config/omarchy/themes").join(id);
         let (dir, user) = if user_dir.is_dir() {
             (user_dir, true)
@@ -208,6 +220,7 @@ impl Desktop {
     /// Switches to one of the user's themes and keeps the picture on screen
     /// (`OMARCHY_THEME_SKIP_BACKGROUND`): for a theme made from that picture.
     pub fn set_theme_keeping_background(&self, id: &str) -> Result<()> {
+        let _lock = self.lock_themes()?;
         let omarchy = self
             .omarchy
             .as_ref()
@@ -218,13 +231,9 @@ impl Desktop {
         if logged(&format!("omarchy theme set {id} (keeping the background)")) {
             return Ok(());
         }
-        self.fast_theme_browser(id);
-        let out = Command::new(omarchy)
-            .args(["theme", "set", id])
-            .env("OMARCHY_THEME_SKIP_BACKGROUND", "1")
-            .output()
-            .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        let out = theme_output(omarchy, &["set", id], true)?;
         if out.status.success() {
+            self.sync_theme_browser(id);
             Ok(())
         } else {
             Err(Error(format!("omarchy theme set {id} failed")))
@@ -258,6 +267,64 @@ impl Desktop {
     /// The folder of the user's own themes.
     pub fn user_themes(&self) -> PathBuf {
         self.home.join(".config/omarchy/themes")
+    }
+
+    // A per-home advisory lock covers the daemon, scheduled changes and CLI.
+    // Never queue stale requests or block a D-Bus executor waiting for a writer.
+    pub(crate) fn lock_themes(&self) -> Result<ThemeLock> {
+        let dir = self.home.join(".config/omarchy");
+        fs::create_dir_all(&dir)?;
+        let lock = fs::File::open(dir)?;
+        match lock.try_lock() {
+            Ok(()) => Ok(ThemeLock(lock)),
+            Err(fs::TryLockError::WouldBlock) => Err(Error(
+                "Another theme change is in progress. Please try again when it finishes.".into(),
+            )),
+            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+
+    // Keep archives beside the live folder so moves stay on the same filesystem.
+    pub(crate) fn archive_dir(&self) -> PathBuf {
+        self.home.join(".config/omarchy/origami-archived-themes")
+    }
+
+    fn archived_themes(&self) -> Vec<String> {
+        let dir = self.archive_dir();
+        if dir.is_symlink() {
+            return Vec::new();
+        }
+        let mut ids: Vec<_> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|id| valid_id(id))
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    pub fn archive_theme(&self, id: &str, restore: bool) -> Result<()> {
+        use rustix::fs::{renameat_with, RenameFlags, CWD};
+        if !valid_id(id) {
+            return Err(Error("Invalid theme name".into()));
+        }
+        let _lock = self.lock_themes()?;
+        if self.current_theme().as_deref() == Some(id) {
+            return Err(Error("Switch to another theme first.".into()));
+        }
+        let (mut from, mut to) = (self.user_themes(), self.archive_dir());
+        if restore {
+            std::mem::swap(&mut from, &mut to);
+        }
+        if from.is_symlink() || to.is_symlink() || !fs::symlink_metadata(from.join(id))?.is_dir() {
+            return Err(Error("Only ordinary user theme folders can be moved.".into()));
+        }
+        fs::create_dir_all(&to)?;
+        renameat_with(CWD, from.join(id), CWD, to.join(id), RenameFlags::NOREPLACE)
+            .map_err(|e| Error(format!("Could not move {id}: {e}")))
     }
 
     /// Every background a theme has: its own, and those the user added.
@@ -332,8 +399,7 @@ impl Desktop {
         if logged(&format!("omarchy theme {verb} {arg}")) {
             return Ok(());
         }
-        let out = run_output(omarchy, &["theme", verb, arg])
-            .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        let out = theme_output(omarchy, &[verb, arg], false)?;
         if out.status.success() {
             return Ok(());
         }
@@ -349,7 +415,7 @@ impl Desktop {
         }))
     }
 
-    fn theme_dir(&self, id: &str) -> Option<PathBuf> {
+    pub(crate) fn theme_dir(&self, id: &str) -> Option<PathBuf> {
         let user = self.user_themes().join(id);
         if user.is_dir() {
             return Some(user);
@@ -368,10 +434,8 @@ impl Desktop {
         read_dir_browser_hex(&dir)
     }
 
-    /// Pre-applies Omarchy's browser colour policy in parallel with
-    /// `omarchy theme set` and refreshes all running Chromium-family browsers
-    /// (including Helium, which upstream `omarchy-theme-set-browser` skips).
-    fn fast_theme_browser(&self, id: &str) {
+    /// Update browser policy only after a successful switch, under the same lock.
+    fn sync_theme_browser(&self, id: &str) {
         if std::env::var_os("ORIGAMI_OMARCHY_LOG").is_some()
             || std::env::var_os("ORIGAMI_RELOAD_LOG").is_some()
             || !Path::new("/usr/bin/omarchy-theme-set-browser-policy").is_file()
@@ -381,12 +445,15 @@ impl Desktop {
         let Some(hex) = self.theme_background_hex(id) else {
             return;
         };
-        std::thread::spawn(move || {
-            let _ = apply_browser_theme_color(&hex);
-        });
+        let _ = apply_browser_theme_color(&hex);
     }
 
     pub fn set_theme(&self, id: &str) -> Result<()> {
+        let lock = self.lock_themes()?;
+        self.apply_theme(id, &lock)
+    }
+
+    pub(crate) fn apply_theme(&self, id: &str, _lock: &ThemeLock) -> Result<()> {
         let omarchy = self
             .omarchy
             .as_ref()
@@ -397,10 +464,9 @@ impl Desktop {
         if logged(&format!("omarchy theme set {id}")) {
             return Ok(());
         }
-        self.fast_theme_browser(id);
-        let out = run_output(omarchy, &["theme", "set", id])
-            .map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+        let out = theme_output(omarchy, &["set", id], false)?;
         if out.status.success() {
+            self.sync_theme_browser(id);
             // If the activated theme asks for Origami's live Prism wallpaper, start it once without leaving zombies.
             if let Some(dir) = self.theme_dir(id) {
                 if (dir.join("origami-wallpaper").exists() || dir.join("omagami-wallpaper").exists())
@@ -641,7 +707,7 @@ pub(crate) fn find_in_path(command: &str) -> Option<PathBuf> {
 }
 
 /// A theme folder name: matches `omarchy-theme-install` and catalog slugs.
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     let mut bytes = id.bytes();
     let Some(first) = bytes.next() else {
         return false;
@@ -752,6 +818,26 @@ pub fn run_quiet(command: &str, args: &[&str]) -> bool {
             .status()
             .is_ok_and(|s| s.success())
     })
+}
+
+/// Bound Omarchy and its hooks as a process group. Listing must finish before
+/// the client's 10s D-Bus deadline. Installation can involve a network clone.
+fn theme_output(program: &Path, args: &[&str], keep_background: bool) -> Result<std::process::Output> {
+    let limit = match args.first() {
+        Some(&"list") => "7s",
+        Some(&"install") => "120s",
+        _ => "30s",
+    };
+    let mut cmd = Command::new("/usr/bin/timeout");
+    cmd.args(["--kill-after=2s", limit]).arg(program).arg("theme").args(args);
+    if keep_background {
+        cmd.env("OMARCHY_THEME_SKIP_BACKGROUND", "1");
+    }
+    let out = cmd.output().map_err(|e| Error(format!("could not run omarchy: {e}")))?;
+    if matches!(out.status.code(), Some(124 | 137)) || out.status.code().is_none() {
+        return Err(Error("Omarchy theme command timed out or was interrupted.".into()));
+    }
+    Ok(out)
 }
 
 /// Runs a program for its output. A program written a moment ago can still
@@ -1067,6 +1153,18 @@ fn refresh_running_browsers() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_descriptor_does_not_hold_finished_theme_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let desktop = Desktop::at(home.into(), home.into(), None, home.join("uptime"));
+        let lock = desktop.lock_themes().unwrap();
+        let _inherited = lock.0.try_clone().unwrap();
+        assert!(desktop.lock_themes().is_err());
+        drop(lock);
+        assert!(desktop.lock_themes().is_ok());
+    }
 
     #[test]
     fn modes_and_scales_are_checked() {

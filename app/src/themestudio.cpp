@@ -7,9 +7,11 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QVBoxLayout>
@@ -262,11 +264,17 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
             tr("Base16 YAML (*.yaml *.yml);;All files (*)"));
         if (file.isEmpty())
             return;
-        m_client->convertBase16(file, [this](const QString &id, const QString &err) {
+        m_loading = true;
+        syncActions();
+        const auto revision = ++m_revision;
+        m_client->convertBase16(file, [this, guard = QPointer(this), revision](const QString &id, const QString &err) {
+            if (!guard || revision != m_revision)
+                return;
+            m_loading = false;
+            syncActions();
             if (!err.isEmpty()) {
                 emit said(err, true);
             } else {
-                emit said(tr("Imported %1 as an Omarchy theme.").arg(id), false);
                 loadTheme(id);
             }
         });
@@ -289,7 +297,7 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
         if (!m_draft.backgrounds.contains(file))
             m_draft.backgrounds.prepend(file);
         updateWallpapersSummary();
-        m_client->extractPalette(file, m_draft.light, m_scheme->current(), m_seed->current().toInt());
+        extractPalette();
     });
     extractRow->addWidget(pickImg);
 
@@ -299,9 +307,9 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
                         {"fidelity", tr("Fidelity")}, {"neutral", tr("Neutral")},
                         {"monochrome", tr("Mono")}});
     m_scheme->setCurrent("tonal-spot");
-    connect(m_scheme, &ChipRow::picked, this, [this](const QString &sch) {
+    connect(m_scheme, &ChipRow::picked, this, [this](const QString &) {
         if (!m_extractImage.isEmpty())
-            m_client->extractPalette(m_extractImage, m_draft.light, sch, m_seed->current().toInt());
+            extractPalette();
     });
     extractRow->addWidget(m_scheme, 1);
 
@@ -309,9 +317,9 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
     m_seed->setAccessibleName(tr("Palette seed"));
     m_seed->setChips({{"0", "1"}, {"1", "2"}, {"2", "3"}, {"3", "4"}});
     m_seed->setCurrent("0");
-    connect(m_seed, &ChipRow::picked, this, [this](const QString &idx) {
+    connect(m_seed, &ChipRow::picked, this, [this](const QString &) {
         if (!m_extractImage.isEmpty())
-            m_client->extractPalette(m_extractImage, m_draft.light, m_scheme->current(), idx.toInt());
+            extractPalette();
     });
     extractRow->addWidget(m_seed);
     startCol->addLayout(extractRow);
@@ -342,7 +350,7 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
             return;
         m_draft.light = (m == "light");
         if (!m_extractImage.isEmpty())
-            m_client->extractPalette(m_extractImage, m_draft.light, m_scheme->current(), m_seed->current().toInt());
+            extractPalette();
         else {
             // Keep manual edits in each mode, including custom terminal colours.
             m_otherModeColors.swap(m_draft.colors);
@@ -497,6 +505,7 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
     wallRow->addWidget(addWalls);
     auto *clearWalls = new PaperButton(tr("Clear"), false, wallCard);
     connect(clearWalls, &PaperButton::clicked, this, [this] {
+        m_extractImage.clear();
         m_draft.backgrounds.clear();
         updateWallpapersSummary();
         updatePreview();
@@ -518,6 +527,7 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
     m_forkBtn = new PaperButton(tr("Save as copy"), false, this);
     connect(m_forkBtn, &PaperButton::clicked, this, [this] {
         m_draft.id.clear();
+        syncActions();
         if (!m_draft.name.endsWith(" Copy"))
             m_draft.name = (m_draft.name.isEmpty() ? tr("Custom Theme") : m_draft.name) + QStringLiteral(" Copy");
         m_name->setText(m_draft.name);
@@ -529,35 +539,58 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
     m_deleteBtn = new PaperButton(tr("Delete user theme"), false, this);
     m_deleteBtn->setVisible(false);
     connect(m_deleteBtn, &PaperButton::clicked, this, [this] {
-        if (m_draft.id.isEmpty())
-            return;
         const QString id = m_draft.id;
-        m_client->deleteUserTheme(id, [this, id](bool ok, const QString &err) {
-            if (!ok) {
-                emit said(err, true);
-            } else {
-                emit said(tr("Deleted user theme %1.").arg(id), false);
-                m_draft.id.clear();
-                m_deleteBtn->setVisible(false);
-            }
+        if (id.isEmpty() || id == m_client->themes().current || !m_client->applying().isEmpty())
+            return;
+        auto *confirm = new QMessageBox(QMessageBox::Warning, tr("Delete theme"),
+                                        tr("Permanently delete %1 and its theme files?").arg(id),
+                                        QMessageBox::Yes | QMessageBox::Cancel, this);
+        confirm->setAttribute(Qt::WA_DeleteOnClose);
+        confirm->setDefaultButton(QMessageBox::Cancel);
+        connect(confirm, &QMessageBox::finished, this, [this, id, revision = m_revision](int result) {
+            if (result != QMessageBox::Yes || revision != m_revision || id != m_draft.id || !m_deleteBtn->isEnabled())
+                return;
+            beginJob(Job::Delete);
+            m_client->deleteUserTheme(id, [this, guard = QPointer(this), id, revision](bool ok, const QString &err) {
+                if (!guard || revision != m_jobRevision || !finishJob(Job::Delete))
+                    return;
+                if (ok)
+                    resetDraft();
+                emit said(ok ? tr("Deleted user theme %1.").arg(id) : err, !ok);
+            });
         });
+        confirm->open();
     });
     actions->addWidget(m_deleteBtn);
     col->addLayout(actions);
 
     connect(m_client, &OrigamiClient::themesChanged, this, &ThemeStudio::rebuildThemePicker);
+    connect(m_client, &OrigamiClient::themesChanged, this, &ThemeStudio::syncActions);
+    connect(m_client, &OrigamiClient::statusChanged, this, [this] {
+        if (m_client->status() == OrigamiClient::Status::Missing && (m_loading || m_job != Job::None)) {
+            ++m_revision;
+            m_loading = false;
+            m_job = Job::None;
+            syncActions();
+            emit said(tr("Lost connection to origamid. Check installed themes before retrying."), true);
+        }
+    });
     connect(m_client, &OrigamiClient::customThemeSaved, this, [this](const QString &id, bool ok, const QString &err) {
+        if (!finishJob(Job::Save))
+            return;
         if (!ok) {
             emit said(err, true);
         } else {
             m_draft.id = id;
             m_draft.editable = true;
-            m_deleteBtn->setVisible(true);
+            syncActions();
             emit said(tr("Saved theme %1.").arg(id), false);
         }
     });
     connect(m_client, &OrigamiClient::paletteExtracted, this,
             [this](const QMap<QString, QString> &colors, bool ok, const QString &err) {
+                if (!finishJob(Job::Extract))
+                    return;
                 if (!ok) {
                     emit said(err, true);
                     return;
@@ -569,7 +602,44 @@ ThemeStudio::ThemeStudio(OrigamiClient *client, QWidget *parent)
             });
 
     rebuildThemePicker();
+    resetDraft();
+}
+
+void ThemeStudio::resetDraft() {
+    ++m_revision;
+    m_loading = false;
+    m_draft = {};
+    m_presets->setCurrent("midnight");
     applyPreset("midnight");
+    updateWallpapersSummary();
+    syncActions();
+}
+
+void ThemeStudio::syncActions() {
+    setEnabled(!m_loading && m_job == Job::None);
+    m_deleteBtn->setVisible(m_draft.editable && !m_draft.id.isEmpty());
+    m_deleteBtn->setEnabled(m_draft.id != m_client->themes().current && m_client->applying().isEmpty());
+}
+
+// Save and extraction signals carry no request ID. Keep one job in flight
+// and ignore its result if a new draft was opened in the meantime.
+void ThemeStudio::beginJob(Job job) {
+    m_job = job;
+    m_jobRevision = m_revision;
+    syncActions();
+}
+
+bool ThemeStudio::finishJob(Job job) {
+    if (m_job != job)
+        return false;
+    m_job = Job::None;
+    syncActions();
+    return m_jobRevision == m_revision;
+}
+
+void ThemeStudio::extractPalette() {
+    beginJob(Job::Extract);
+    m_client->extractPalette(m_extractImage, m_draft.light, m_scheme->current(), m_seed->current().toInt());
 }
 
 void ThemeStudio::rebuildThemePicker() {
@@ -582,7 +652,14 @@ void ThemeStudio::rebuildThemePicker() {
 }
 
 void ThemeStudio::loadTheme(const QString &id) {
-    m_client->readThemeDraft(id, [this](const OrigamiClient::ThemeDraft &draft, const QString &err) {
+    const auto revision = ++m_revision;
+    m_loading = true;
+    syncActions();
+    m_client->readThemeDraft(id, [this, guard = QPointer(this), revision](const OrigamiClient::ThemeDraft &draft, const QString &err) {
+        if (!guard || revision != m_revision)
+            return;
+        m_loading = false;
+        syncActions();
         if (!err.isEmpty()) {
             emit said(err, true);
             return;
@@ -608,7 +685,9 @@ void ThemeStudio::applyDraft(const OrigamiClient::ThemeDraft &draft) {
     deriveMissingColors(false);
     applyColorsToFields();
     updateWallpapersSummary();
-    m_deleteBtn->setVisible(draft.editable && !draft.id.isEmpty());
+    m_loadPicker->setCurrent(draft.id);
+    m_presets->setCurrent({});
+    syncActions();
     updatePreview();
 }
 
@@ -760,5 +839,6 @@ void ThemeStudio::save(bool apply) {
         return;
     }
     deriveMissingColors(false);
+    beginJob(Job::Save);
     m_client->saveCustomTheme(m_draft, apply);
 }

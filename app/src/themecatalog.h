@@ -10,6 +10,7 @@ class CatalogTile : public WallTile {
 public:
     CatalogTile(const OrigamiClient::CatalogTheme &theme, QWidget *parent = nullptr);
     const OrigamiClient::CatalogTheme &theme() const { return m_theme; }
+    void setLocal(bool light, bool applying);
     void setInstalled(bool installed);
     void setInUse(bool inUse);
     void setChosen(bool chosen);
@@ -20,6 +21,8 @@ protected:
 private:
     OrigamiClient::CatalogTheme m_theme;
     QImage m_preview;
+    QString m_mode;
+    bool m_applying = false;
     bool m_inUse = false, m_chosen = false;
 };
 

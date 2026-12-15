@@ -75,14 +75,7 @@ pub fn theme_id(repository: &str) -> Option<String> {
     let base = base.strip_prefix("omarchy-").unwrap_or(base);
     let base = base.strip_suffix("-theme").unwrap_or(base);
     let id = base.to_ascii_lowercase();
-    let ok = id
-        .bytes()
-        .next()
-        .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._+-".contains(&b));
-    ok.then_some(id)
+    crate::desktop::valid_id(&id).then_some(id)
 }
 
 /// Only plain GitHub repositories are installed: https, an owner and a name.
@@ -90,6 +83,9 @@ fn valid_repository(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://github.com/") else {
         return false;
     };
+    if rest.len() > 256 {
+        return false;
+    }
     let parts: Vec<&str> = rest.trim_end_matches('/').split('/').collect();
     parts.len() == 2
         && parts.iter().all(|p| {
@@ -185,8 +181,7 @@ impl ThemeSources {
         self.ctx.cache.join("theme-catalog.json")
     }
 
-    /// The theme ids Origami installed from the catalog: only those are
-    /// reinstalled over or removed, never a theme of the user's own.
+    /// Only themes installed by Origami may be removed through the catalog.
     fn register(&self) -> PathBuf {
         self.ctx.state.join("catalog-themes.json")
     }
@@ -200,7 +195,7 @@ impl ThemeSources {
 
     fn remember(&self, ids: &[String]) -> Result<()> {
         fs::create_dir_all(&self.ctx.state).at(&self.ctx.state)?;
-        fs::write(self.register(), serde_json::to_vec_pretty(ids)?).at(&self.register())
+        crate::fsx::write_atomic(&self.register(), &serde_json::to_vec_pretty(ids)?, 0o600)
     }
 
     fn previews(&self) -> PathBuf {
@@ -221,9 +216,7 @@ impl ThemeSources {
             match get_from(SITE, CATALOG, None, MAX_CATALOG) {
                 Ok(body) => {
                     fs::create_dir_all(&self.ctx.cache).at(&self.ctx.cache)?;
-                    let part = cache.with_extension("part");
-                    fs::write(&part, &body).at(&part)?;
-                    fs::rename(&part, &cache).at(&cache)?;
+                    crate::fsx::write_atomic(&cache, &body, 0o600)?;
                     body
                 }
                 // Offline: an older copy is better than nothing.
@@ -330,9 +323,25 @@ impl ThemeSources {
         }
     }
 
-    /// Installs a catalog theme with Omarchy, which puts it on. A theme with
-    /// warnings needs `accepted`: the user saw them.
-    pub fn install(&self, slug: &str, accepted: bool) -> Result<String> {
+    /// A repository URL has no catalog review. Never treat it like an
+    /// unflagged catalog entry, even if the repository name looks familiar.
+    fn install_source(&self, input: &str, accepted: bool) -> Result<String> {
+        let input = input.trim();
+        if valid_repository(input) {
+            if !accepted {
+                return fail(
+                    "unverified themes may run scripts: confirm you trust this repository",
+                );
+            }
+            return Ok(input.to_owned());
+        }
+        let slug = input
+            .strip_prefix("https://omarchytheme.com/themes/")
+            .map(|s| s.trim_end_matches('/'))
+            .unwrap_or(input);
+        if !valid_slug(slug) {
+            return fail("expected a theme slug, GitHub repository or omarchytheme.com theme URL");
+        }
         let t = self
             .all(false)?
             .into_iter()
@@ -345,18 +354,41 @@ impl ThemeSources {
                 t.warnings.join("; ")
             ));
         }
-        // Omarchy's install deletes a folder of the same name first.
-        let mut ours = self.installed_here();
-        if t.installed && !ours.contains(&t.id) {
-            return fail(format!("a theme called {} is already yours", t.id));
+        Ok(t.repository)
+    }
+
+    fn check_archive(&self, id: &str) -> Result<()> {
+        let archived = self.desktop.archive_dir().join(id);
+        if archived.try_exists().at(&archived)? {
+            return fail(format!("restore {id} from your archived themes first"));
+        }
+        Ok(())
+    }
+
+    pub fn install(&self, slug: &str, accepted: bool) -> Result<String> {
+        let source = self.install_source(slug, accepted)?;
+        let source = source.trim_end_matches('/');
+        let id = theme_id(source).ok_or_else(|| Error("invalid repository theme name".into()))?;
+        let source = source.strip_suffix(".git").unwrap_or(source);
+        let _lock = self.desktop.lock_themes()?;
+        self.check_archive(&id)?;
+        // Omarchy deletes an existing theme before cloning. Recheck under
+        // the lock, including broken symlinks and built-in themes.
+        let target = self.desktop.user_themes().join(&id);
+        if self.desktop.theme_dir(&id).is_some()
+            || target.is_symlink()
+            || target.try_exists().at(&target)?
+        {
+            return fail(format!("a theme called {id} is already yours"));
         }
         self.desktop
-            .omarchy_theme("install", &format!("{}.git", t.repository))?;
-        if !ours.contains(&t.id) {
-            ours.push(t.id.clone());
+            .omarchy_theme("install", &format!("{source}.git"))?;
+        let mut ours = self.installed_here();
+        if !ours.contains(&id) {
+            ours.push(id.clone());
             self.remember(&ours)?;
         }
-        Ok(t.id)
+        Ok(id)
     }
 
     /// Removes a theme installed from the catalog (never one in use).
@@ -364,8 +396,13 @@ impl ThemeSources {
         let t = self
             .all(false)?
             .into_iter()
-            .find(|t| t.slug == slug && t.installed)
+            .find(|t| t.slug == slug)
             .ok_or_else(|| Error(format!("{slug:?} isn't installed from {SITE}")))?;
+        let _lock = self.desktop.lock_themes()?;
+        let target = self.desktop.user_themes().join(&t.id);
+        if !target.is_dir() || target.is_symlink() {
+            return fail(format!("{slug:?} isn't installed from {SITE}"));
+        }
         let mut ours = self.installed_here();
         if !ours.contains(&t.id) {
             return fail(format!(
@@ -384,18 +421,28 @@ impl ThemeSources {
     /// Converts a base16 scheme (YAML, Tinted Theming's format or the older
     /// one) into an Omarchy theme of the user's, and returns its id.
     pub fn convert_base16(&self, file: &Path) -> Result<String> {
+        let lock = self.desktop.lock_themes()?;
+        self.convert_locked(file, &lock)
+    }
+
+    pub(crate) fn convert_locked(&self, file: &Path, _lock: &crate::desktop::ThemeLock) -> Result<String> {
+        let meta = fs::metadata(file).at(file)?;
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            return fail("Choose a regular Base16 scheme file up to 1 MiB.");
+        }
         let text = fs::read_to_string(file).at(file)?;
         let scheme = Base16::parse(&text)?;
         let id = format!("base16-{}", crate::made_themes::slug(&scheme.name));
         let dir = self.desktop.user_themes().join(&id);
+        self.check_archive(&id)?;
         let mark = dir.join("origami-converted");
-        if dir.exists() && !mark.exists() {
+        if dir.is_symlink() || (dir.exists() && !mark.exists()) {
             return fail(format!("a theme called {id} is already yours"));
         }
         fs::create_dir_all(&dir).at(&dir)?;
-        fs::write(dir.join("colors.toml"), scheme.colors_toml(file)).at(&dir)?;
-        fs::write(
-            dir.join("README.md"),
+        crate::fsx::write_atomic(&dir.join("colors.toml"), scheme.colors_toml(file).as_bytes(), 0o644)?;
+        crate::fsx::write_atomic(
+            &dir.join("README.md"),
             format!(
                 "# {}\n\nA base16 scheme by {}, converted for Omarchy by Origami from `{}`.\n\
                  The colours keep the licence of the scheme they came from.\n",
@@ -408,10 +455,10 @@ impl ThemeSources {
                 file.file_name()
                     .map(|n| n.to_string_lossy())
                     .unwrap_or_default()
-            ),
-        )
-        .at(&dir)?;
-        fs::write(&mark, "").at(&mark)?;
+            ).as_bytes(),
+            0o644,
+        )?;
+        crate::fsx::write_atomic(&mark, b"", 0o644)?;
         Ok(id)
     }
 }
@@ -555,6 +602,61 @@ mod tests {
         assert!(!valid_repository("http://github.com/a/b"));
         assert!(!valid_repository("https://github.com/-a/b"));
         assert!(!valid_repository("https://evil.example/a/b"));
+    }
+
+    #[test]
+    fn direct_theme_urls_require_trust_and_never_overwrite() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let cmd = home.join("omarchy");
+        fs::write(
+            &cmd,
+            r#"#!/bin/sh
+test "$*" = "theme install https://github.com/sam/omarchy-moon-theme.git"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&cmd, fs::Permissions::from_mode(0o755)).unwrap();
+        let desktop = Desktop::at(home.into(), home.into(), Some(cmd), home.join("uptime"));
+        let src = ThemeSources::new(Ctx::for_home(home), desktop);
+        let repo = "https://github.com/sam/omarchy-moon-theme.git/";
+        assert!(src.install(repo, false).unwrap_err().0.contains("trust"));
+        for bad in [
+            "https://github.com/sam/omarchy-..-theme",
+            "https://github.com/sam/moon?x",
+            "https://github.com/sam/moon..theme",
+            "https://omarchytheme.com/themes/../moon",
+            "git@github.com:sam/moon",
+        ] {
+            assert!(src.install(bad, true).is_err());
+        }
+        assert_eq!(src.install(repo, true).unwrap(), "moon");
+        assert_eq!(src.installed_here(), ["moon"]);
+        let dir = src.desktop.user_themes();
+        fs::create_dir_all(&dir).unwrap();
+        symlink("missing", dir.join("moon")).unwrap();
+        assert!(src.install(repo, true).is_err());
+        fs::remove_file(dir.join("moon")).unwrap();
+        fs::create_dir_all(dir.join("moon")).unwrap();
+        assert!(src.install(repo, true).is_err());
+
+        fs::rename(dir, src.desktop.archive_dir()).unwrap();
+        assert!(src.install(repo, true).unwrap_err().0.contains("restore"));
+
+        fs::create_dir_all(&src.ctx.cache).unwrap();
+        fs::write(src.cache(),r#"{"themes":[{"slug":"day","repository":"https://github.com/sam/day","security_warnings":["install.sh"]}]}"#).unwrap();
+        let url = "https://omarchytheme.com/themes/day/";
+        assert!(src
+            .install_source(url, false)
+            .unwrap_err()
+            .0
+            .contains("install.sh"));
+        assert_eq!(
+            src.install_source(url, true).unwrap(),
+            "https://github.com/sam/day"
+        );
     }
 
     #[test]

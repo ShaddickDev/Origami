@@ -308,21 +308,24 @@ impl DesktopService {
         id: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
-        // Applying a theme restarts parts of the desktop and takes seconds:
-        // serialized on a background thread so rapid clicks never race each other.
-        static THEME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let desktop = self.desktop.clone();
+        let lock = desktop.lock_themes().map_err(failed)?;
         let emitter = emitter.into_owned();
-        thread::spawn(move || {
-            let _guard = THEME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let (ok, error) = match desktop.set_theme(&id) {
-                Ok(()) => (true, String::new()),
-                Err(e) => (false, e.0),
-            };
-            if let Err(e) = zbus::block_on(DesktopService::theme_applied(&emitter, id, ok, error)) {
-                eprintln!("origamid: could not send ThemeApplied: {e}");
-            }
-        });
+        thread::Builder::new()
+            .name("theme-switch".into())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(|| desktop.apply_theme(&id, &lock))
+                    .unwrap_or_else(|_| Err(Error("Theme switch failed unexpectedly.".into())));
+                drop(lock);
+                let (ok, error) = match result {
+                    Ok(()) => (true, String::new()),
+                    Err(e) => (false, e.0),
+                };
+                if let Err(e) = zbus::block_on(DesktopService::theme_applied(&emitter, id, ok, error)) {
+                    eprintln!("origamid: could not send ThemeApplied: {e}");
+                }
+            })
+            .map_err(|e| fdo::Error::Failed(format!("Could not start theme switch: {e}")))?;
         Ok(())
     }
 
@@ -395,13 +398,17 @@ impl WallpapersService {
         &self,
         emitter: SignalEmitter<'_>,
         work: impl FnOnce(&crate::wallpapers::Wallpapers) -> Result<T> + Send + 'static,
-    ) -> u32 {
-        let token = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    ) -> fdo::Result<u32> {
+        let token = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_add(1);
         let emitter = emitter.into_owned();
-        thread::spawn(move || {
-            let done = crate::wallpapers::Wallpapers::from_env()
-                .and_then(|w| work(&w))
-                .and_then(|v| serde_json::to_string(&v).map_err(Error::from));
+        thread::Builder::new().spawn(move || {
+            // Every accepted token needs a reply, even if a worker panics.
+            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::wallpapers::Wallpapers::from_env()
+                    .and_then(|w| work(&w))
+                    .and_then(|v| serde_json::to_string(&v).map_err(Error::from))
+            }))
+            .unwrap_or_else(|_| Err(Error("Wallpaper or theme operation failed unexpectedly.".into())));
             let (ok, error, json) = match done {
                 Ok(j) => (true, String::new(), j),
                 Err(e) => (false, e.0, String::new()),
@@ -411,8 +418,8 @@ impl WallpapersService {
             {
                 eprintln!("origamid: could not send Done: {e}");
             }
-        });
-        token
+        }).map_err(|e| fdo::Error::Failed(format!("Could not start worker: {e}")))?;
+        Ok(token)
     }
 }
 
@@ -429,17 +436,17 @@ impl WallpapersService {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<u32> {
         let sort = crate::wallpapers::Sort::parse(&sort).map_err(failed)?;
-        Ok(self.later(emitter, move |w| {
+        self.later(emitter, move |w| {
             w.search(
                 &query,
                 sort,
                 page,
                 Some(seed.as_str()).filter(|s| !s.is_empty()),
             )
-        }))
+        })
     }
 
-    fn collections(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+    fn collections(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> fdo::Result<u32> {
         self.later(emitter, |w| w.collections())
     }
 
@@ -448,12 +455,12 @@ impl WallpapersService {
         id: u64,
         page: u32,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |w| w.collection(id, page))
     }
 
     /// Downloads a picture (once) and makes it the background.
-    fn set(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+    fn set(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> fdo::Result<u32> {
         self.later(emitter, move |w| w.set(&id))
     }
 
@@ -467,9 +474,9 @@ impl WallpapersService {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<u32> {
         let p = crate::moving::Provider::parse(&provider).map_err(failed)?;
-        Ok(self.later(emitter, move |_| {
+        self.later(emitter, move |_| {
             crate::moving::Moving::from_env()?.search(p, &query, page)
-        }))
+        })
     }
 
     /// Downloads a moving wallpaper (once) and makes it the background.
@@ -480,9 +487,9 @@ impl WallpapersService {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<u32> {
         let p = crate::moving::Provider::parse(&provider).map_err(failed)?;
-        Ok(self.later(emitter, move |_| {
+        self.later(emitter, move |_| {
             crate::moving::Moving::from_env()?.set(p, &id)
-        }))
+        })
     }
 
     fn has_pexels_key(&self) -> bool {
@@ -496,11 +503,11 @@ impl WallpapersService {
             .map_err(failed)
     }
 
-    fn save(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+    fn save(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> fdo::Result<u32> {
         self.later(emitter, move |w| w.save(&id))
     }
 
-    fn use_saved(&self, file: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+    fn use_saved(&self, file: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> fdo::Result<u32> {
         self.later(emitter, move |w| {
             w.use_saved(std::path::Path::new(&file)).map(|()| file)
         })
@@ -515,9 +522,9 @@ impl WallpapersService {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<u32> {
         let source = crate::made_themes::Source::parse(&source).map_err(failed)?;
-        Ok(self.later(emitter, move |_| {
+        self.later(emitter, move |_| {
             crate::made_themes::MadeThemes::from_env()?.make(&source, put_on)
-        }))
+        })
     }
 
     /// A page of omarchytheme.com's catalog (most stars first), filtered by
@@ -529,7 +536,7 @@ impl WallpapersService {
         page: u32,
         refresh: bool,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             crate::theme_sources::ThemeSources::from_env()?.catalog(&query, &hue, page, refresh)
         })
@@ -544,7 +551,7 @@ impl WallpapersService {
         hue: String,
         page: u32,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             let source = crate::palettes::Source::parse(&source)?;
             crate::palettes::Palettes::from_env()?.catalog(source, &query, &hue, page, false)
@@ -558,7 +565,7 @@ impl WallpapersService {
         slug: String,
         accepted: bool,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             if crate::palettes::is_palette(&slug) {
                 return crate::palettes::Palettes::from_env()?.install(&slug);
@@ -572,7 +579,7 @@ impl WallpapersService {
         &self,
         slug: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             if crate::palettes::is_palette(&slug) {
                 return crate::palettes::Palettes::from_env()?.remove(&slug);
@@ -582,10 +589,13 @@ impl WallpapersService {
     }
 
     /// Converts a base16 scheme file into an Omarchy theme; returns its id.
-    fn convert_base16(&self, file: String) -> fdo::Result<String> {
-        crate::theme_sources::ThemeSources::from_env()
-            .and_then(|s| s.convert_base16(std::path::Path::new(&file)))
-            .map_err(failed)
+    async fn convert_base16(&self, file: String) -> fdo::Result<String> {
+        spawn_blocking(move || {
+            crate::theme_sources::ThemeSources::from_env()?.convert_base16(std::path::Path::new(&file))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Error("Couldn't convert theme".into())))
+        .map_err(failed)
     }
 
     /// Reads any installed or user theme into an editable ThemeDraft JSON.
@@ -604,7 +614,7 @@ impl WallpapersService {
         &self,
         spec_json: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             let spec: crate::made_themes::CustomThemeSpec = serde_json::from_str(&spec_json)
                 .map_err(|e| crate::error::Error(format!("invalid theme data: {e}")))?;
@@ -621,7 +631,7 @@ impl WallpapersService {
         light: bool,
         put_on: bool,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             let paths: Vec<std::path::PathBuf> = files.into_iter().map(std::path::PathBuf::from).collect();
             crate::made_themes::MadeThemes::from_env()?.make_from_files(&name, &paths, light, put_on)
@@ -646,16 +656,31 @@ impl WallpapersService {
         source_id: String,
         new_name: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             crate::made_themes::MadeThemes::from_env()?.fork_theme(&source_id, &new_name)
         })
     }
 
+    async fn archive_theme(&self, id: String) -> fdo::Result<()> {
+        spawn_blocking(move || Desktop::from_env().archive_theme(&id, false))
+            .await
+            .unwrap_or_else(|_| Err(Error("Couldn't archive theme".into())))
+            .map_err(failed)
+    }
+
+    async fn restore_theme(&self, id: String) -> fdo::Result<()> {
+        spawn_blocking(move || Desktop::from_env().archive_theme(&id, true))
+            .await
+            .unwrap_or_else(|_| Err(Error("Couldn't restore theme".into())))
+            .map_err(failed)
+    }
+
     /// Deletes a user theme in ~/.config/omarchy/themes/<id>.
-    fn delete_user_theme(&self, id: String) -> fdo::Result<()> {
-        crate::made_themes::MadeThemes::from_env()
-            .and_then(|m| m.delete_user_theme(&id))
+    async fn delete_user_theme(&self, id: String) -> fdo::Result<()> {
+        spawn_blocking(move || crate::made_themes::MadeThemes::from_env()?.delete_user_theme(&id))
+            .await
+            .unwrap_or_else(|_| Err(Error("Couldn't delete theme".into())))
             .map_err(failed)
     }
 
@@ -667,7 +692,7 @@ impl WallpapersService {
         scheme: String,
         source_index: u32,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             crate::made_themes::MadeThemes::from_env()?.extract_palette(
                 std::path::Path::new(&image),
@@ -761,7 +786,7 @@ impl WallpapersService {
             .map_err(failed)
     }
 
-    fn test_source(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> u32 {
+    fn test_source(&self, id: String, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             Ok(crate::sources::Sources::from_env()?.test_source(&id))
         })
@@ -771,7 +796,7 @@ impl WallpapersService {
         &self,
         query_json: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             let q: crate::sources::DiscoverQuery = serde_json::from_str(&query_json)
                 .map_err(|e| crate::error::Error(format!("invalid search query: {e}")))?;
@@ -785,7 +810,7 @@ impl WallpapersService {
         id: String,
         download_url: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             crate::sources::Sources::from_env()?.save_item(&source, &id, &download_url)
         })
@@ -797,7 +822,7 @@ impl WallpapersService {
         id: String,
         download_url: String,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> u32 {
+    ) -> fdo::Result<u32> {
         self.later(emitter, move |_| {
             crate::sources::Sources::from_env()?.apply_item(&source, &id, &download_url)
         })
@@ -990,7 +1015,7 @@ fn spawn_blocking<T: Send + 'static>(
         waker: None,
     }));
     let out = slot.clone();
-    thread::spawn(move || {
+    if thread::Builder::new().spawn(move || {
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|_| ());
         let waker = {
             let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -1000,7 +1025,9 @@ fn spawn_blocking<T: Send + 'static>(
         if let Some(w) = waker {
             w.wake();
         }
-    });
+    }).is_err() {
+        out.lock().unwrap_or_else(|e| e.into_inner()).done = Some(Err(()));
+    }
     Blocking(out)
 }
 

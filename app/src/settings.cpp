@@ -93,6 +93,7 @@ const QList<Settings::Spec> &Settings::specs() {
         {"motion.pauseFor", "", 0, 0, {}},
         // A day theme and a night theme, and when each starts.
         {"themes.timeOfDay", false, 0, 0, {}},
+        {"themes.hidden", "", 0, 0, {}},
         {"themes.day", "", 0, 0, {}},
         {"themes.night", "", 0, 0, {}},
         {"themes.dayStarts", "07:00", 0, 0, {}},
@@ -186,6 +187,14 @@ QVariant Settings::normalise(const Spec &s, const QVariant &value, bool *ok) con
             return out.join(QLatin1Char(' '));
         }
         // A theme's folder name, or none.
+        if (s.key == "themes.hidden") {
+            static const QRegularExpression ids(QStringLiteral("^[A-Za-z0-9._ -]*$"));
+            const QString list = value.toString().simplified();
+            if (ids.match(list).hasMatch())
+                return list;
+            *ok = false;
+            return s.fallback;
+        }
         if (s.key == "themes.day" || s.key == "themes.night") {
             static const QRegularExpression id(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"));
             const QString v = value.toString().trimmed();
@@ -349,6 +358,8 @@ QString Settings::describe(const QString &key) const {
         return tr("Blur: %1").arg(v.toInt());
     if (key == "motion.pauseCovered")
         return onOff(tr("Moving wallpapers pause under windows"), tr("Moving wallpapers play under windows"));
+    if (key == "themes.hidden")
+        return tr("Hidden Omarchy themes");
     if (key == "themes.timeOfDay")
         return onOff(tr("Day and night themes on"), tr("Day and night themes off"));
     if (key == "themes.day" || key == "themes.night")

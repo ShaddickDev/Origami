@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QImage>
 #include <QPainter>
 #include <QLinearGradient>
@@ -67,6 +68,9 @@ OrigamiClient::Themes OrigamiClient::parseThemes(const QByteArray &json, bool *o
     if (ok)
         *ok = doc.isObject();
     const QJsonObject root = doc.object();
+    for (const auto &id : root.value("archived").toArray())
+        if (!id.toString().isEmpty())
+            t.archived.append(id.toString());
     t.omarchy = root.value("omarchy").toBool();
     t.current = root.value("current").toString();
     for (const QJsonValue &v : root.value("themes").toArray()) {
@@ -344,8 +348,12 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
     bus.connect(kService, kPath, kApps, "AppsRemoved", this, SLOT(onAppsRemoved(bool, QString, QString)));
     bus.connect(kService, kPath, kModules, "ModulesChanged", this, SLOT(refreshModulesSlot()));
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this,
-            [this](const QString &, const QString &, const QString &owner) {
-                if (owner.isEmpty()) {
+            [this](const QString &, const QString &oldOwner, const QString &owner) {
+                if (!oldOwner.isEmpty()) {
+                    ++m_ownerGeneration;
+                    ++m_themeRequest;
+                    m_wallpaperTokens.clear();
+                    m_early.clear();
                     m_applying.clear();
                     m_busyModule.clear();
                     m_busyShell.clear();
@@ -358,7 +366,8 @@ DBusOrigamiClient::DBusOrigamiClient(QObject *parent)
                     emit modulesChanged();
                     emit themesChanged();
                     emit colorsChanged();
-                } else {
+                }
+                if (!owner.isEmpty()) {
                     connected();
                 }
             });
@@ -441,8 +450,10 @@ void DBusOrigamiClient::refreshThemes() {
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "Themes");
     // Listing themes runs Omarchy; give it longer than a compositor call.
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 10000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, request = ++m_themeRequest](QDBusPendingCallWatcher *w) {
         w->deleteLater();
+        if (request != m_themeRequest)
+            return;
         QDBusPendingReply<QString> reply = *w;
         if (reply.isError())
             return;
@@ -456,14 +467,26 @@ void DBusOrigamiClient::refreshThemes() {
 void DBusOrigamiClient::setTheme(const QString &id) {
     if (!m_applying.isEmpty() || id == m_themes.current)
         return;
+    // A lost completion signal must not leave all theme controls disabled.
+    auto *deadline = new QTimer(this);
+    deadline->setSingleShot(true);
+    connect(this, &OrigamiClient::themeApplied, deadline, &QObject::deleteLater);
+    connect(this, &OrigamiClient::statusChanged, deadline, [this, deadline] {
+        if (status() == Status::Missing)
+            deadline->deleteLater();
+    });
+    connect(deadline, &QTimer::timeout, this, [this, id] {
+        onThemeApplied(id, false, tr("Theme switch timed out. Refreshing installed themes."));
+    });
+    deadline->start(45000);
     m_applying = id;
     m_applyingFrom = m_themes.current;
     emit themesChanged();
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kDesktop, "SetTheme");
     msg.setArguments({id});
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 3000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
+    connect(watch, &QDBusPendingCallWatcher::finished, watch, &QObject::deleteLater);
+    connect(watch, &QDBusPendingCallWatcher::finished, deadline, [this, id](QDBusPendingCallWatcher *w) {
         if (w->isError())
             onThemeApplied(id, false, w->error().message());
     });
@@ -475,6 +498,7 @@ void DBusOrigamiClient::onThemeApplied(const QString &id, bool ok, const QString
     const QString from = m_applyingFrom;
     m_applying.clear();
     m_applyingFrom.clear();
+    emit themesChanged();
     emit themeApplied(id, from, ok, error);
     refreshThemes();
 }
@@ -704,11 +728,19 @@ void DBusOrigamiClient::wallpaperCall(const QString &method, const QVariantList 
     QDBusMessage msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, method);
     msg.setArguments(args);
     auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 5000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, kind](QDBusPendingCallWatcher *w) {
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, kind, generation = m_ownerGeneration](QDBusPendingCallWatcher *w) {
         w->deleteLater();
+        if (generation != m_ownerGeneration)
+            return;
         QDBusPendingReply<uint> reply = *w;
         if (reply.isError()) {
             const QString err = reply.error().message();
+            if (kind == "custom-theme")
+                return emit customThemeSaved({}, false, err);
+            if (kind == "fork-theme")
+                return emit themeForked({}, false, err);
+            if (kind == "extract-palette")
+                return emit paletteExtracted({}, false, err);
             if (kind == "save") {
                 setSettingWallpaper({});
                 emit wallpaperProblem(err);
@@ -719,7 +751,7 @@ void DBusOrigamiClient::wallpaperCall(const QString &method, const QVariantList 
                 emit wallpaperSet(kind.mid(4), false, err);
                 return;
             }
-            if (kind == "theme") {
+            if (kind == "theme" || kind == "theme-from-files") {
                 m_makingTheme = false;
                 emit themeMade({}, false, err);
                 emit savedWallpapersChanged();
@@ -2306,6 +2338,19 @@ void DBusOrigamiClient::removeMatugen() {
             refreshColors();
         }
         emit matugenRemoved(ok, ok ? QString() : reply.error().message());
+    });
+}
+
+void DBusOrigamiClient::setThemeArchived(const QString &id, bool archive) {
+    auto msg = QDBusMessage::createMethodCall(kService, kPath, kWallpapers, archive ? "ArchiveTheme" : "RestoreTheme");
+    msg.setArguments({id});
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 10000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, generation = m_ownerGeneration](QDBusPendingCallWatcher *w) {
+        w->deleteLater();
+        if (generation != m_ownerGeneration)
+            return;
+        emit archiveFinished(w->isError() ? w->error().message() : QString());
+        refreshThemes();
     });
 }
 

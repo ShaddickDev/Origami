@@ -21,6 +21,7 @@ class ThemeStudio : public QWidget {
 
 public:
     explicit ThemeStudio(OrigamiClient *client, QWidget *parent = nullptr);
+    void resetDraft();
     void loadTheme(const QString &id);
 
 signals:
@@ -43,6 +44,14 @@ private:
     void updatePreview();
     void updateWallpapersSummary();
     void save(bool apply);
+    void extractPalette();
+    void syncActions();
+    enum class Job { None, Save, Extract, Delete };
+    void beginJob(Job job);
+    bool finishJob(Job job);
+    quint64 m_revision = 0, m_jobRevision = 0;
+    Job m_job = Job::None;
+    bool m_loading = false;
 
     OrigamiClient *m_client;
     OrigamiClient::ThemeDraft m_draft;

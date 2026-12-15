@@ -44,6 +44,9 @@
 #include "shortcutspage.h"
 #include "solidapps.h"
 #include "themecatalog.h"
+#include "thememanager.h"
+#include <QMenu>
+#include <QToolButton>
 #include "wallpaperpage.h"
 #include "wallpaperlibrary.h"
 #include <QDialog>
@@ -714,17 +717,47 @@ private slots:
 
     void themesAreReadFromOrigamid() {
         bool ok = false;
-        const auto t = OrigamiClient::parseThemes(R"({"omarchy":true,"current":"b","themes":[
+        const auto t = OrigamiClient::parseThemes(R"({"omarchy":true,"current":"b","archived":["old"],"themes":[
             {"id":"a","name":"A","current":false,"light":true,"user":false,"colors":{"accent":"#112233","bad":"nope"},"preview":null},
             {"id":"b","name":"B","current":true,"light":false,"user":true,"colors":{},"preview":"/x/preview.png"}]})",
                                                   &ok);
         QVERIFY(ok);
         QVERIFY(t.omarchy);
+        QCOMPARE(t.archived, QStringList{"old"});
         QCOMPARE(t.list.size(), 2);
         QCOMPARE(t.list[0].color("accent"), QColor("#112233"));
         QVERIFY(!t.list[0].colors.contains("bad"));
         QVERIFY(t.list[0].light && t.list[1].current && t.list[1].user);
         QCOMPARE(t.list[1].preview, QString("/x/preview.png"));
+    }
+
+    void installedThemesFilterHideRestoreAndApply() {
+        DemoOrigamiClient client;
+        QTemporaryDir home;
+        Settings settings(home.filePath("settings.json"));
+        ThemeManager manager(&client, &settings);
+        auto *search = manager.findChild<QLineEdit *>("themeSearch");
+        QVERIFY(search);
+        search->setText(" FJORD ");
+        TileGrid *grid = nullptr;
+        for (auto *candidate : manager.findChildren<TileGrid *>())
+            if (candidate->tile("fjord"))
+                grid = candidate;
+        QVERIFY(grid);
+        QCOMPARE(grid->tiles().size(), 1);
+        auto *more = grid->tile("fjord")->findChild<QToolButton *>();
+        QVERIFY(more && more->menu());
+        more->menu()->actions().last()->trigger();
+        QCOMPARE(settings.text("themes.hidden"), QString("fjord"));
+        QVERIFY(grid->tiles().isEmpty());
+        QVERIFY(client.calls.isEmpty());
+        settings.undo();
+        QVERIFY(grid->tile("fjord"));
+        QTest::keyClick(grid->tile("fjord"), Qt::Key_Return);
+        QCOMPARE(client.themes().current, QString("fjord"));
+        QVERIFY(!grid->tile("fjord")->findChild<QToolButton *>()->menu()->actions().last()->isEnabled());
+        settings.set("themes.hidden", "fjord");
+        QVERIFY(grid->tile("fjord"));
     }
 
     void shelfPutsOnThemesByClickAndKey() {

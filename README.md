@@ -61,7 +61,14 @@ Use the sidebar search or press **Ctrl + K** to jump to a setting.
 | Search & keys | Spotlight, Shortcuts |
 | System | Lock & Login, Preferences |
 
-Open **Themes** to apply an installed theme. **Browse** installs community themes,
+Open **Themes → Installed** to search and apply themes. Use **…** on a card
+to edit or duplicate it in **Studio**. Hiding a built-in theme only changes
+this gallery. Archiving a personal theme moves its folder out of Omarchy’s
+theme list. Use **Restore** to bring either kind back. Switch away from the
+active theme before archiving it.
+
+**Browse** installs community themes from the catalog or a GitHub URL.
+Only install themes from sources you trust because they can run scripts.
 **Switching** controls day and night themes and the flyout, **Colours & fonts**
 adjusts app colours, icons and fonts, and **Glass** controls transparency.
 Wallpapers, Windows, Bar and Spotlight each have a sidebar entry.

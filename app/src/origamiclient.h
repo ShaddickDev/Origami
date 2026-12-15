@@ -51,6 +51,7 @@ public:
         bool omarchy = false;
         QString current;
         QList<Theme> list;
+        QStringList archived;
     };
     // A display, as Omarchy's monitor panel sees it.
     struct Display {
@@ -218,6 +219,7 @@ public:
     virtual void readThemeDraft(const QString &id, std::function<void(const ThemeDraft &, const QString &error)> done);
     virtual void saveCustomTheme(const ThemeDraft &draft, bool apply);
     virtual void makeThemeFromFiles(const QString &name, const QStringList &files, bool light, bool putOn);
+    virtual void setThemeArchived(const QString &, bool) { emit archiveFinished(tr("Archive unavailable.")); }
     virtual void forkTheme(const QString &sourceId, const QString &newName);
     virtual void deleteUserTheme(const QString &id, std::function<void(bool ok, const QString &error)> done);
     virtual void extractPalette(const QString &image, bool light, const QString &scheme, int sourceIndex);
@@ -404,6 +406,7 @@ signals:
     void wallpaperSet(const QString &id, bool ok, const QString &error);
     void themeMade(const QString &id, bool ok, const QString &error);
     void customThemeSaved(const QString &id, bool ok, const QString &error);
+    void archiveFinished(const QString &error);
     void themeForked(const QString &id, bool ok, const QString &error);
     void paletteExtracted(const QMap<QString, QString> &colors, bool ok, const QString &error);
     void sourcesChanged();
@@ -584,6 +587,7 @@ public:
     void readThemeDraft(const QString &id, std::function<void(const ThemeDraft &, const QString &error)> done) override;
     void saveCustomTheme(const ThemeDraft &draft, bool apply) override;
     void makeThemeFromFiles(const QString &name, const QStringList &files, bool light, bool putOn) override;
+    void setThemeArchived(const QString &id, bool archive) override;
     void forkTheme(const QString &sourceId, const QString &newName) override;
     void deleteUserTheme(const QString &id, std::function<void(bool ok, const QString &error)> done) override;
     void extractPalette(const QString &image, bool light, const QString &scheme, int sourceIndex) override;
@@ -638,6 +642,7 @@ private:
     bool m_syncPending = false;
     quint64 m_stateGen = 0;
     // What each token is for: "page", "more", "collections" or "set:<id>".
+    quint64 m_themeRequest = 0, m_ownerGeneration = 0;
     QMap<uint, QString> m_wallpaperTokens;
     // Answers that came before their token did.
     struct Early {

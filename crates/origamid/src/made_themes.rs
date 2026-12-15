@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::colors::Colors;
 use crate::ctx::Ctx;
-use crate::desktop::Desktop;
+use crate::desktop::{valid_id, Desktop};
 use crate::error::{fail, At, Error, Result};
 use crate::wallpapers::Wallpapers;
 
@@ -124,34 +124,55 @@ fn valid_hex(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn valid_theme_slug(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 60
-        && !s.starts_with('.')
-        && !s.starts_with('-')
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
+/// Copy before swapping so source files may be inside the theme being edited.
+/// A failed copy leaves the previous wallpaper collection intact.
+fn replace_backgrounds(dir: &Path, pictures: &[PathBuf]) -> Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
 
-fn read_colors_toml(path: &Path) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    let Ok(text) = fs::read_to_string(path) else {
-        return map;
+    let dest = dir.join("backgrounds");
+    let flags = if dest.is_symlink() || (dest.exists() && !dest.is_dir()) {
+        return fail("Cannot replace linked or non-directory backgrounds.");
+    } else if dest.exists() {
+        RenameFlags::EXCHANGE
+    } else {
+        RenameFlags::NOREPLACE
     };
-    for line in text.lines() {
-        let line = line.split('#').next().unwrap_or("").trim();
-        if let Some((k, v)) = line.split_once('=') {
-            let k = k.trim();
-            let v = v.trim().trim_matches('"').trim_matches('\'');
-            if !k.is_empty() && !v.is_empty() {
-                map.insert(k.to_string(), v.to_string());
+    let stage = dir.join(format!(".origami-backgrounds-{}", std::process::id()));
+    fs::create_dir(&stage).at(&stage)?;
+    let result = (|| {
+        for (i, picture) in pictures.iter().enumerate() {
+            if !picture.is_file() {
+                return fail(format!("Wallpaper unavailable: {}", picture.display()));
             }
+            let name = picture
+                .file_name()
+                .ok_or_else(|| Error("Missing filename".into()))?
+                .to_string_lossy();
+            let name = match name.as_bytes() {
+                [b'0'..=b'9', b'0'..=b'9', b'-', _, ..] => &name[3..],
+                _ => &name,
+            };
+            let target = stage.join(format!("{:02}-{name}", i + 1));
+            fs::copy(picture, &target).at(&target)?;
+        }
+        renameat_with(CWD, &stage, CWD, &dest, flags)
+            .map_err(|e| Error(format!("Cannot replace backgrounds: {e}")))
+    })();
+    // After an exchange the stage contains the old collection.
+    if let Err(e) = fs::remove_dir_all(&stage) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("origamid: cannot clear {}: {e}", stage.display());
         }
     }
-    map
+    result
 }
 
-fn write_colors_toml(dir: &Path, name: &str, colors: &BTreeMap<String, String>, light: bool) -> Result<()> {
+fn write_colors_toml(
+    dir: &Path,
+    name: &str,
+    colors: &BTreeMap<String, String>,
+    light: bool,
+) -> Result<()> {
     let complete = crate::colors::complete_palette(colors, light);
     let safe_name: String = name.chars().filter(|c| !c.is_control()).take(120).collect();
     let mut out = format!("# {safe_name} — created with Origami Theme Studio.\n");
@@ -161,9 +182,9 @@ fn write_colors_toml(dir: &Path, name: &str, colors: &BTreeMap<String, String>, 
     crate::fsx::write_atomic(&dir.join("colors.toml"), out.as_bytes(), 0o644)?;
     let light_flag = dir.join("light.mode");
     if light {
-        let _ = fs::write(&light_flag, "");
-    } else if light_flag.exists() {
-        let _ = fs::remove_file(&light_flag);
+        crate::fsx::write_atomic(&light_flag, b"", 0o644)?;
+    } else {
+        crate::fsx::remove_file_opt(&light_flag)?;
     }
     Ok(())
 }
@@ -211,14 +232,12 @@ impl MadeThemes {
                     .into_iter()
                     .map(|s| s.file)
                     .filter(|p| {
-                        p.extension()
-                            .and_then(|e| e.to_str())
-                            .is_some_and(|e| {
-                                matches!(
-                                    e.to_ascii_lowercase().as_str(),
-                                    "jpg" | "jpeg" | "png" | "webp"
-                                )
-                            })
+                        p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                            matches!(
+                                e.to_ascii_lowercase().as_str(),
+                                "jpg" | "jpeg" | "png" | "webp"
+                            )
+                        })
                     })
                     .take(MOST)
                     .collect();
@@ -255,27 +274,22 @@ impl MadeThemes {
         let palette = colors.palette(&pictures[0], light)?;
 
         // A free folder name: wallhaven-calm, then wallhaven-calm-2…
+        let lock = self.desktop.lock_themes()?;
         let themes = self.desktop.user_themes();
         let mut reg = self.load();
         let base = format!("wallhaven-{}", slug(&label));
         let mut id = base.clone();
         let mut n = 2;
-        while themes.join(&id).exists() && !reg.themes.iter().any(|m| m.id == id) {
+        while self.desktop.archive_dir().join(&id).exists()
+            || themes.join(&id).is_symlink()
+            || (self.desktop.theme_dir(&id).is_some() && !reg.themes.iter().any(|m| m.id == id))
+        {
             id = format!("{base}-{n}");
             n += 1;
         }
         let dir = themes.join(&id);
-        let backgrounds = dir.join("backgrounds");
-        let _ = fs::remove_dir_all(&backgrounds);
-        fs::create_dir_all(&backgrounds).at(&backgrounds)?;
-        for (i, p) in pictures.iter().enumerate() {
-            let name = p
-                .file_name()
-                .ok_or_else(|| Error("a picture has no name".into()))?;
-            // Numbered, so Omarchy cycles them in the collection's order.
-            let to = backgrounds.join(format!("{:02}-{}", i + 1, name.to_string_lossy()));
-            fs::copy(p, &to).at(&to)?;
-        }
+        fs::create_dir_all(&dir).at(&dir)?;
+        replace_backgrounds(&dir, &pictures)?;
         let safe_label: String = label
             .chars()
             .filter(|c| !c.is_control())
@@ -301,9 +315,9 @@ impl MadeThemes {
         }
         let light_flag = dir.join("light.mode");
         if light {
-            let _ = fs::write(&light_flag, "");
-        } else if light_flag.exists() {
-            let _ = fs::remove_file(&light_flag);
+            crate::fsx::write_atomic(&light_flag, b"", 0o644)?;
+        } else {
+            crate::fsx::remove_file_opt(&light_flag)?;
         }
         if put_on {
             let before = self
@@ -316,7 +330,7 @@ impl MadeThemes {
                 }
             }
             self.save(&reg)?;
-            self.desktop.set_theme(&id)?;
+            self.desktop.apply_theme(&id, &lock)?;
         } else {
             self.save(&reg)?;
         }
@@ -339,20 +353,20 @@ impl MadeThemes {
             .iter()
             .filter(|p| p.is_file())
             .filter(|p| {
-                p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| {
-                        matches!(
-                            e.to_ascii_lowercase().as_str(),
-                            "jpg" | "jpeg" | "png" | "webp" | "avif"
-                        )
-                    })
+                p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    matches!(
+                        e.to_ascii_lowercase().as_str(),
+                        "jpg" | "jpeg" | "png" | "webp" | "avif"
+                    )
+                })
             })
             .take(MOST)
             .cloned()
             .collect();
         if pictures.is_empty() {
-            return fail("select at least one still wallpaper image (JPG, PNG or WebP) to create a theme");
+            return fail(
+                "select at least one still wallpaper image (JPG, PNG or WebP) to create a theme",
+            );
         }
         let colors = Colors::new(self.ctx.clone(), self.desktop.clone());
         let _ = colors.ensure_matugen()?;
@@ -364,26 +378,22 @@ impl MadeThemes {
         } else {
             clean_name
         };
+        let lock = self.desktop.lock_themes()?;
         let themes = self.desktop.user_themes();
         let mut reg = self.load();
         let base = slug(display_name);
         let mut id = base.clone();
         let mut n = 2;
-        while themes.join(&id).exists() && !reg.themes.iter().any(|m| m.id == id) {
+        while self.desktop.archive_dir().join(&id).exists()
+            || themes.join(&id).is_symlink()
+            || (self.desktop.theme_dir(&id).is_some() && !reg.themes.iter().any(|m| m.id == id))
+        {
             id = format!("{base}-{n}");
             n += 1;
         }
         let dir = themes.join(&id);
-        let backgrounds = dir.join("backgrounds");
-        let _ = fs::remove_dir_all(&backgrounds);
-        fs::create_dir_all(&backgrounds).at(&backgrounds)?;
-        for (i, p) in pictures.iter().enumerate() {
-            let fname = p
-                .file_name()
-                .ok_or_else(|| Error("a picture has no name".into()))?;
-            let to = backgrounds.join(format!("{:02}-{}", i + 1, fname.to_string_lossy()));
-            fs::copy(p, &to).at(&to)?;
-        }
+        fs::create_dir_all(&dir).at(&dir)?;
+        replace_backgrounds(&dir, &pictures)?;
         write_colors_toml(&dir, display_name, &palette, light)?;
         if !reg.themes.iter().any(|m| m.id == id) {
             reg.themes.push(Made {
@@ -402,7 +412,7 @@ impl MadeThemes {
                 }
             }
             self.save(&reg)?;
-            self.desktop.set_theme(&id)?;
+            self.desktop.apply_theme(&id, &lock)?;
         } else {
             self.save(&reg)?;
         }
@@ -411,40 +421,25 @@ impl MadeThemes {
 
     /// Reads any installed or user theme into a full editable ThemeDraft.
     pub fn read_theme(&self, id: &str) -> Result<ThemeDraft> {
-        if !valid_theme_slug(id) {
+        if !valid_id(id) {
             return fail(format!("{id:?} is not a valid theme id"));
         }
-        let user_dir = self.desktop.user_themes().join(id);
-        let all_themes = self.desktop.themes()?.themes;
-        let dir = if user_dir.is_dir() {
-            user_dir.clone()
-        } else {
-            let sys = all_themes.iter().find(|t| t.id == id);
-            if sys.is_none() {
-                return fail(format!("theme {id} not found"));
-            }
-            PathBuf::from("/usr/share/omarchy/themes").join(id)
-        };
-        let raw = read_colors_toml(&dir.join("colors.toml"));
-        let light = dir.join("light.mode").exists()
-            || raw.get("mode").is_some_and(|m| m.eq_ignore_ascii_case("light"));
-        let colors = crate::colors::complete_palette(&raw, light);
+        let theme = self
+            .desktop
+            .theme(id, None)
+            .ok_or_else(|| Error(format!("theme {id} not found")))?;
+        let colors = crate::colors::complete_palette(&theme.colors, theme.light);
         let backgrounds: Vec<String> = self
             .desktop
             .theme_backgrounds(id)
             .into_iter()
             .map(|p| p.to_string_lossy().to_string())
             .collect();
-        let name = all_themes
-            .into_iter()
-            .find(|t| t.id == id)
-            .map(|t| t.name)
-            .unwrap_or_else(|| id.replace('-', " "));
         Ok(ThemeDraft {
             id: id.to_string(),
-            name,
-            light,
-            editable: user_dir.is_dir(),
+            name: theme.name,
+            light: theme.light,
+            editable: theme.user && !self.desktop.user_themes().join(id).is_symlink(),
             colors,
             backgrounds,
         })
@@ -456,15 +451,28 @@ impl MadeThemes {
         if name.is_empty() {
             return fail("theme name cannot be empty");
         }
+        let lock = self.desktop.lock_themes()?;
+        let themes = self.desktop.user_themes();
         let id = match spec.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(existing) if valid_theme_slug(existing) => existing.to_string(),
-            Some(bad) => return fail(format!("{bad:?} is not a valid theme id")),
+            Some(id)
+                if valid_id(id)
+                    && fs::symlink_metadata(themes.join(id)).is_ok_and(|m| m.is_dir()) =>
+            {
+                id.to_string()
+            }
+            Some(_) => return fail("This theme cannot be edited. Save a copy instead."),
             None => {
                 let base = slug(name);
-                if !valid_theme_slug(&base) {
-                    return fail("could not build a valid folder name from that theme name");
+                let mut id = base.clone();
+                let mut n = 2;
+                while self.desktop.theme_dir(&id).is_some()
+                    || themes.join(&id).is_symlink()
+                    || self.desktop.archive_dir().join(&id).exists()
+                {
+                    id = format!("{base}-{n}");
+                    n += 1;
                 }
-                base
+                id
             }
         };
         let mut clean_colors = BTreeMap::new();
@@ -472,53 +480,27 @@ impl MadeThemes {
             if k == "mode" {
                 continue;
             }
-            if valid_hex(v) {
+            if valid_hex(v)
+                && !k.is_empty()
+                && k.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+            {
                 clean_colors.insert(k.clone(), v.to_ascii_lowercase());
             }
         }
         let dir = self.desktop.user_themes().join(&id);
         fs::create_dir_all(&dir).at(&dir)?;
-        write_colors_toml(&dir, name, &clean_colors, spec.light)?;
-
-        // Copy chosen wallpapers cleanly into backgrounds/, preserving existing ones
-        // already inside this theme directory via a staging copy.
-        if !spec.backgrounds.is_empty() {
-            let valid_pics: Vec<PathBuf> = spec
-                .backgrounds
-                .iter()
-                .map(PathBuf::from)
-                .filter(|p| p.is_file())
-                .take(MOST)
-                .collect();
-            if !valid_pics.is_empty() {
-                let bgs = dir.join("backgrounds");
-                let staging = dir.join(".backgrounds-staging");
-                let _ = fs::remove_dir_all(&staging);
-                fs::create_dir_all(&staging).at(&staging)?;
-                for (i, src) in valid_pics.iter().enumerate() {
-                    let fname = src
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| format!("wallpaper-{}.jpg", i + 1));
-                    // Strip leading numeric prefix like "01-" so repeated saves stay tidy.
-                    let clean_name = if fname.len() > 3
-                        && fname.as_bytes()[0].is_ascii_digit()
-                        && fname.as_bytes()[1].is_ascii_digit()
-                        && fname.as_bytes()[2] == b'-'
-                    {
-                        &fname[3..]
-                    } else {
-                        &fname
-                    };
-                    let dst = staging.join(format!("{:02}-{clean_name}", i + 1));
-                    fs::copy(src, &dst).at(&dst)?;
-                }
-                let _ = fs::remove_dir_all(&bgs);
-                fs::rename(&staging, &bgs).at(&bgs)?;
+        let pictures: Vec<_> = spec.backgrounds.iter().map(PathBuf::from).collect();
+        // A colour-only edit should never rename, truncate or copy the user's pictures.
+        if pictures != self.desktop.theme_backgrounds(&id) {
+            if pictures.len() > MOST {
+                return fail(format!("Choose up to {MOST} wallpapers."));
             }
+            replace_backgrounds(&dir, &pictures)?;
         }
+        write_colors_toml(&dir, name, &clean_colors, spec.light)?;
         if spec.apply {
-            self.desktop.set_theme(&id)?;
+            self.desktop.apply_theme(&id, &lock)?;
         }
         Ok(id)
     }
@@ -531,17 +513,9 @@ impl MadeThemes {
         } else {
             new_name.trim().to_string()
         };
-        let themes = self.desktop.user_themes();
-        let base = slug(&label);
-        let mut id = base.clone();
-        let mut n = 2;
-        while themes.join(&id).exists() {
-            id = format!("{base}-{n}");
-            n += 1;
-        }
         self.save_custom(&CustomThemeSpec {
             name: label,
-            id: Some(id),
+            id: None,
             light: draft.light,
             colors: draft.colors,
             backgrounds: draft.backgrounds,
@@ -551,14 +525,15 @@ impl MadeThemes {
 
     /// Deletes any user-owned theme in ~/.config/omarchy/themes/<id> (never the active one).
     pub fn delete_user_theme(&self, id: &str) -> Result<()> {
-        if !valid_theme_slug(id) {
+        let _lock = self.desktop.lock_themes()?;
+        if !valid_id(id) {
             return fail(format!("{id:?} is not a valid theme id"));
         }
         if self.desktop.current_theme().as_deref() == Some(id) {
             return fail("that's the theme in use: put on another first");
         }
         let dir = self.desktop.user_themes().join(id);
-        if !dir.is_dir() {
+        if dir.is_symlink() || !dir.is_dir() {
             return fail(format!("{id} is not a user theme that can be deleted"));
         }
         fs::remove_dir_all(&dir).at(&dir)?;
@@ -588,6 +563,7 @@ impl MadeThemes {
 
     /// Deletes a made theme (not while it's in use).
     pub fn forget(&self, id: &str) -> Result<()> {
+        let _lock = self.desktop.lock_themes()?;
         let mut reg = self.load();
         if !reg.themes.iter().any(|m| m.id == id) {
             return fail(format!("{id} isn't a theme Origami made"));
@@ -636,6 +612,54 @@ impl MadeThemes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_moves_respect_locks_active_theme_and_name_collisions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let d = Desktop::at(home.into(), home.into(), None, home.join("uptime"));
+        let made = MadeThemes::new(Ctx::for_home(home), d.clone());
+        let spec = CustomThemeSpec {
+            name: "Blue".into(),
+            ..Default::default()
+        };
+        assert_eq!(made.save_custom(&spec).unwrap(), "blue");
+        let lock = d.lock_themes().unwrap();
+        assert!(d.archive_theme("blue", false).is_err());
+        assert!(made.delete_user_theme("blue").is_err());
+        drop(lock);
+        let current = home.join(".local/state/omarchy/current");
+        fs::create_dir_all(&current).unwrap();
+        fs::write(current.join("theme.name"), "blue").unwrap();
+        assert!(d.archive_theme("blue", false).is_err());
+        assert!(made.delete_user_theme("blue").is_err());
+        fs::write(current.join("theme.name"), "green").unwrap();
+        d.archive_theme("blue", false).unwrap();
+        assert_eq!(d.themes().unwrap().archived, ["blue"]);
+        assert_eq!(made.save_custom(&spec).unwrap(), "blue-2");
+        let collision = d.user_themes().join("blue");
+        fs::create_dir(&collision).unwrap();
+        assert!(d.archive_theme("blue", true).is_err());
+        fs::remove_dir(&collision).unwrap();
+        d.archive_theme("blue", true).unwrap();
+        assert!(made.read_theme("blue").unwrap().editable);
+        assert!(d.themes().unwrap().archived.is_empty());
+    }
+
+    #[test]
+    fn wallpaper_swap_recovers_from_copy_failure_and_reuses_existing_pictures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::create_dir(dir.join("backgrounds")).unwrap();
+        let src = dir.join("backgrounds/01-blue.jpg");
+        fs::write(&src, "blue").unwrap();
+        assert!(replace_backgrounds(dir, &[src.clone(), dir.join("missing.jpg")]).is_err());
+        assert_eq!(fs::read_to_string(&src).unwrap(), "blue");
+        replace_backgrounds(dir, std::slice::from_ref(&src)).unwrap();
+        assert_eq!(fs::read_to_string(&src).unwrap(), "blue");
+        replace_backgrounds(dir, &[]).unwrap();
+        assert!(!src.exists());
+    }
 
     #[test]
     fn names_become_folder_names() {

@@ -37,6 +37,7 @@
 #include "ownlayouts.h"
 #include "solidapps.h"
 #include "themecatalog.h"
+#include "thememanager.h"
 #include "themestudio.h"
 #include "wallpaperpage.h"
 #include "wallpaperlibrary.h"
@@ -1347,8 +1348,13 @@ QWidget *Pages::appearance(Settings *s, OrigamiClient *client, const std::functi
     auto *studio = new ThemeStudio(client);
     QObject::connect(studio, &ThemeStudio::said, studio, say);
 
-    auto *installed = themesTabBody(client);
-    auto *installedCol = qobject_cast<QVBoxLayout *>(installed->layout());
+    auto *installed = new QWidget;
+    auto *manager = new ThemeManager(client, s, installed);
+    QObject::connect(manager, &ThemeManager::said, manager, say);
+    auto *installedLayout = new QVBoxLayout(installed);
+    installedLayout->setContentsMargins(0, 0, 0, 0);
+    installedLayout->setSpacing(14);
+
     auto *studioBar = new QWidget;
     auto *barRow = new QHBoxLayout(studioBar);
     barRow->setContentsMargins(0, 0, 0, 0);
@@ -1358,7 +1364,8 @@ QWidget *Pages::appearance(Settings *s, OrigamiClient *client, const std::functi
     barRow->addWidget(newBtn);
     barRow->addWidget(editCurBtn);
     barRow->addStretch();
-    installedCol->addWidget(studioBar);
+    installedLayout->addWidget(studioBar);
+    installedLayout->addWidget(manager);
 
     QWidget *pg = tabbedPage(tr("Themes"),
                              tr("Choose a desktop theme, browse community palettes, craft in Studio, or schedule switching."),
@@ -1366,7 +1373,14 @@ QWidget *Pages::appearance(Settings *s, OrigamiClient *client, const std::functi
                               {"browse", tr("Browse"), browseThemes(s, say, client)},
                               {"studio", tr("Studio"), studio},
                               {"schedule", tr("Switching"), themeOptions(s, client)}});
-    QObject::connect(newBtn, &PaperButton::clicked, pg, [pg] { Pages::selectTab(pg, QStringLiteral("studio")); });
+    QObject::connect(newBtn, &PaperButton::clicked, pg, [pg, studio] {
+        studio->resetDraft();
+        Pages::selectTab(pg, QStringLiteral("studio"));
+    });
+    QObject::connect(manager, &ThemeManager::edit, pg, [pg, studio](const QString &id) {
+        Pages::selectTab(pg, QStringLiteral("studio"));
+        studio->loadTheme(id);
+    });
     QObject::connect(editCurBtn, &PaperButton::clicked, pg, [pg, studio, client] {
         Pages::selectTab(pg, QStringLiteral("studio"));
         const QString cur = client->themes().current;

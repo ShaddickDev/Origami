@@ -3,6 +3,7 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QShowEvent>
@@ -27,6 +28,12 @@ CatalogTile::CatalogTile(const OrigamiClient::CatalogTheme &theme, QWidget *pare
         }
     }
     setAccessibleName(tr("Theme %1 by %2").arg(theme.name, theme.author));
+}
+
+void CatalogTile::setLocal(bool light, bool applying) {
+    m_mode = light ? tr("Light") : tr("Dark");
+    m_applying = applying;
+    update();
 }
 
 void CatalogTile::setInstalled(bool installed) {
@@ -82,7 +89,7 @@ void CatalogTile::paintEvent(QPaintEvent *) {
     p.setPen(QColor(255, 255, 255, 235));
     // A palette (its slug names its collection) has no stars to show.
     const QString stars =
-        m_theme.slug.contains(':') ? QString() : QStringLiteral("★ %1").arg(QLocale().toString(m_theme.stars));
+        !m_mode.isEmpty() ? m_mode : m_theme.slug.contains(':') ? QString() : QStringLiteral("★ %1").arg(QLocale().toString(m_theme.stars));
     const qreal starsW = stars.isEmpty() ? 0 : p.fontMetrics().horizontalAdvance(stars) + 8;
     const QRectF text = strip.adjusted(10, 0, -10, 0);
     p.drawText(text, Qt::AlignVCenter | Qt::AlignTrailing, stars);
@@ -90,8 +97,8 @@ void CatalogTile::paintEvent(QPaintEvent *) {
                              layoutDirection() == Qt::RightToLeft ? 0 : -starsW, 0),
                Qt::AlignVCenter | Qt::AlignLeading,
                p.fontMetrics().elidedText(m_theme.name, Qt::ElideRight, int(text.width() - starsW)));
-    if (m_inUse || m_theme.installed || !m_theme.warnings.isEmpty()) {
-        const QString badge = m_inUse ? tr("In use") : m_theme.installed ? tr("Installed") : tr("Runs scripts");
+    if (m_applying || m_inUse || m_theme.installed || !m_theme.warnings.isEmpty()) {
+        const QString badge = m_applying ? tr("Applying…") : m_inUse ? tr("In use") : m_theme.installed ? tr("Installed") : tr("Runs scripts");
         p.setFont(st.font(10, QFont::Bold));
         const qreal w = p.fontMetrics().horizontalAdvance(badge) + 16;
         const QRectF b(layoutDirection() == Qt::RightToLeft ? r.left() + 8 : r.right() - 8 - w, r.top() + 8, w, 20);
@@ -115,6 +122,42 @@ ThemeCatalog::ThemeCatalog(OrigamiClient *client, QWidget *parent) : QWidget(par
     auto *col = new QVBoxLayout(this);
     col->setContentsMargins(0, 0, 0, 0);
     col->setSpacing(12);
+
+    auto *urlRow = new QHBoxLayout;
+    auto *url = paperField(tr("GitHub repository or omarchytheme.com theme URL"), this);
+    auto *installUrl = new PaperButton(tr("Install from URL"), false, this);
+    urlRow->addWidget(url, 1);
+    urlRow->addWidget(installUrl);
+    col->addLayout(urlRow);
+    connect(installUrl, &PaperButton::clicked, this, [this, url, installUrl] {
+        const auto link = url->text().trimmed();
+        if (!m_busy.isEmpty() || link.isEmpty())
+            return;
+        auto *box = new QMessageBox(QMessageBox::Warning, tr("Install and apply theme?"),
+            tr("Themes can run scripts on your computer. Only install from a source you trust.\n\n%1").arg(link),
+            QMessageBox::Yes | QMessageBox::Cancel, this);
+        box->setTextFormat(Qt::PlainText);
+        box->setDefaultButton(QMessageBox::Cancel);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        connect(box, &QDialog::finished, this, [this, link, installUrl](int result) {
+            if (result != QMessageBox::Yes || !m_busy.isEmpty())
+                return;
+            m_busy = link;
+            installUrl->setEnabled(false);
+            installUrl->setText(tr("Installing…"));
+            refreshDetail();
+            m_client->installCatalogTheme(link, true);
+        });
+        box->open();
+    });
+    connect(client, &OrigamiClient::statusChanged, this, [this, installUrl] {
+        if (m_client->status() != OrigamiClient::Status::Ready) {
+            m_busy.clear();
+            installUrl->setEnabled(true);
+            installUrl->setText(tr("Install from URL"));
+            refreshDetail();
+        }
+    });
 
     auto *row = new QHBoxLayout;
     row->setSpacing(12);
@@ -234,7 +277,16 @@ ThemeCatalog::ThemeCatalog(OrigamiClient *client, QWidget *parent) : QWidget(par
         m_status->setText(tr("The catalog couldn't be read: %1").arg(error));
     });
     connect(client, &OrigamiClient::catalogThemeDone, this,
-            [this](const QString &slug, bool installed, bool ok, const QString &error) {
+            [this, installUrl, url](const QString &slug, bool installed, bool ok, const QString &error) {
+                if (!installUrl->isEnabled() && slug == m_busy) {
+                    installUrl->setEnabled(true);
+                    installUrl->setText(tr("Install from URL"));
+                    if (ok) {
+                        if (slug == url->text().trimmed())
+                            url->clear();
+                        emit said(tr("Theme installed and applied."), false);
+                    }
+                }
                 m_busy.clear();
                 CatalogTile *t = qobject_cast<CatalogTile *>(m_results->tile(slug));
                 if (ok && t)
